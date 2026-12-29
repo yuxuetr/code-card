@@ -84,12 +84,23 @@ card:
       Ok(())
     }
   focus:
-    - range: { start_match: "let payload = {", end_match: "};" }
-  annotations:
+    mode: "spotlight"      # spotlight(压暗其他行) | band(语义底色带) | box(聚焦线框) | popout(微放大浮出特写)
+    dim_opacity: 0.35      # spotlight 模式下非重点行透明度（PDF 亮色模式自动保底可读）
+    context_lines: null    # 可选：如设为 2，则仅保留重点行上下各 2 行，其余自动折叠省略
+    items:
+      - target: { range: { start_match: "let payload = {", end_match: "};" } }
+        tone: "accent"     # accent | info | warning | danger | success
+        badge: "1"         # 可选步骤编号徽标 ①
+        label: "锁在局部作用域内释放，绝不跨越 .await"
+      - target: { match: "state.tx.send(payload).await?" }
+        tone: "info"
+        badge: "2"
+        label: "无锁状态下安全执行异步发送"
+  annotations:             # 可选：行内更细粒度的 Token 级下划线/框选提示
     - id: "drop_guard"
       target: { match: "guard.snapshot()" }
       tone: "accent"
-      label: "仅拷贝快照后立即释放锁"
+      label: "仅拷贝快照"
   terminal:
     command: "cargo clippy -- -D warnings"
     output: "    Finished `dev` profile in 0.42s (0 warnings)"
@@ -167,7 +178,24 @@ card:
 - **`TextRenderMode::UsvgExact`**：供内部 `resvg` / `svg2pdf` 管线使用，写入 `cosmic-text` 计算的精确 `<tspan x>`，规避 `usvg 0.45.1` 整行回退覆盖字体与丢失粗体的底层缺陷，确保 `0.00 px` 精度。
 - **PDF 洁净投影策略**：`RenderTarget::Raster` 发射平滑 `<feDropShadow>`；`RenderTarget::VectorPdf` 自动切换为纯矢量双层描边/柔边卡片底座，防止 `svg2pdf` 产生局部模糊栅格块。
 
-### 3.2 已有 `.pptx` 模板占位框原位注入（`codecard pptx inject`）
+### 3.2 重点单行 / 多行着重提示展示机制（Line Emphasis & Callout）
+针对技术 PPT 演讲、技术文档与技术视频中最核心的“把观众视线锁在某 1 行或某几行代码上”的需求，引擎提供结构化、多层次的重点提示能力：
+
+- **4 类选区定位（行号与语义锚点等价）**：
+  1. **单行定位**：`line: 22` 或 `match: "guard.snapshot()"`；
+  2. **连续多行区间**：`lines: "20..=24"` 或 `range: { start_match: "...", end_match: "..." }`；
+  3. **非连续多组重点行**：通过 `focus.items[]` 在同一张卡中同时标出多处关联逻辑（如声明行 + 调用行），并支持附加顺序徽标（`badge: "1"` / `"2"` → `①` / `②`）与独立 `tone` 配色；
+  4. **行内 Token 精准聚焦**：通过 `annotations` 对单行内的特定子串（如 `ct_eq(expected)`、`.await?`）画下划线、圆角框与引导提示。
+- **4 种视觉强调形态（`focus.mode`）**：
+  1. **`spotlight`（聚光灯压暗，默认）**：重点行保持 100% 锐利高亮 + 左侧彩色强调竖条（accent bar）+ 柔和底色带，其余非重点行按 `dim_opacity` 自动压暗（亮色/PDF 印刷模式自动限制最小透明度以保证打印上下文清晰）；
+  2. **`band`（语义高亮带）**：不压暗其余代码，仅以 `accent` / `info` / `warning` / `danger` / `success` 语义色带 + 左竖条突出目标单行或多行；
+  3. **`box`（聚焦线框）**：为连续多行绘制圆角高亮线框，适合在亮色 PDF / 学术材料中醒目圈出核心代码块；
+  4. **`popout`（微放大浮出特写）**：将重点 1–N 行抽离微放大并配投影/引出说明，同时支持 `context_lines: N` 自动折叠上下文非关键代码（显示 `... N lines hidden`），专治高密 PPT 与 9:16 竖屏短视频看不清细节的问题。
+- **静动态统一联动**：
+  - 重点条目直接内联支持 `badge` + `label` 提示文字（自动放置于行侧边栏或行下展开区且零碰撞），AI 无需把“高亮行”和“文字提示”拆成容易写错位的两处配置；
+  - 在 `sequence` 分镜模式下，步骤切换时支持聚光灯高亮带平滑垂直滑移、`dim_opacity` 渐变切换与可选局部推镜头（Camera Focus Zoom）特写目标几行。
+
+### 3.3 已有 `.pptx` 模板占位框原位注入（`codecard pptx inject`）
 解决“已有 AI PPT / 模板 PPT，只需把精准代码卡片贴入指定位置”的最高频诉求：
 1. 纯 Rust 使用 `flate2` + `roxmltree` 解包 `.pptx` ZIP 归档并扫描 `ppt/slides/slide*.xml`。
 2. 识别含约定占位符的形状 `<p:sp>`（正文文本或 `<p:cNvPr descr="...">` 匹配 `{{code:<slug>}}` 或 `codecard:<slug>`），读取其 `<a:xfrm>` 精确坐标与尺寸 `(off.x, off.y, ext.cx, ext.cy)`（单位：EMU，1 inch = 914400 EMU）。
@@ -176,7 +204,7 @@ card:
    - 通过 `resvg` 生成高分透明底 PNG（无缺失字体风险，PowerPoint / Keynote / WPS 100% 一致）。
 4. 将 PNG 写入 `ppt/media/codecard_<slug>.png`，幂等更新 `[Content_Types].xml` 与 `ppt/slides/_rels/slideN.xml.rels`，用 `<p:pic>` 原位替换原占位 `<p:sp>` 并保留其 `(x, y, cx, cy)` 居中/适应变换，重新打包输出完整 `.pptx`。
 
-### 3.3 纯 Rust Token 级 Magic Move 与并行视频出帧（Stage 2）
+### 3.4 纯 Rust Token 级 Magic Move 与并行视频出帧（Stage 2）
 无需 Chromium，全确定性逐帧生成：
 1. **布局关键帧化**：对 `steps[0..M]` 各自执行一次静态 `highlight + text + layout`，得到每一步的 `StepLayout`（包含窗口框几何、行号、每个 Token 的 `(text, color, font_weight, x, y, width)`、聚焦行带、标注气泡框及可选终端区）。
 2. **Token 级 Diff 匹配（Magic Move）**：
@@ -212,7 +240,7 @@ card:
 | `EXCESSIVE_DENSITY` | Warn | 单卡可见行数超过当前预设推荐阈值（PPT > 22 行 / 9:16 视频 > 18 行） | 否 | 建议使用 `fold` 或拆分为 `sequence` 多步 |
 | `MISSING_GLYPH` | Error | 内置字体集中存在无法渲染的字形（防止 `□` 豆腐块） | 否 | 返回具体字符、Unicode 码位与所在行，提示替换字符或提供 `--font-dir` |
 | `ANNOTATION_COLLISION` | Error | 标注气泡相互重叠或遮挡代码 Token | 是（自动重排外边距槽位） | 缩短标注文字或切换为行下展开模式 |
-| `CONTRAST_BELOW_AA` | Warn | 聚焦代码/标注文字与背景对比度低于 WCAG AA (`4.5:1`) | 否 | 提示切换预设主题或调整自定义 Token |
+| `CONTRAST_BELOW_AA` | Warn | 聚焦代码、高亮色带底文字、标注文字或 PDF 亮色模式下压暗上下文对比度低于可读阈值（核心文本 AA `4.5:1`） | 否 | 提示切换预设主题、调大 `dim_opacity` 或调整自定义 Token |
 | `ORPHAN_OVERRIDE` / `FORBIDDEN_TERM` | Warn/Error | 存在已删实体的悬挂 `overrides` 或命中 `meta.forbidden` 禁用词 | 是（清理孤立 `overrides`） | 指向具体 key 或禁用词位置 |
 
 ---
