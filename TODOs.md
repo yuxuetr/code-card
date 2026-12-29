@@ -12,7 +12,7 @@
 - [x] **S0.2** *(DONE)*: 完成 `.pptx` 占位框原位注入与并行视频出帧吞吐 Spike — 验证纯 Rust `flate2`/`roxmltree` 向真实 `.pptx` 模板 `{{code:slug}}` 原位注入 300 DPI 透明 PNG，实测 `rayon` + `resvg` 渲染 1080p 300 帧耗时及 `ffmpeg` Alpha 管道，产出 `docs/spikes/02-pptx-and-video-perf.md`（双页 300 DPI 原位注入 87.32ms，经 `unzip -t` 与 LibreOffice Impress 渲染目检通过；1080p 300 帧全帧并行 0.442s / 静止去重 0.088s，ProRes 4444 `yuva444p12le` 与 WebM VP9 `alpha_mode=1` 经 `ffprobe` 与实机叠底无黑边验证）
   - 验证注入后的 `.pptx` ZIP/XML 结构完整且可在 Keynote/PowerPoint 正常打开
   - 验证 10s @ 30fps (300 帧) 1080p 渲染耗时 `< 5s` 且 `ffprobe` 识别出有效 Alpha 透明通道
-- [ ] **S0.3**: 撰写统一声明式 IR v0.1 规格与 4 类黄金样例 — 明确 `meta`/`canvas`/`theme`/`card` (`single`/`split`/`diff`/`sequence`)/`overrides`、语义锚点（`match`/`range`）与 10 项诊断码契约，写入 `docs/ir-spec-v0.1.md`
+- [x] **S0.3** *(DONE)*: 撰写统一声明式 IR v0.1 规格与 4 类黄金样例 — 明确 `meta`/`canvas`/`theme`/`card` (`single`/`split`/`diff`/`sequence`)/`overrides`、语义锚点（`match`/`range`）与 10 项诊断码契约，写入 `docs/ir-spec-v0.1.md`（覆盖 `single`/`split`/`diff`/`sequence` 4 形态、重点行 4 模式 `spotlight`/`band`/`box`/`popout` 与 13 项标准诊断码，落地 `fixtures/` 下 3 份 YAML + 1 份 JSON 黄金样例并全部通过语法与锚点自洽校验）
   - 细化重点单行/多行着重提示契约：`focus.mode`（`spotlight`/`band`/`box`/`popout`）、`dim_opacity`、`context_lines` 自动折叠、非连续多组 `focus.items[]`（含 `tone`/`badge`/`label`）与行内 Token 标注
   - 产出覆盖 PPT 16:9、矢量 PDF、对比 Diff 与多步视频分镜的 4 份标准 YAML/JSON 黄金样例
 - [ ] **S0.4**: 初始化 Rust 三 Crate Workspace 脚手架与基础 CI 门禁 — 建立 `crates/codecard-core`、`crates/codecard-cli`（及可选预留 `crates/codecard-studio`）与 `Cargo.toml` 锁定依赖，通过 `fmt`/`clippy -D warnings`/`test` 及双 `wasm32` 编译检查
