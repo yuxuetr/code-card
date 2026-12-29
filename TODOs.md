@@ -9,7 +9,7 @@
 - [x] **S0.1** *(DONE)*: 完成语法高亮、等宽中英字体与纯 SVG 渲染一致性 Spike — 实测 `syntect (regex-fancy)` + `two-face` 覆盖度与 `wasm32` 编译，对比 `Maple Mono CN` vs `JetBrains Mono + Noto Sans SC` 在 `cosmic-text 0.19` + `resvg 0.45` + `svg2pdf 0.13` 下的对齐精度与体积，沉淀实测报告至 `docs/spikes/01-highlight-font-parity.md`（199 语言 8/8 命中、0 `onig`、`wasm32` 绿灯；锁定 `jb_noto` 5.33 MiB 默认内置 + 可选 `Maple Mono CN` 外挂；实测 `usvg` 0.00px、`WKWebView` 0.02px、三格式 29.47ms、PDF 0 光栅图，并捕获并根治 `usvg 0.45.1` 朴素多 span Emoji Panic）
   - 覆盖 Rust / TS / TSX / Python / Go / SQL / Bash / Diff 8 门语言与中文注释、Emoji、代码连字
   - 验证 `BrowserClean` / `UsvgExact` 双模式偏差 `< 4px` 且 0 裁切，确认 PDF 阴影矢量降级方案与包体积预算
-- [ ] **S0.2**: 完成 `.pptx` 占位框原位注入与并行视频出帧吞吐 Spike — 验证纯 Rust `flate2`/`roxmltree` 向真实 `.pptx` 模板 `{{code:slug}}` 原位注入 300 DPI 透明 PNG，实测 `rayon` + `resvg` 渲染 1080p 300 帧耗时及 `ffmpeg` Alpha 管道，产出 `docs/spikes/02-pptx-and-video-perf.md`
+- [x] **S0.2** *(DONE)*: 完成 `.pptx` 占位框原位注入与并行视频出帧吞吐 Spike — 验证纯 Rust `flate2`/`roxmltree` 向真实 `.pptx` 模板 `{{code:slug}}` 原位注入 300 DPI 透明 PNG，实测 `rayon` + `resvg` 渲染 1080p 300 帧耗时及 `ffmpeg` Alpha 管道，产出 `docs/spikes/02-pptx-and-video-perf.md`（双页 300 DPI 原位注入 87.32ms，经 `unzip -t` 与 LibreOffice Impress 渲染目检通过；1080p 300 帧全帧并行 0.442s / 静止去重 0.088s，ProRes 4444 `yuva444p12le` 与 WebM VP9 `alpha_mode=1` 经 `ffprobe` 与实机叠底无黑边验证）
   - 验证注入后的 `.pptx` ZIP/XML 结构完整且可在 Keynote/PowerPoint 正常打开
   - 验证 10s @ 30fps (300 帧) 1080p 渲染耗时 `< 5s` 且 `ffprobe` 识别出有效 Alpha 透明通道
 - [ ] **S0.3**: 撰写统一声明式 IR v0.1 规格与 4 类黄金样例 — 明确 `meta`/`canvas`/`theme`/`card` (`single`/`split`/`diff`/`sequence`)/`overrides`、语义锚点（`match`/`range`）与 10 项诊断码契约，写入 `docs/ir-spec-v0.1.md`
