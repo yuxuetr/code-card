@@ -1,0 +1,53 @@
+# TODOs: CodeCard
+
+> 标准化任务清单（供 `agy`、iTerm2 Status Bar 与 `agy-iterm-watch` 自动解析进度）。
+> 规划背景见 [docs/vision-and-roadmap.md](docs/vision-and-roadmap.md) 与 [docs/architecture-and-phases.md](docs/architecture-and-phases.md)。
+
+## Stage 0: 技术选型验证与规格锁定
+
+- [x] **S0.0** *(DONE)*: 初始化项目仓库、工程规范、架构路线、反哺台账与任务清单 — `.gitignore`, `.editorconfig`, `rustfmt.toml`, `LICENSE`, `README.md`, `AGENTS.md`, `docs/vision-and-roadmap.md`, `docs/architecture-and-phases.md`, `docs/DIOXUS_UI_FEEDBACK.md`, `TODOs.md`
+- [ ] **S0.1**: 完成语法高亮、等宽中英字体与纯 SVG 渲染一致性 Spike — 实测 `syntect (regex-fancy)` + `two-face` 覆盖度与 `wasm32` 编译，对比 `Maple Mono CN` vs `JetBrains Mono + Noto Sans SC` 在 `cosmic-text 0.19` + `resvg 0.45` + `svg2pdf 0.13` 下的对齐精度与体积，沉淀实测报告至 `docs/spikes/01-highlight-font-parity.md`
+  - 覆盖 Rust / TS / TSX / Python / Go / SQL / Bash / Diff 8 门语言与中文注释、Emoji、代码连字
+  - 验证 `BrowserClean` / `UsvgExact` 双模式偏差 `< 4px` 且 0 裁切，确认 PDF 阴影矢量降级方案与包体积预算
+- [ ] **S0.2**: 完成 `.pptx` 占位框原位注入与并行视频出帧吞吐 Spike — 验证纯 Rust `flate2`/`roxmltree` 向真实 `.pptx` 模板 `{{code:slug}}` 原位注入 300 DPI 透明 PNG，实测 `rayon` + `resvg` 渲染 1080p 300 帧耗时及 `ffmpeg` Alpha 管道，产出 `docs/spikes/02-pptx-and-video-perf.md`
+  - 验证注入后的 `.pptx` ZIP/XML 结构完整且可在 Keynote/PowerPoint 正常打开
+  - 验证 10s @ 30fps (300 帧) 1080p 渲染耗时 `< 5s` 且 `ffprobe` 识别出有效 Alpha 透明通道
+- [ ] **S0.3**: 撰写统一声明式 IR v0.1 规格与 4 类黄金样例 — 明确 `meta`/`canvas`/`theme`/`card` (`single`/`split`/`diff`/`sequence`)/`overrides`、语义锚点（`match`/`range`）与 10 项诊断码契约，写入 `docs/ir-spec-v0.1.md`
+  - 产出覆盖 PPT 16:9、矢量 PDF、对比 Diff 与多步视频分镜的 4 份标准 YAML/JSON 黄金样例
+- [ ] **S0.4**: 初始化 Rust 三 Crate Workspace 脚手架与基础 CI 门禁 — 建立 `crates/codecard-core`、`crates/codecard-cli`（及可选预留 `crates/codecard-studio`）与 `Cargo.toml` 锁定依赖，通过 `fmt`/`clippy -D warnings`/`test` 及双 `wasm32` 编译检查
+
+## Stage 1: Pure-Rust 核心引擎 + PPT/PDF + CLI/MCP + AI Skill (v0.1)
+
+- [ ] **S1.1**: 实现 `codecard-core::ir` 强类型模型、YAML/JSON 无损编解码与 `schemars` Schema 导出 — 含精确 `line`/`column` + `Did you mean` 错误恢复、`overrides` 合并与孤立项检测，落地 `fixtures/` 4 份黄金样例往返测试
+- [ ] **S1.2**: 实现 `codecard-core::{highlight, text, theme}` 高亮、字体与主题引擎 — 接入 `syntect (regex-fancy)` + `two-face` 150+ 语言与 ANSI 终端解析、内置 SIL OFL 1.1 字体、`BrowserClean`/`UsvgExact` 双模式排版，落地 5 套 WCAG-AA 暗/亮/印刷主题
+- [ ] **S1.3**: 实现语义锚点解析器、自适应可读性布局与标注气泡引擎 (`anchor` + `layout`) — 支持行号与 `match`/`range` 内容锚定、画布预设与可读字号缩放、长行折行与折叠、聚焦聚光灯、行内词级 Diff、`split` 双栏、终端输出坞与无碰撞标注气泡
+- [ ] **S1.4**: 实现 10 项确定性可读性与视觉质检门禁 (`lint`) 及无损安全 `--fix` — 覆盖溢出、字号下限、行数密度、锚点失效、缺字形、标注碰撞、对比度、禁用词与孤立覆盖项，并输出紧凑 `summary` JSON
+  - 每一项门禁均须具备红→绿反向验证单元测试（造违规输入确认报红，修复后报绿）
+- [ ] **S1.5**: 实现纯 SVG、高分透明 PNG (`resvg`) 与矢量 PDF (`svg2pdf`) 渲染管线 — 支持 `single`/`split`/`diff` 完整视觉渲染、PDF 纯矢量边框降级，完成全部静态黄金样例 2× PNG 视觉目检与 `< 50ms` 性能验收
+- [ ] **S1.6**: 实现纯 Rust PPTX 导出与已有 `.pptx` 模板占位框原位注入 (`export::pptx`) — 支持单卡/多卡生成 16:9 `.pptx` 幻灯片，以及 `pptx scan` / `pptx inject` 读取 `{{code:slug}}` 精确 EMU 尺寸并原位注入 300 DPI 透明卡片
+- [ ] **S1.7**: 实现 `codecard-cli` 单文件 CLI 与 stdio MCP Server — 交付 `init`/`validate`/`render`/`pptx`/`fmt`/`watch`/`schema`/`completions`/`mcp` 子命令，MCP 支持本地 `path` 入参及 `include_png_preview: true` 多模态视觉自检
+- [ ] **S1.8**: 编写开源 AI Agent Skill (`skills/codecard/`) 并完成端到端自愈实测 — 交付 `SKILL.md`、IR 速查表、黄金样例与 `PostToolUse` 校验 Hook，实测 AI Agent 1–2 轮内零告警产出 PPT/PDF 代码卡片
+- [ ] **S1.9**: 完成 Stage 1 全量门禁回归、单二进制体积审计与 `v0.1.0` 里程碑收口 — 验证零外部动态库依赖、Release 渲染耗时 `< 50ms`、双 `wasm32` 编译与真实 `.pptx`/PDF 交付目检通过
+
+## Stage 2: AI 视频辅助代码动画引擎 (v0.2)
+
+- [ ] **S2.1**: 实现 `sequence` 多步分镜布局引擎与逐页递进 PPTX 导出 — 统一分步静态图（`step-01.png`...）与“一步一页”PPTX 自动生成，支持步骤继承前步代码仅切聚焦/标注
+- [ ] **S2.2**: 实现纯 Rust Token 级 Myers/LCS Diff 与 Magic Move 轨迹插值 (`animate::magic_move`) — 匹配 Token 平滑位移动画与色彩插值、增删 Token 渐入渐出、窗口尺寸平滑过渡与单步时间轴确定性求值测试
+- [ ] **S2.3**: 实现聚焦推镜头相机、打字机逐字揭示、终端输出滑入与标注弹出动效 — 适配 16:9 横屏与 9:16 竖屏短视频的聚焦缩放，确保文字边缘锐利无抖动
+- [ ] **S2.4**: 实现 SRT 字幕与 TTS 时间戳绑定器 — 解析标准 `.srt` / JSON 词级时间戳并与 `sequence` `steps` 对齐，支持 `at` / `duration_ms` / `--srt` 校验（防时间倒挂或过短不可读）
+- [ ] **S2.5**: 实现 `rayon` 并行 RGBA 出帧、零依赖 PNG 序列与可选 `ffmpeg` Alpha 管道及叠层合成 — 零依赖导出透明 PNG 序列帧/GIF；检测到 `ffmpeg` 时零临时文件直出 ProRes 4444 `.mov`、WebM VP9 Alpha、`.mp4` 并提供 `codecard video composite`
+- [ ] **S2.6**: 扩展视频 MCP 工具与 AI 视频 Skill 指南并完成性能/Alpha 通道验收 — 验证 10s @ 30fps 1080p 透明动画渲染 `< 5s`、`ffprobe` Alpha 通道完整且实机叠底无黑边
+
+## Stage 3: 可选 Dioxus 0.7 桌面 Studio、Markdown 管线与 WASM (v0.3)
+
+- [ ] **S3.1**: 搭建 `codecard-studio` 三栏工作台与纯事件驱动文件热重载 — 基于 Dioxus 0.7 + `dioxus-shadcn` 实现语法高亮 IR 编辑器、`notify` 保存热刷新与 `overrides` 隔离保护
+- [ ] **S3.2**: 实现薄 WebView JS 60fps 视口控制器、分镜时间轴滑块与标注微调 — 严守零高频帧 IPC 红线、Transform 外挂载 Overlay 与原子 Undo/Redo 栈
+- [ ] **S3.3**: 实现主题/画布/质检告警定位检查器、macOS 纯 PNG 剪贴板与多格式导出 — 绕开 `ImageIO`/`libTIFF` `SIGBUS` 直写 `NSPasteboardTypePNG`，支持一键导出 SVG/PNG/PDF/PPTX/视频
+- [ ] **S3.4**: 实现 `codecard md` Markdown/Slidev/Marp 代码块管线与 `codecard_core.wasm` 最小浏览器 Playground — 支持 `--write`/`--check` 增量渲染与 CI 新鲜度门禁，验证 WASM 零 `'unsafe-eval'` 且体积 `< 4 MiB`
+- [ ] **S3.5**: 复核 `docs/DIOXUS_UI_FEEDBACK.md` 上游反哺并完成 Stage 3 实机功耗验收 — 验证 Release Studio 空闲 CPU `0.0%`、零 `backdrop-filter` 回退与全仓门禁绿灯
+
+## Stage 4: 真实源码提取、PDF 原位叠图与开源分发 (v0.4+)
+
+- [ ] **S4.1**: 实现真实源码切片与 Git Diff 自动转卡片 (`codecard from-file` / `--git <range>`) — 直接从仓库源码或 Git Commit 确定性提取 `single`/`diff`/`sequence` IR，杜绝 AI 手抄误差
+- [ ] **S4.2**: 实现已有 PDF 指定页码与留白坐标矢量叠加 — 探索纯 Rust PDF 叠图方案，支持将矢量代码卡片无损贴入已有 PDF 留白区
+- [ ] **S4.3**: 落地多平台 CI/Release 自动化分发流水线与开源首发材料 — 覆盖 macOS/Linux/Windows CLI、Desktop 安装包、Homebrew / `cargo-binstall` / `install.sh`、`SHA256SUMS` 与 PPT/PDF/视频展示集
