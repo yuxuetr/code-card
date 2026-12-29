@@ -6,7 +6,7 @@
 ## Stage 0: 技术选型验证与规格锁定
 
 - [x] **S0.0** *(DONE)*: 初始化项目仓库、工程规范、架构路线、反哺台账与任务清单 — `.gitignore`, `.editorconfig`, `rustfmt.toml`, `LICENSE`, `README.md`, `AGENTS.md`, `docs/vision-and-roadmap.md`, `docs/architecture-and-phases.md`, `docs/DIOXUS_UI_FEEDBACK.md`, `TODOs.md`
-- [ ] **S0.1**: 完成语法高亮、等宽中英字体与纯 SVG 渲染一致性 Spike — 实测 `syntect (regex-fancy)` + `two-face` 覆盖度与 `wasm32` 编译，对比 `Maple Mono CN` vs `JetBrains Mono + Noto Sans SC` 在 `cosmic-text 0.19` + `resvg 0.45` + `svg2pdf 0.13` 下的对齐精度与体积，沉淀实测报告至 `docs/spikes/01-highlight-font-parity.md`
+- [x] **S0.1** *(DONE)*: 完成语法高亮、等宽中英字体与纯 SVG 渲染一致性 Spike — 实测 `syntect (regex-fancy)` + `two-face` 覆盖度与 `wasm32` 编译，对比 `Maple Mono CN` vs `JetBrains Mono + Noto Sans SC` 在 `cosmic-text 0.19` + `resvg 0.45` + `svg2pdf 0.13` 下的对齐精度与体积，沉淀实测报告至 `docs/spikes/01-highlight-font-parity.md`（199 语言 8/8 命中、0 `onig`、`wasm32` 绿灯；锁定 `jb_noto` 5.33 MiB 默认内置 + 可选 `Maple Mono CN` 外挂；实测 `usvg` 0.00px、`WKWebView` 0.02px、三格式 29.47ms、PDF 0 光栅图，并捕获并根治 `usvg 0.45.1` 朴素多 span Emoji Panic）
   - 覆盖 Rust / TS / TSX / Python / Go / SQL / Bash / Diff 8 门语言与中文注释、Emoji、代码连字
   - 验证 `BrowserClean` / `UsvgExact` 双模式偏差 `< 4px` 且 0 裁切，确认 PDF 阴影矢量降级方案与包体积预算
 - [ ] **S0.2**: 完成 `.pptx` 占位框原位注入与并行视频出帧吞吐 Spike — 验证纯 Rust `flate2`/`roxmltree` 向真实 `.pptx` 模板 `{{code:slug}}` 原位注入 300 DPI 透明 PNG，实测 `rayon` + `resvg` 渲染 1080p 300 帧耗时及 `ffmpeg` Alpha 管道，产出 `docs/spikes/02-pptx-and-video-perf.md`
