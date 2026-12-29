@@ -1,0 +1,30 @@
+[package]
+name = "codecard-core"
+description = "Pure-Rust AI-native declarative code card IR, syntax highlighting, deterministic linting, SVG/PNG/PDF/PPTX rendering, and animation core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[features]
+default = ["bundled-fonts", "export-raster", "export-pdf", "export-pptx", "schema"]
+bundled-fonts = []
+export-raster = []
+export-pdf = ["export-raster"]
+export-pptx = []
+schema = ["dep:schemars"]
+animate = ["export-raster"]
+wasm = []
+
+[dependencies]
+schemars = { workspace = true, optional = true }
+serde.workspace = true
+serde-saphyr.workspace = true
+serde_json.workspace = true
+syntect.workspace = true
+thiserror.workspace = true
+two-face.workspace = true
+
+[lints]
+workspace = true

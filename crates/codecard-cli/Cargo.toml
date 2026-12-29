@@ -1,0 +1,20 @@
+[package]
+name = "codecard-cli"
+description = "Single-binary CLI and stdio MCP server for CodeCard declarative code cards and animations"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "codecard"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+codecard-core.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

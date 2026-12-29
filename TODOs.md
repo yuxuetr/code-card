@@ -15,7 +15,7 @@
 - [x] **S0.3** *(DONE)*: 撰写统一声明式 IR v0.1 规格与 4 类黄金样例 — 明确 `meta`/`canvas`/`theme`/`card` (`single`/`split`/`diff`/`sequence`)/`overrides`、语义锚点（`match`/`range`）与 10 项诊断码契约，写入 `docs/ir-spec-v0.1.md`（覆盖 `single`/`split`/`diff`/`sequence` 4 形态、重点行 4 模式 `spotlight`/`band`/`box`/`popout` 与 13 项标准诊断码，落地 `fixtures/` 下 3 份 YAML + 1 份 JSON 黄金样例并全部通过语法与锚点自洽校验）
   - 细化重点单行/多行着重提示契约：`focus.mode`（`spotlight`/`band`/`box`/`popout`）、`dim_opacity`、`context_lines` 自动折叠、非连续多组 `focus.items[]`（含 `tone`/`badge`/`label`）与行内 Token 标注
   - 产出覆盖 PPT 16:9、矢量 PDF、对比 Diff 与多步视频分镜的 4 份标准 YAML/JSON 黄金样例
-- [ ] **S0.4**: 初始化 Rust 三 Crate Workspace 脚手架与基础 CI 门禁 — 建立 `crates/codecard-core`、`crates/codecard-cli`（及可选预留 `crates/codecard-studio`）与 `Cargo.toml` 锁定依赖，通过 `fmt`/`clippy -D warnings`/`test` 及双 `wasm32` 编译检查
+- [x] **S0.4** *(DONE)*: 初始化 Rust 三 Crate Workspace 脚手架与基础 CI 门禁 — 建立 `crates/codecard-core`、`crates/codecard-cli`（及可选预留 `crates/codecard-studio`）与 `Cargo.toml` 锁定依赖，通过 `fmt`/`clippy -D warnings`/`test` 及双 `wasm32` 编译检查（`Cargo.toml` + `clippy.toml` + `.github/workflows/ci.yml` + `Cargo.lock` 零 `onig` 审计，5 项门禁 0 警告全绿，4 份黄金样例在单测中通过 `serde-saphyr`/`serde_json` 解析校验）
 
 ## Stage 1: Pure-Rust 核心引擎 + PPT/PDF + CLI/MCP + AI Skill (v0.1)
 
