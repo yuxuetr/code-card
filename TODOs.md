@@ -64,7 +64,7 @@
   - 在 `codecard-studio` 右侧 `Design` 面板新增深/浅分组色卡预览选择器、渐变背景下拉与一键 `Set Default` 记忆，所有主题/背景切换均支持原子 Undo/Redo
 - [x] **S5.4** *(DONE)*: 实现 Studio 图形化卡片内容编辑面板（Visual / IR 双模式切换） — 在左侧栏提供「Visual 表单」与「IR Source」一键切换，免手写 YAML 直接编辑标题/副标题/页脚、文件名、语言、代码正文、Split/Diff 左右栏及终端输出坞内容（新增 `crates/codecard-studio/src/visual_editor.rs` 与左栏 `Visual`/`IR Source` 分段切换，覆盖 `single`/`split`/`diff`/`sequence` 元数据、文件/语言/起始行/代码正文与终端输出坞全量图形表单；落地 1.2s 按键合并 Undo/Redo `mutate_document_coalesced` 并保持 `overrides` 零丢失，点击 Lint 诊断自动切回 `IR Source` 定位；119/119 单测、8/8 JS 测试、`clippy -D warnings` 与双 `wasm32` 全绿）
   - 所有图形化修改实时同步回唯一真相源 `Document` 与左侧 IR 源码，完整保留外部文件热重载、`overrides` 隔离与原子 Undo/Redo 栈
-- [ ] **S5.5**: 实现 Studio 所见即所得高亮聚焦 (`focus`) 与标注气泡 (`annotations`) 交互编辑 — 支持点选代码行或区间一键添加/修改 `focus` 高亮组（切换 `spotlight`/`band`/`box`/`popout` 模式、色调、编号徽标与标签），以及图形化增删改标注气泡与锚点
+- [x] **S5.5** *(DONE)*: 实现 Studio 所见即所得高亮聚焦 (`focus`) 与标注气泡 (`annotations`) 交互编辑 — 支持点选代码行或区间一键添加/修改 `focus` 高亮组（切换 `spotlight`/`band`/`box`/`popout` 模式、色调、编号徽标与标签），以及图形化增删改标注气泡与锚点（落地 `synthesize_line_anchor`/`synthesize_token_anchor` 语义锚点合成器：单行优先 `match`+精确 `occurrence`、多行优先 `range` 经 `resolve_anchor` 往返校验，空白行优雅降级行号；在 `VisualCardEditor` 新增交互式可点选代码行选择器（单选 / Shift+点击区间）、`focus` 4 模式与 `context_lines` 控制、多组高亮/标注气泡图形增删改，以及右键菜单一键 `Delete Annotation` 自动清理关联 `overrides` 且支持原子 Undo/Redo；120/120 单测、8/8 JS 测试、`clippy -D warnings` 与双 `wasm32` 全绿）
   - 自动优先生成 `match`/`range` 语义锚点（避免硬编码行号易失效），并与画布 60fps 拖拽 `overrides` 及右键上下文菜单无缝联动
 - [ ] **S5.6**: 实现 `sequence` 多步骤可视化分镜编辑与 macOS 本地 `.app` 一键安装脚本 — 在 Studio 中支持图形化新增/复制/重排/删除 `sequence` 动画步骤并调节单步时长、过渡动效、推镜头相机与代码继承
   - 新增 `scripts/install-studio-app.sh` 一键构建安装原生 macOS `CodeCard Studio.app`（内置纯矢量图标、关联 `.codecard.yaml` 打开、零 `LD_LIBRARY_PATH` 污染），并完成 Stage 5 全量门禁与空闲功耗 `0.0%` 验收

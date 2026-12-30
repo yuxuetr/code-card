@@ -13,13 +13,14 @@ use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use codecard_core::anchor::resolve_anchor;
 use codecard_core::animate::{CompiledStoryboard, Storyboard, build_storyboard};
 use codecard_core::config::UserConfig;
 use codecard_core::diagnostics::{Diagnostic, ValidationReport};
 use codecard_core::ir::{
-  AnnotationOverride, AnnotationPlacement, Backdrop, CanvasPreset, Card, ChromeStyle, DiffView,
-  Document, OffsetOverride, Overrides, ShadowStyle, SplitLayout, TerminalDock, ThemePreset,
-  ViewportOverride, WrapMode,
+  Anchor, AnchorRange, Annotation, AnnotationOverride, AnnotationPlacement, Backdrop, CanvasPreset,
+  Card, ChromeStyle, DiffView, Document, FocusItem, FocusMode, FocusSpec, OffsetOverride,
+  Overrides, ShadowStyle, SplitLayout, TerminalDock, ThemePreset, Tone, ViewportOverride, WrapMode,
 };
 use codecard_core::lint::{FixResult, fix_document, validate_document};
 use codecard_core::render::export::{RenderedPixmap, render_svg_to_pixmap_with_fontdb};
@@ -290,6 +291,221 @@ impl StudioFontOptions {
     }
     engine
   }
+}
+
+/// Selects which pane's `focus` / `annotations` the Visual Editor targets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditorPaneScope {
+  Primary,
+  SplitLeft,
+  SplitRight,
+}
+
+/// Snapshot of lines, focus spec, and annotations for an active Visual Editor pane.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PaneAuthoringSnapshot {
+  pub line_start: u32,
+  pub lines: Vec<String>,
+  pub focus: Option<FocusSpec>,
+  pub annotations: Vec<Annotation>,
+}
+
+/// Synthesizes a semantic `match` (single line) or `range` (multi-line) [`Anchor`]
+/// for 0-based `start_idx..=end_idx`, verifying round-trip resolution via `resolve_anchor`
+/// and falling back to line numbers only when the selected line(s) are blank or ambiguous.
+#[must_use]
+pub fn synthesize_line_anchor(
+  lines: &[String],
+  line_start: u32,
+  start_idx: usize,
+  end_idx: usize,
+) -> Anchor {
+  let first_display = line_start.max(1);
+  let lo = start_idx.min(end_idx);
+  let hi = start_idx.max(end_idx);
+  if lines.is_empty() || hi >= lines.len() {
+    return Anchor::Line {
+      line: first_display.saturating_add(lo as u32),
+    };
+  }
+
+  if lo == hi {
+    if let Some(pattern) = extract_line_snippet(&lines[lo]) {
+      let occ = count_occurrences_before(lines, lo, &pattern) + 1;
+      let candidate = Anchor::Match {
+        pattern,
+        occurrence: occ,
+      };
+      if let Ok(res) = resolve_anchor(&candidate, lines, first_display)
+        && res.start_line == lo
+        && res.end_line == lo
+      {
+        return candidate;
+      }
+    }
+    return Anchor::Line {
+      line: first_display.saturating_add(lo as u32),
+    };
+  }
+
+  if let (Some(start_match), Some(end_match)) = (
+    extract_line_snippet(&lines[lo]),
+    extract_line_snippet(&lines[hi]),
+  ) {
+    let start_occurrence = count_line_matches_before(lines, lo, &start_match) + 1;
+    let end_occurrence = count_line_matches_in_range(lines, lo, hi, &end_match) + 1;
+    let candidate = Anchor::Range {
+      range: AnchorRange {
+        start_match,
+        end_match,
+        start_occurrence,
+        end_occurrence,
+      },
+    };
+    if let Ok(res) = resolve_anchor(&candidate, lines, first_display)
+      && res.start_line == lo
+      && res.end_line == hi
+    {
+      return candidate;
+    }
+  }
+
+  Anchor::Lines {
+    lines: [
+      first_display.saturating_add(lo as u32),
+      first_display.saturating_add(hi as u32),
+    ],
+  }
+}
+
+/// Synthesizes a semantic inline token `match` [`Anchor`] for a new annotation on `line_idx`.
+#[must_use]
+pub fn synthesize_token_anchor(lines: &[String], line_start: u32, line_idx: usize) -> Anchor {
+  let first_display = line_start.max(1);
+  if let Some(line) = lines.get(line_idx)
+    && let Some(token) = extract_inline_token(line)
+  {
+    let occ = count_occurrences_before(lines, line_idx, &token) + 1;
+    let candidate = Anchor::Match {
+      pattern: token,
+      occurrence: occ,
+    };
+    if let Ok(res) = resolve_anchor(&candidate, lines, first_display)
+      && res.start_line == line_idx
+    {
+      return candidate;
+    }
+  }
+  synthesize_line_anchor(lines, first_display, line_idx, line_idx)
+}
+
+/// Formats a compact human-readable label for an [`Anchor`].
+#[must_use]
+pub fn format_anchor_summary(anchor: &Anchor) -> String {
+  match anchor {
+    Anchor::Line { line } => format!("L{line}"),
+    Anchor::Lines { lines: [a, b] } => format!("L{a}..L{b}"),
+    Anchor::Match {
+      pattern,
+      occurrence,
+    } => {
+      if *occurrence > 1 {
+        format!("match \"{pattern}\" (#{occurrence})")
+      } else {
+        format!("match \"{pattern}\"")
+      }
+    }
+    Anchor::Range { range } => {
+      format!("range \"{}\" .. \"{}\"", range.start_match, range.end_match)
+    }
+  }
+}
+
+fn extract_line_snippet(line: &str) -> Option<String> {
+  let trimmed = line.trim();
+  if trimmed.is_empty() {
+    return None;
+  }
+  // Keep full short lines intact; clip very long lines cleanly on UTF-8 char boundary.
+  let max_chars = 44;
+  let snippet: String = trimmed.chars().take(max_chars).collect();
+  let clean = snippet.trim().to_owned();
+  (!clean.is_empty()).then_some(clean)
+}
+
+fn extract_inline_token(line: &str) -> Option<String> {
+  let trimmed = line.trim();
+  if trimmed.is_empty() {
+    return None;
+  }
+  // Prefer a call/member expression like `guard.snapshot()` or identifier >= 3 chars.
+  let mut best: Option<&str> = None;
+  let bytes = trimmed.as_bytes();
+  let mut i = 0;
+  while i < bytes.len() {
+    let is_start = bytes[i].is_ascii_alphabetic() || bytes[i] == b'_';
+    if is_start {
+      let start = i;
+      while i < bytes.len()
+        && (bytes[i].is_ascii_alphanumeric()
+          || matches!(bytes[i], b'_' | b'.' | b':' | b'(' | b')'))
+      {
+        i += 1;
+      }
+      let cand = trimmed[start..i].trim_end_matches(['.', ':']);
+      let is_kw = matches!(
+        cand,
+        "let" | "mut" | "pub" | "fn" | "async" | "const" | "var" | "for" | "if" | "else" | "return"
+      );
+      if cand.len() >= 3 && !is_kw {
+        if cand.contains('.') || cand.contains('(') {
+          return Some(cand.to_owned());
+        }
+        if best.is_none_or(|prev| cand.len() > prev.len()) {
+          best = Some(cand);
+        }
+      }
+    } else {
+      i += 1;
+    }
+  }
+  best
+    .map(ToOwned::to_owned)
+    .or_else(|| extract_line_snippet(line))
+}
+
+fn count_occurrences_before(lines: &[String], target_idx: usize, pattern: &str) -> usize {
+  let mut count = 0usize;
+  for line in lines.iter().take(target_idx) {
+    let mut from = 0usize;
+    while let Some(rel) = line[from..].find(pattern) {
+      count += 1;
+      from += rel + pattern.len().max(1);
+    }
+  }
+  count
+}
+
+fn count_line_matches_before(lines: &[String], target_idx: usize, pattern: &str) -> usize {
+  lines
+    .iter()
+    .take(target_idx)
+    .filter(|line| line.contains(pattern))
+    .count()
+}
+
+fn count_line_matches_in_range(
+  lines: &[String],
+  start_idx: usize,
+  end_idx: usize,
+  pattern: &str,
+) -> usize {
+  lines
+    .iter()
+    .skip(start_idx)
+    .take(end_idx.saturating_sub(start_idx))
+    .filter(|line| line.contains(pattern))
+    .count()
 }
 
 /// Complete Studio workspace state.
@@ -926,6 +1142,300 @@ impl StudioWorkspace {
     }
     self.mutate_overrides("Reset overrides", |ov| {
       *ov = Overrides::default();
+    })
+  }
+
+  /// Returns the normalized code lines, `focus`, and `annotations` for `scope`.
+  #[must_use]
+  pub fn pane_authoring_snapshot(&self, scope: EditorPaneScope) -> PaneAuthoringSnapshot {
+    let tab_spaces = " ".repeat(usize::from(self.doc.canvas.tab_size.clamp(1, 8)));
+    let split_lines = |raw: &str| -> Vec<String> {
+      raw
+        .replace('\t', &tab_spaces)
+        .lines()
+        .map(ToOwned::to_owned)
+        .collect()
+    };
+    match &self.doc.card {
+      Card::Single(c) => PaneAuthoringSnapshot {
+        line_start: c.line_start,
+        lines: split_lines(&c.code),
+        focus: c.focus.clone(),
+        annotations: c.annotations.clone(),
+      },
+      Card::Split(s) => {
+        let pane = match scope {
+          EditorPaneScope::SplitRight => &s.right,
+          _ => &s.left,
+        };
+        PaneAuthoringSnapshot {
+          line_start: pane.line_start,
+          lines: split_lines(&pane.code),
+          focus: pane.focus.clone(),
+          annotations: pane.annotations.clone(),
+        }
+      }
+      Card::Diff(d) => {
+        let code = d
+          .after
+          .as_deref()
+          .or(d.before.as_deref())
+          .or(d.patch.as_deref())
+          .unwrap_or("");
+        PaneAuthoringSnapshot {
+          line_start: d.line_start,
+          lines: split_lines(code),
+          focus: d.focus.clone(),
+          annotations: d.annotations.clone(),
+        }
+      }
+      Card::Sequence(seq) => {
+        let idx = self.active_step.min(seq.steps.len().saturating_sub(1));
+        let eff_code = seq
+          .steps
+          .iter()
+          .take(idx + 1)
+          .rev()
+          .find_map(|s| s.code.as_deref())
+          .unwrap_or("");
+        let step = seq.steps.get(idx);
+        PaneAuthoringSnapshot {
+          line_start: seq.line_start,
+          lines: split_lines(eff_code),
+          focus: step.and_then(|s| s.focus.clone()),
+          annotations: step.map(|s| s.annotations.clone()).unwrap_or_default(),
+        }
+      }
+    }
+  }
+
+  /// Resolves which 0-based lines are highlighted by each focus item in `scope`.
+  #[must_use]
+  pub fn resolved_focus_line_map(
+    &self,
+    scope: EditorPaneScope,
+  ) -> Vec<(usize, usize, Tone, Option<String>)> {
+    let snap = self.pane_authoring_snapshot(scope);
+    let Some(ref spec) = snap.focus else {
+      return Vec::new();
+    };
+    spec
+      .items
+      .iter()
+      .filter_map(|item| {
+        let res = resolve_anchor(&item.target, &snap.lines, snap.line_start).ok()?;
+        Some((res.start_line, res.end_line, item.tone, item.badge.clone()))
+      })
+      .collect()
+  }
+
+  /// Updates `focus.mode` (`spotlight`/`band`/`box`/`popout`) on `scope`.
+  pub fn set_focus_mode(&mut self, scope: EditorPaneScope, mode: FocusMode) -> Result<(), String> {
+    let idx = self.active_step;
+    self.mutate_document(&format!("Focus Mode {mode:?}"), |doc| {
+      if let Some(Some(spec)) = focus_slot_mut(doc, scope, idx) {
+        spec.mode = mode;
+      }
+    })
+  }
+
+  /// Updates `focus.context_lines` auto-folding radius on `scope`.
+  pub fn set_focus_context_lines(
+    &mut self,
+    scope: EditorPaneScope,
+    context_lines: Option<u16>,
+  ) -> Result<(), String> {
+    let idx = self.active_step;
+    self.mutate_document("Change Focus Context Lines", |doc| {
+      if let Some(Some(spec)) = focus_slot_mut(doc, scope, idx) {
+        spec.context_lines = context_lines.map(|n| n.min(20));
+      }
+    })
+  }
+
+  /// Adds a new focus group for 0-based `start_idx..=end_idx` using a semantic `match`/`range` anchor.
+  pub fn add_focus_group_for_lines(
+    &mut self,
+    scope: EditorPaneScope,
+    start_idx: usize,
+    end_idx: usize,
+    tone: Tone,
+  ) -> Result<(), String> {
+    let snap = self.pane_authoring_snapshot(scope);
+    let target = synthesize_line_anchor(&snap.lines, snap.line_start, start_idx, end_idx);
+    let next_badge = next_focus_badge(snap.focus.as_ref());
+    let idx = self.active_step;
+    self.mutate_document("Add Focus Highlight", |doc| {
+      if let Some(slot) = focus_slot_mut(doc, scope, idx) {
+        let spec = slot.get_or_insert_with(|| FocusSpec {
+          mode: FocusMode::Spotlight,
+          dim_opacity: None,
+          context_lines: None,
+          items: Vec::new(),
+        });
+        spec.items.push(FocusItem {
+          target,
+          tone,
+          badge: Some(next_badge),
+          label: None,
+        });
+      }
+    })
+  }
+
+  /// Updates tone, badge, or label of an existing focus group item.
+  pub fn update_focus_item(
+    &mut self,
+    scope: EditorPaneScope,
+    item_idx: usize,
+    coalesce_key: Option<&str>,
+    action_label: &str,
+    mutate_item: impl FnOnce(&mut FocusItem),
+  ) -> Result<(), String> {
+    let step_idx = self.active_step;
+    let apply = |doc: &mut Document| {
+      if let Some(Some(spec)) = focus_slot_mut(doc, scope, step_idx)
+        && let Some(item) = spec.items.get_mut(item_idx)
+      {
+        mutate_item(item);
+      }
+    };
+    if let Some(key) = coalesce_key {
+      self.mutate_document_coalesced(key, action_label, apply)
+    } else {
+      self.mutate_document(action_label, apply)
+    }
+  }
+
+  /// Removes a focus group item (and clears `focus` when the last item is removed).
+  pub fn remove_focus_item(
+    &mut self,
+    scope: EditorPaneScope,
+    item_idx: usize,
+  ) -> Result<(), String> {
+    let step_idx = self.active_step;
+    self.mutate_document("Remove Focus Highlight", |doc| {
+      let mut removed_badge = None;
+      if let Some(slot) = focus_slot_mut(doc, scope, step_idx)
+        && let Some(spec) = slot.as_mut()
+        && item_idx < spec.items.len()
+      {
+        let removed = spec.items.remove(item_idx);
+        removed_badge = removed.badge;
+        if spec.items.is_empty() {
+          *slot = None;
+        }
+      }
+      if let Some(badge) = removed_badge.as_deref() {
+        doc.overrides.focus_labels.remove(badge);
+      }
+    })
+  }
+
+  /// Clears all focus highlights on `scope`.
+  pub fn clear_focus(&mut self, scope: EditorPaneScope) -> Result<(), String> {
+    let step_idx = self.active_step;
+    self.mutate_document("Clear Focus Highlights", |doc| {
+      if let Some(slot) = focus_slot_mut(doc, scope, step_idx) {
+        *slot = None;
+      }
+      let _ = doc.prune_orphan_overrides();
+    })
+  }
+
+  /// Adds a new semantic token annotation anchored to `line_idx` on `scope`.
+  pub fn add_annotation_for_line(
+    &mut self,
+    scope: EditorPaneScope,
+    line_idx: usize,
+    tone: Tone,
+  ) -> Result<String, String> {
+    let snap = self.pane_authoring_snapshot(scope);
+    let target = synthesize_token_anchor(&snap.lines, snap.line_start, line_idx);
+    let existing_ids = self.doc.card.annotation_ids();
+    let mut seq_num = 1usize;
+    let new_id = loop {
+      let cand = format!("note_{seq_num}");
+      if !existing_ids.contains(&cand) {
+        break cand;
+      }
+      seq_num += 1;
+    };
+    let step_idx = self.active_step;
+    let id_clone = new_id.clone();
+    self.mutate_document("Add Annotation", |doc| {
+      if let Some(list) = annotations_slot_mut(doc, scope, step_idx) {
+        list.push(Annotation {
+          id: id_clone,
+          target,
+          tone,
+          label: "Explain this step".to_owned(),
+          placement: AnnotationPlacement::Auto,
+        });
+      }
+    })?;
+    Ok(new_id)
+  }
+
+  /// Updates an existing annotation by index on `scope`.
+  pub fn update_annotation(
+    &mut self,
+    scope: EditorPaneScope,
+    ann_idx: usize,
+    coalesce_key: Option<&str>,
+    action_label: &str,
+    mutate_ann: impl FnOnce(&mut Annotation),
+  ) -> Result<(), String> {
+    let step_idx = self.active_step;
+    let apply = |doc: &mut Document| {
+      if let Some(list) = annotations_slot_mut(doc, scope, step_idx)
+        && let Some(ann) = list.get_mut(ann_idx)
+      {
+        mutate_ann(ann);
+      }
+    };
+    if let Some(key) = coalesce_key {
+      self.mutate_document_coalesced(key, action_label, apply)
+    } else {
+      self.mutate_document(action_label, apply)
+    }
+  }
+
+  /// Removes an annotation by index on `scope` and cleans up its manual `overrides` entry.
+  pub fn remove_annotation(
+    &mut self,
+    scope: EditorPaneScope,
+    ann_idx: usize,
+  ) -> Result<(), String> {
+    let step_idx = self.active_step;
+    self.mutate_document("Remove Annotation", |doc| {
+      if let Some(list) = annotations_slot_mut(doc, scope, step_idx)
+        && ann_idx < list.len()
+      {
+        let removed = list.remove(ann_idx);
+        doc.overrides.annotations.remove(&removed.id);
+      }
+    })
+  }
+
+  /// Removes an annotation anywhere in the active card by its `id` (used by canvas Context Menu).
+  pub fn remove_annotation_by_id(&mut self, annotation_id: &str) -> Result<(), String> {
+    let id = annotation_id.to_owned();
+    self.mutate_document(&format!("Delete Annotation '{id}'"), |doc| {
+      match &mut doc.card {
+        Card::Single(c) => c.annotations.retain(|a| a.id != id),
+        Card::Split(s) => {
+          s.left.annotations.retain(|a| a.id != id);
+          s.right.annotations.retain(|a| a.id != id);
+        }
+        Card::Diff(d) => d.annotations.retain(|a| a.id != id),
+        Card::Sequence(seq) => {
+          for step in &mut seq.steps {
+            step.annotations.retain(|a| a.id != id);
+          }
+        }
+      }
+      doc.overrides.annotations.remove(&id);
     })
   }
 
@@ -1685,6 +2195,53 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
   })
 }
 
+fn next_focus_badge(focus: Option<&FocusSpec>) -> String {
+  let used: BTreeSet<&str> = focus
+    .into_iter()
+    .flat_map(|f| f.items.iter())
+    .filter_map(|i| i.badge.as_deref())
+    .collect();
+  for n in 1..=99 {
+    let cand = n.to_string();
+    if !used.contains(cand.as_str()) {
+      return cand;
+    }
+  }
+  "•".to_owned()
+}
+
+fn focus_slot_mut(
+  doc: &mut Document,
+  scope: EditorPaneScope,
+  active_step: usize,
+) -> Option<&mut Option<FocusSpec>> {
+  match &mut doc.card {
+    Card::Single(c) => Some(&mut c.focus),
+    Card::Split(s) => match scope {
+      EditorPaneScope::SplitRight => Some(&mut s.right.focus),
+      _ => Some(&mut s.left.focus),
+    },
+    Card::Diff(d) => Some(&mut d.focus),
+    Card::Sequence(seq) => seq.steps.get_mut(active_step).map(|s| &mut s.focus),
+  }
+}
+
+fn annotations_slot_mut(
+  doc: &mut Document,
+  scope: EditorPaneScope,
+  active_step: usize,
+) -> Option<&mut Vec<Annotation>> {
+  match &mut doc.card {
+    Card::Single(c) => Some(&mut c.annotations),
+    Card::Split(s) => match scope {
+      EditorPaneScope::SplitRight => Some(&mut s.right.annotations),
+      _ => Some(&mut s.left.annotations),
+    },
+    Card::Diff(d) => Some(&mut d.annotations),
+    Card::Sequence(seq) => seq.steps.get_mut(active_step).map(|s| &mut s.annotations),
+  }
+}
+
 fn opt_non_empty(raw: String) -> Option<String> {
   if raw.trim().is_empty() {
     None
@@ -1964,5 +2521,79 @@ mod tests {
       .set_active_step_title("Step 2: Constant-Time Guard".to_owned())
       .expect("set step title");
     assert!(seq_ws.raw_source.contains("Constant-Time Guard"));
+  }
+
+  #[test]
+  fn wysiwyg_focus_and_annotation_editors_prefer_semantic_anchors_and_sync_overrides() {
+    let lines = vec![
+      "let a = init();".to_owned(),
+      "let b = compute(a);".to_owned(),
+      "let b = compute(a);".to_owned(),
+      "    ".to_owned(),
+      "finish(b);".to_owned(),
+    ];
+    // Single line prefers `Anchor::Match` with exact occurrence disambiguation.
+    assert_eq!(
+      synthesize_line_anchor(&lines, 10, 2, 2),
+      Anchor::Match {
+        pattern: "let b = compute(a);".to_owned(),
+        occurrence: 2,
+      }
+    );
+    // Multi-line prefers `Anchor::Range`.
+    assert!(matches!(
+      synthesize_line_anchor(&lines, 10, 0, 4),
+      Anchor::Range { .. }
+    ));
+    // Blank line falls back cleanly to display line number.
+    assert_eq!(
+      synthesize_line_anchor(&lines, 10, 3, 3),
+      Anchor::Line { line: 13 }
+    );
+
+    // Interactive workspace workflow: add focus highlight + add annotation + drag override + delete + undo.
+    let mut ws = StudioWorkspace::from_sample(BuiltInSample::PptSingle).expect("load");
+    let before_focus_len = ws
+      .pane_authoring_snapshot(EditorPaneScope::Primary)
+      .focus
+      .map_or(0, |f| f.items.len());
+    ws.add_focus_group_for_lines(EditorPaneScope::Primary, 0, 0, Tone::Warning)
+      .expect("add focus on line 0");
+    let after_focus = ws
+      .pane_authoring_snapshot(EditorPaneScope::Primary)
+      .focus
+      .expect("focus present");
+    assert_eq!(after_focus.items.len(), before_focus_len + 1);
+    assert!(matches!(
+      after_focus.items.last().expect("last").target,
+      Anchor::Match { .. }
+    ));
+
+    ws.set_focus_mode(EditorPaneScope::Primary, FocusMode::Popout)
+      .expect("switch focus mode");
+    assert_eq!(
+      ws.pane_authoring_snapshot(EditorPaneScope::Primary)
+        .focus
+        .expect("focus")
+        .mode,
+      FocusMode::Popout
+    );
+
+    let ann_id = ws
+      .add_annotation_for_line(EditorPaneScope::Primary, 6, Tone::Success)
+      .expect("add semantic annotation");
+    ws.nudge_annotation_override(&ann_id, 16.0, -8.0)
+      .expect("drag new annotation");
+    assert!(ws.doc.overrides.annotations.contains_key(&ann_id));
+
+    // Removing the annotation prunes its manual override (zero orphan warnings) and Undo restores both!
+    ws.remove_annotation_by_id(&ann_id)
+      .expect("delete annotation");
+    assert!(!ws.doc.overrides.annotations.contains_key(&ann_id));
+    assert!(!ws.doc.card.annotation_ids().contains(&ann_id));
+
+    ws.undo().expect("undo delete annotation");
+    assert!(ws.doc.card.annotation_ids().contains(&ann_id));
+    assert!(ws.doc.overrides.annotations.contains_key(&ann_id));
   }
 }

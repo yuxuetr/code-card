@@ -5,14 +5,17 @@
 //! keeping the canonical [`StudioWorkspace`] `Document` + `raw_source` in lockstep
 //! with full `overrides` isolation and atomic Undo/Redo.
 
-use codecard_core::ir::{Card, DiffView, SplitLayout};
+use codecard_core::ir::{
+  Anchor, AnnotationPlacement, Card, DiffView, FocusMode, SplitLayout, Tone,
+};
 use dioxus::prelude::*;
 use dioxus_shadcn::{
   Badge, BadgeSize, BadgeVariant, Button, ButtonSize, ButtonVariant, NativeSelect,
   NativeSelectOption, NativeSelectSize, Switch, SwitchSize,
 };
 
-use crate::state::StudioWorkspace;
+use crate::state::{EditorPaneScope, StudioWorkspace, format_anchor_summary};
+use crate::viewport::CalloutEntityKind;
 
 /// Popular syntax tokens offered in the Visual language dropdown (any custom language
 /// already present in the IR is preserved and added dynamically so all 199 syntaxes stay intact).
@@ -58,6 +61,9 @@ fn language_options_for(current: &str) -> Vec<(String, String)> {
 #[component]
 pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
   let mut split_pane_tab = use_signal(|| "left".to_owned());
+  let mut picker_anchor = use_signal(|| Option::<usize>::None);
+  let mut picker_end = use_signal(|| Option::<usize>::None);
+  let mut new_focus_tone = use_signal(|| Tone::Accent);
 
   let ws = workspace.read();
   let title = ws.doc.meta.title.clone();
@@ -67,7 +73,26 @@ pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
   let card = ws.doc.card.clone();
   let active_step = ws.active_step;
   let terminal = ws.active_terminal().cloned();
+  let active_scope = match &card {
+    Card::Split(_) if split_pane_tab() == "right" => EditorPaneScope::SplitRight,
+    Card::Split(_) => EditorPaneScope::SplitLeft,
+    _ => EditorPaneScope::Primary,
+  };
+  let pane_snap = ws.pane_authoring_snapshot(active_scope);
+  let focus_line_map = ws.resolved_focus_line_map(active_scope);
+  let ann_overrides: Vec<(f32, f32)> = pane_snap
+    .annotations
+    .iter()
+    .map(|a| ws.callout_override_offset(CalloutEntityKind::Annotation, &a.id))
+    .collect();
   drop(ws);
+
+  let total_lines = pane_snap.lines.len();
+  let sel_range = match (picker_anchor(), picker_end()) {
+    (Some(a), Some(b)) if a < total_lines && b < total_lines => Some((a.min(b), a.max(b))),
+    (Some(a), None) if a < total_lines => Some((a, a)),
+    _ => None,
+  };
 
   rsx! {
     div {
@@ -652,7 +677,455 @@ pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
         }
       }
 
-      // 3. Bottom Terminal Output Dock section (shared across all 4 card kinds).
+      // 3. WYSIWYG Focus Highlighting (`focus`) with semantic match/range line picker.
+      div {
+        class: "studio-section",
+        "data-testid": "studio-visual-focus",
+        div {
+          class: "flex items-center justify-between gap-2",
+          div { class: "studio-section-title", "Focus Highlights (Semantic Anchors)" }
+          if pane_snap.focus.is_some() {
+            Button {
+              variant: ButtonVariant::Ghost,
+              size: ButtonSize::Xs,
+              onclick: move |_| {
+                let _ = workspace.write().clear_focus(active_scope);
+              },
+              "Clear"
+            }
+          }
+        }
+
+        if let Some(ref fspec) = pane_snap.focus {
+          {
+            let cur_mode = fspec.mode;
+            let ctx_val = fspec
+              .context_lines
+              .map_or_else(String::new, |n| n.to_string());
+            rsx! {
+              div {
+                class: "studio-form-row-2",
+                div {
+                  class: "studio-form-field",
+                  span { class: "studio-form-label", "Emphasis Mode" }
+                  NativeSelect {
+                    size: NativeSelectSize::Sm,
+                    "aria-label": "Focus mode",
+                    "data-testid": "studio-focus-mode-select",
+                    on_value_change: move |val: String| {
+                      if let Some(m) = parse_focus_mode(&val) {
+                        let _ = workspace.write().set_focus_mode(active_scope, m);
+                      }
+                    },
+                    for (id, lbl, m) in FOCUS_MODE_OPTIONS {
+                      NativeSelectOption {
+                        key: "{id}",
+                        value: id.to_owned(),
+                        selected: cur_mode == m,
+                        "{lbl}"
+                      }
+                    }
+                  }
+                }
+                label {
+                  class: "studio-form-field",
+                  span { class: "studio-form-label", "Auto-Fold Context" }
+                  input {
+                    class: "studio-form-input studio-form-mono",
+                    r#type: "number",
+                    min: "0",
+                    max: "20",
+                    placeholder: "Off",
+                    value: "{ctx_val}",
+                    oninput: move |ev: FormEvent| {
+                      let raw = ev.value();
+                      if raw.trim().is_empty() {
+                        let _ = workspace.write().set_focus_context_lines(active_scope, None);
+                      } else if let Ok(n) = raw.trim().parse::<u16>() {
+                        let _ = workspace.write().set_focus_context_lines(active_scope, Some(n));
+                      }
+                    },
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        // Clickable line picker for 1-click single-line or range semantic focus / annotation.
+        if !pane_snap.lines.is_empty() {
+          div {
+            class: "studio-line-picker",
+            "data-testid": "studio-line-picker",
+            for (idx, line_text) in pane_snap.lines.iter().enumerate() {
+              {
+                let display_no = pane_snap.line_start.saturating_add(idx as u32);
+                let in_sel = sel_range.is_some_and(|(a, b)| idx >= a && idx <= b);
+                let focus_hit = focus_line_map
+                  .iter()
+                  .find(|(s, e, _, _)| idx >= *s && idx <= *e);
+                let hit_badge = focus_hit.and_then(|(_, _, _, b)| b.clone());
+                let hit_tone = focus_hit.map(|(_, _, t, _)| tone_id(*t));
+                let preview_text = if line_text.is_empty() { " " } else { line_text.as_str() };
+                rsx! {
+                  button {
+                    key: "pick-line-{idx}",
+                    r#type: "button",
+                    class: "studio-pick-row",
+                    "data-selected": if in_sel { "true" } else { "false" },
+                    "data-focused": if focus_hit.is_some() { "true" } else { "false" },
+                    "data-tone": hit_tone.unwrap_or("none"),
+                    title: "Click to select line; Shift+click to select a line range",
+                    onclick: move |ev: MouseEvent| {
+                      if ev.modifiers().shift() && picker_anchor().is_some() {
+                        picker_end.set(Some(idx));
+                      } else if picker_anchor() == Some(idx) && picker_end().is_none() {
+                        picker_anchor.set(None);
+                      } else {
+                        picker_anchor.set(Some(idx));
+                        picker_end.set(None);
+                      }
+                    },
+                    span { class: "studio-pick-ln", "{display_no}" }
+                    span { class: "studio-pick-code", "{preview_text}" }
+                    if let Some(b) = hit_badge {
+                      span { class: "studio-pick-badge", "{b}" }
+                    }
+                  }
+                }
+              }
+            }
+          }
+          div {
+            class: "flex items-center flex-wrap gap-1.5",
+            NativeSelect {
+              size: NativeSelectSize::Sm,
+              "aria-label": "New highlight tone",
+              on_value_change: move |val: String| {
+                if let Some(t) = parse_tone(&val) {
+                  new_focus_tone.set(t);
+                }
+              },
+              for (id, lbl, t) in TONE_OPTIONS {
+                NativeSelectOption {
+                  key: "new-tone-{id}",
+                  value: id.to_owned(),
+                  selected: new_focus_tone() == t,
+                  "{lbl}"
+                }
+              }
+            }
+            Button {
+              variant: ButtonVariant::Primary,
+              size: ButtonSize::Xs,
+              "data-testid": "studio-add-focus-btn",
+              onclick: move |_| {
+                let (s, e) = sel_range.unwrap_or((0, 0));
+                let _ = workspace
+                  .write()
+                  .add_focus_group_for_lines(active_scope, s, e, new_focus_tone());
+                picker_anchor.set(None);
+                picker_end.set(None);
+              },
+              if let Some((a, b)) = sel_range {
+                if a == b {
+                  "+ Highlight L{pane_snap.line_start + a as u32}"
+                } else {
+                  "+ Highlight L{pane_snap.line_start + a as u32}–{pane_snap.line_start + b as u32}"
+                }
+              } else {
+                "+ Highlight Line"
+              }
+            }
+            Button {
+              variant: ButtonVariant::Outline,
+              size: ButtonSize::Xs,
+              "data-testid": "studio-add-ann-btn",
+              onclick: move |_| {
+                let target_line = sel_range.map_or(0, |(a, _)| a);
+                let _ = workspace
+                  .write()
+                  .add_annotation_for_line(active_scope, target_line, new_focus_tone());
+              },
+              "+ Annotate"
+            }
+          }
+        }
+
+        if let Some(ref fspec) = pane_snap.focus {
+          div {
+            class: "studio-item-list",
+            for (item_idx, item) in fspec.items.iter().enumerate() {
+              {
+                let anchor_desc = format_anchor_summary(&item.target);
+                let cur_tone = item.tone;
+                let cur_badge = item.badge.clone().unwrap_or_default();
+                let cur_label = item.label.clone().unwrap_or_default();
+                rsx! {
+                  div {
+                    key: "focus-item-{item_idx}",
+                    class: "studio-author-card",
+                    "data-testid": "studio-focus-item-{item_idx}",
+                    div {
+                      class: "flex items-center justify-between gap-1",
+                      span { class: "studio-anchor-chip", "{anchor_desc}" }
+                      Button {
+                        variant: ButtonVariant::Ghost,
+                        size: ButtonSize::Xs,
+                        onclick: move |_| {
+                          let _ = workspace.write().remove_focus_item(active_scope, item_idx);
+                        },
+                        "×"
+                      }
+                    }
+                    div {
+                      class: "studio-form-row-2",
+                      NativeSelect {
+                        size: NativeSelectSize::Sm,
+                        "aria-label": "Focus item tone",
+                        on_value_change: move |val: String| {
+                          if let Some(t) = parse_tone(&val) {
+                            let _ = workspace.write().update_focus_item(
+                              active_scope,
+                              item_idx,
+                              None,
+                              "Change Focus Tone",
+                              |it| it.tone = t,
+                            );
+                          }
+                        },
+                        for (id, lbl, t) in TONE_OPTIONS {
+                          NativeSelectOption {
+                            key: "fi-{item_idx}-{id}",
+                            value: id.to_owned(),
+                            selected: cur_tone == t,
+                            "{lbl}"
+                          }
+                        }
+                      }
+                      input {
+                        class: "studio-form-input studio-form-mono",
+                        r#type: "text",
+                        placeholder: "Badge (1, !, ✓)",
+                        value: "{cur_badge}",
+                        oninput: move |ev: FormEvent| {
+                          let val = ev.value();
+                          let key = format!("focus.{item_idx}.badge");
+                          let _ = workspace.write().update_focus_item(
+                            active_scope,
+                            item_idx,
+                            Some(&key),
+                            "Edit Focus Badge",
+                            |it| {
+                              it.badge = if val.trim().is_empty() { None } else { Some(val) };
+                            },
+                          );
+                        },
+                      }
+                    }
+                    input {
+                      class: "studio-form-input",
+                      r#type: "text",
+                      placeholder: "Optional explanation callout...",
+                      value: "{cur_label}",
+                      oninput: move |ev: FormEvent| {
+                        let val = ev.value();
+                        let key = format!("focus.{item_idx}.label");
+                        let _ = workspace.write().update_focus_item(
+                          active_scope,
+                          item_idx,
+                          Some(&key),
+                          "Edit Focus Label",
+                          |it| {
+                            it.label = if val.trim().is_empty() { None } else { Some(val) };
+                          },
+                        );
+                      },
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // 4. Token Annotations (`annotations`) interactive list.
+      div {
+        class: "studio-section",
+        "data-testid": "studio-visual-annotations",
+        div {
+          class: "flex items-center justify-between gap-2",
+          div { class: "studio-section-title", "Token Annotations ({pane_snap.annotations.len()})" }
+          Button {
+            variant: ButtonVariant::Outline,
+            size: ButtonSize::Xs,
+            onclick: move |_| {
+              let target_line = sel_range.map_or(0, |(a, _)| a);
+              let _ = workspace
+                .write()
+                .add_annotation_for_line(active_scope, target_line, new_focus_tone());
+            },
+            "+ Add"
+          }
+        }
+        if pane_snap.annotations.is_empty() {
+          span {
+            class: "text-xs text-muted-foreground",
+            "Click any line above and press + Annotate to attach a semantic token callout."
+          }
+        } else {
+          div {
+            class: "studio-item-list",
+            for (ann_idx, ann) in pane_snap.annotations.iter().enumerate() {
+              {
+                let ann_id = ann.id.clone();
+                let ann_id_reset = ann_id.clone();
+                let cur_tone = ann.tone;
+                let cur_placement = ann.placement;
+                let cur_label = ann.label.clone();
+                let match_pattern = match &ann.target {
+                  Anchor::Match { pattern, .. } => pattern.clone(),
+                  other => format_anchor_summary(other),
+                };
+                let (dx, dy) = ann_overrides.get(ann_idx).copied().unwrap_or((0.0, 0.0));
+                let has_offset = dx.abs() > 0.1 || dy.abs() > 0.1;
+                rsx! {
+                  div {
+                    key: "ann-item-{ann_id}",
+                    class: "studio-author-card",
+                    "data-testid": "studio-ann-item-{ann_id}",
+                    div {
+                      class: "flex items-center justify-between gap-1",
+                      span { class: "studio-anchor-chip", "#{ann_id}" }
+                      div {
+                        class: "flex items-center gap-1",
+                        if has_offset {
+                          Button {
+                            variant: ButtonVariant::Ghost,
+                            size: ButtonSize::Xs,
+                            title: "Reset manual drag offset ({dx:+.0}, {dy:+.0})",
+                            onclick: move |_| {
+                              let _ = workspace.write().reset_callout_override(
+                                CalloutEntityKind::Annotation,
+                                &ann_id_reset,
+                              );
+                            },
+                            "dx {dx:+.0} · Reset"
+                          }
+                        }
+                        Button {
+                          variant: ButtonVariant::Ghost,
+                          size: ButtonSize::Xs,
+                          onclick: move |_| {
+                            let _ = workspace.write().remove_annotation(active_scope, ann_idx);
+                          },
+                          "×"
+                        }
+                      }
+                    }
+                    label {
+                      class: "studio-form-field",
+                      span { class: "studio-form-label", "Match Token" }
+                      input {
+                        class: "studio-form-input studio-form-mono",
+                        r#type: "text",
+                        value: "{match_pattern}",
+                        oninput: move |ev: FormEvent| {
+                          let val = ev.value();
+                          if !val.is_empty() {
+                            let key = format!("ann.{ann_idx}.match");
+                            let _ = workspace.write().update_annotation(
+                              active_scope,
+                              ann_idx,
+                              Some(&key),
+                              "Edit Annotation Anchor",
+                              |a| {
+                                a.target = Anchor::Match {
+                                  pattern: val,
+                                  occurrence: 1,
+                                };
+                              },
+                            );
+                          }
+                        },
+                      }
+                    }
+                    div {
+                      class: "studio-form-row-2",
+                      NativeSelect {
+                        size: NativeSelectSize::Sm,
+                        "aria-label": "Annotation tone",
+                        on_value_change: move |val: String| {
+                          if let Some(t) = parse_tone(&val) {
+                            let _ = workspace.write().update_annotation(
+                              active_scope,
+                              ann_idx,
+                              None,
+                              "Change Annotation Tone",
+                              |a| a.tone = t,
+                            );
+                          }
+                        },
+                        for (id, lbl, t) in TONE_OPTIONS {
+                          NativeSelectOption {
+                            key: "at-{ann_idx}-{id}",
+                            value: id.to_owned(),
+                            selected: cur_tone == t,
+                            "{lbl}"
+                          }
+                        }
+                      }
+                      NativeSelect {
+                        size: NativeSelectSize::Sm,
+                        "aria-label": "Annotation placement",
+                        on_value_change: move |val: String| {
+                          if let Some(p) = parse_placement(&val) {
+                            let _ = workspace.write().update_annotation(
+                              active_scope,
+                              ann_idx,
+                              None,
+                              "Change Annotation Placement",
+                              |a| a.placement = p,
+                            );
+                          }
+                        },
+                        for (id, lbl, p) in PLACEMENT_OPTIONS {
+                          NativeSelectOption {
+                            key: "ap-{ann_idx}-{id}",
+                            value: id.to_owned(),
+                            selected: cur_placement == p,
+                            "{lbl}"
+                          }
+                        }
+                      }
+                    }
+                    input {
+                      class: "studio-form-input",
+                      r#type: "text",
+                      placeholder: "Annotation text...",
+                      value: "{cur_label}",
+                      oninput: move |ev: FormEvent| {
+                        let val = ev.value();
+                        let key = format!("ann.{ann_idx}.label");
+                        let _ = workspace.write().update_annotation(
+                          active_scope,
+                          ann_idx,
+                          Some(&key),
+                          "Edit Annotation Label",
+                          |a| a.label = val,
+                        );
+                      },
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // 5. Bottom Terminal Output Dock section (shared across all 4 card kinds).
       div {
         class: "studio-section",
         "data-testid": "studio-visual-terminal",
@@ -743,5 +1216,57 @@ pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
         }
       }
     }
+  }
+}
+
+const FOCUS_MODE_OPTIONS: [(&str, &str, FocusMode); 4] = [
+  ("spotlight", "Spotlight (Dim Others)", FocusMode::Spotlight),
+  ("band", "Band (Highlight Only)", FocusMode::Band),
+  ("box", "Box (Vector Outline)", FocusMode::Box),
+  ("popout", "Popout (Elevated Zoom)", FocusMode::Popout),
+];
+
+const TONE_OPTIONS: [(&str, &str, Tone); 5] = [
+  ("accent", "Accent", Tone::Accent),
+  ("info", "Info", Tone::Info),
+  ("success", "Success", Tone::Success),
+  ("warning", "Warning", Tone::Warning),
+  ("danger", "Danger", Tone::Danger),
+];
+
+const PLACEMENT_OPTIONS: [(&str, &str, AnnotationPlacement); 3] = [
+  ("auto", "Auto", AnnotationPlacement::Auto),
+  ("below", "Below Line", AnnotationPlacement::Below),
+  ("right", "Right Margin", AnnotationPlacement::Right),
+];
+
+fn parse_focus_mode(raw: &str) -> Option<FocusMode> {
+  FOCUS_MODE_OPTIONS
+    .iter()
+    .find(|(id, _, _)| *id == raw)
+    .map(|(_, _, v)| *v)
+}
+
+fn parse_tone(raw: &str) -> Option<Tone> {
+  TONE_OPTIONS
+    .iter()
+    .find(|(id, _, _)| *id == raw)
+    .map(|(_, _, v)| *v)
+}
+
+fn parse_placement(raw: &str) -> Option<AnnotationPlacement> {
+  PLACEMENT_OPTIONS
+    .iter()
+    .find(|(id, _, _)| *id == raw)
+    .map(|(_, _, v)| *v)
+}
+
+const fn tone_id(tone: Tone) -> &'static str {
+  match tone {
+    Tone::Accent => "accent",
+    Tone::Info => "info",
+    Tone::Warning => "warning",
+    Tone::Danger => "danger",
+    Tone::Success => "success",
   }
 }

@@ -894,6 +894,114 @@ html, body {
   gap: 6px;
 }
 
+.studio-line-picker {
+  display: flex;
+  flex-direction: column;
+  max-height: 168px;
+  overflow-y: auto;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--studio-surface-subtle);
+  padding: 2px 0;
+}
+
+.studio-pick-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 2px 8px;
+  text-align: left;
+  font-family: var(--studio-code-font);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--foreground);
+  border-left: 3px solid transparent;
+  cursor: pointer;
+}
+
+.studio-pick-row:hover {
+  background: rgba(122, 162, 247, 0.12);
+}
+
+.studio-pick-row[data-focused="true"] {
+  background: rgba(122, 162, 247, 0.16);
+  border-left-color: var(--primary);
+}
+
+.studio-pick-row[data-tone="success"] {
+  border-left-color: #22c55e;
+}
+
+.studio-pick-row[data-tone="warning"] {
+  border-left-color: #f59e0b;
+}
+
+.studio-pick-row[data-tone="danger"] {
+  border-left-color: #ef4444;
+}
+
+.studio-pick-row[data-tone="info"] {
+  border-left-color: #38bdf8;
+}
+
+.studio-pick-row[data-selected="true"] {
+  background: rgba(122, 162, 247, 0.28);
+  outline: 1px solid var(--primary);
+  outline-offset: -1px;
+}
+
+.studio-pick-ln {
+  width: 24px;
+  text-align: right;
+  color: var(--muted-foreground);
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.studio-pick-code {
+  flex: 1 1 0%;
+  min-width: 0;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.studio-pick-badge {
+  padding: 0 5px;
+  border-radius: 9999px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 10px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.studio-item-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.studio-author-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--studio-surface-subtle);
+}
+
+.studio-anchor-chip {
+  font-family: var(--studio-code-font);
+  font-size: 10.5px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .studio-statusbar {
   display: flex;
   align-items: center;

@@ -1912,6 +1912,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                 let t_id_below = t_id.clone();
                 let t_id_right = t_id.clone();
                 let t_id_reset = t_id.clone();
+                let t_id_delete = t_id.clone();
                 rsx! {
                   div { class: "studio-context-label", "Callout: {t_id}" }
                   if t_kind == CalloutEntityKind::Annotation {
@@ -1932,6 +1933,17 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                         context_menu.set(None);
                       },
                       "Place in Right Margin"
+                    }
+                    button {
+                      r#type: "button",
+                      class: "studio-context-item",
+                      "data-testid": "studio-ctx-delete-ann",
+                      onclick: move |_| {
+                        let _ = workspace.write().remove_annotation_by_id(&t_id_delete);
+                        selected_callout.set(None);
+                        context_menu.set(None);
+                      },
+                      "Delete Annotation"
                     }
                   }
                   button {
@@ -2176,6 +2188,11 @@ mod tests {
       assert!(html.contains(r#"data-testid="studio-visual-editor""#));
       assert!(html.contains(r#"data-testid="studio-visual-meta""#));
       assert!(html.contains(r#"data-testid="studio-visual-content""#));
+      assert!(html.contains(r#"data-testid="studio-visual-focus""#));
+      assert!(html.contains(r#"data-testid="studio-line-picker""#));
+      assert!(html.contains(r#"data-testid="studio-add-focus-btn""#));
+      assert!(html.contains(r#"data-testid="studio-add-ann-btn""#));
+      assert!(html.contains(r#"data-testid="studio-visual-annotations""#));
       assert!(html.contains(r#"data-testid="studio-visual-terminal""#));
       assert!(html.contains(r#"data-testid="studio-center-panel""#));
       assert!(html.contains(r#"data-testid="studio-right-panel""#));
@@ -2257,6 +2274,7 @@ mod tests {
 
     assert!(html.contains(r#"data-testid="studio-selected-callout""#));
     assert!(html.contains(r#"data-testid="studio-context-menu""#));
+    assert!(html.contains(r#"data-testid="studio-ctx-delete-ann""#));
     let main_end = html.find("</main>").expect("</main> present");
     let ctx_pos = html
       .find(r#"data-testid="studio-context-menu""#)
