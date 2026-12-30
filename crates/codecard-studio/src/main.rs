@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+#[cfg(target_os = "macos")]
 use codecard_core::render::RenderedPixmap;
 use codecard_core::render::export::render_svg_to_pixmap;
 use codecard_core::text::FontBundle;

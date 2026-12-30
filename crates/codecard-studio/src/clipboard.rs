@@ -112,6 +112,7 @@ fn write_png_to_pasteboard(
 #[cfg(test)]
 mod tests {
   use super::*;
+  #[cfg(target_os = "macos")]
   use crate::state::{BuiltInSample, StudioWorkspace};
 
   #[test]
