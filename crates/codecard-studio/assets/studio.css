@@ -20,9 +20,12 @@
 :root {
   color-scheme: light;
   --studio-code-font: 'JetBrains Mono', 'Noto Sans SC', ui-monospace, monospace;
+  --studio-editor-font: 'JetBrains Mono', 'Noto Sans SC', ui-monospace, monospace;
   --studio-ui-font: 'Inter', 'Noto Sans SC', system-ui, -apple-system, sans-serif;
   --studio-code-size: 12px;
   --studio-code-line-height: 19px;
+  --studio-editor-size: 12px;
+  --studio-editor-line-height: 19px;
   --radius: 0.5rem;
   --background: oklch(0.992 0.002 264);
   --foreground: oklch(0.16 0.01 264);
@@ -442,9 +445,9 @@ html, body {
   min-height: 0;
   overflow: auto;
   background: var(--studio-code-editor-bg);
-  font-family: var(--studio-code-font);
-  font-size: var(--studio-code-size);
-  line-height: var(--studio-code-line-height);
+  font-family: var(--studio-editor-font);
+  font-size: var(--studio-editor-size);
+  line-height: var(--studio-editor-line-height);
 }
 
 .studio-code-editor-inner {
@@ -469,9 +472,9 @@ html, body {
   background: var(--studio-surface-subtle);
   border-right: 1px solid var(--border);
   white-space: pre;
-  font-family: var(--studio-code-font);
-  font-size: var(--studio-code-size);
-  line-height: var(--studio-code-line-height);
+  font-family: var(--studio-editor-font);
+  font-size: var(--studio-editor-size);
+  line-height: var(--studio-editor-line-height);
   font-variant-numeric: tabular-nums;
 }
 
@@ -487,9 +490,9 @@ html, body {
   margin: 0;
   padding: 10px 12px;
   min-width: 100%;
-  font-family: var(--studio-code-font);
-  font-size: var(--studio-code-size);
-  line-height: var(--studio-code-line-height);
+  font-family: var(--studio-editor-font);
+  font-size: var(--studio-editor-size);
+  line-height: var(--studio-editor-line-height);
   font-variant-ligatures: none;
   font-feature-settings: "liga" 0, "calt" 0;
   letter-spacing: 0;
@@ -534,9 +537,9 @@ html, body {
   border-radius: 6px;
   border: 1px solid var(--border);
   background: var(--studio-code-editor-bg);
-  font-family: var(--studio-code-font);
-  font-size: 11.5px;
-  line-height: 18px;
+  font-family: var(--studio-editor-font);
+  font-size: var(--studio-editor-size);
+  line-height: var(--studio-editor-line-height);
 }
 
 .studio-code-editor.is-compact {
@@ -563,9 +566,9 @@ html, body {
   background: var(--studio-surface-subtle);
   border-right: 1px solid var(--border);
   white-space: pre;
-  font-family: var(--studio-code-font);
-  font-size: 11.5px;
-  line-height: 18px;
+  font-family: var(--studio-editor-font);
+  font-size: var(--studio-editor-size);
+  line-height: var(--studio-editor-line-height);
   font-variant-numeric: tabular-nums;
 }
 
@@ -581,9 +584,9 @@ html, body {
   margin: 0;
   padding: 8px 10px;
   min-width: 100%;
-  font-family: var(--studio-code-font);
-  font-size: 11.5px;
-  line-height: 18px;
+  font-family: var(--studio-editor-font);
+  font-size: var(--studio-editor-size);
+  line-height: var(--studio-editor-line-height);
   font-variant-ligatures: none;
   font-feature-settings: "liga" 0, "calt" 0;
   letter-spacing: 0;
@@ -626,8 +629,9 @@ html, body {
 }
 
 .hl-line {
-  display: inline-block;
+  display: block;
   min-width: 100%;
+  height: var(--studio-editor-line-height);
 }
 
 .hl-line.is-err,
@@ -652,6 +656,7 @@ html, body {
 
 .hl-gutter-line {
   display: block;
+  height: var(--studio-editor-line-height);
   padding: 0 8px 0 6px;
 }
 
@@ -1200,14 +1205,14 @@ html, body {
 }
 
 .studio-form-mono {
-  font-family: var(--studio-code-font);
+  font-family: var(--studio-editor-font);
   font-size: 11.5px;
 }
 
 .studio-form-textarea {
-  font-family: var(--studio-code-font);
-  font-size: 11.5px;
-  line-height: 1.5;
+  font-family: var(--studio-editor-font);
+  font-size: var(--studio-editor-size);
+  line-height: var(--studio-editor-line-height);
   resize: vertical;
   tab-size: 2;
   white-space: pre;
@@ -1244,9 +1249,9 @@ html, body {
   width: 100%;
   padding: 2px 8px;
   text-align: left;
-  font-family: var(--studio-code-font);
-  font-size: 11px;
-  line-height: 1.5;
+  font-family: var(--studio-editor-font);
+  font-size: var(--studio-editor-size);
+  line-height: var(--studio-editor-line-height);
   color: var(--foreground);
   border-left: 3px solid transparent;
   cursor: pointer;
@@ -1284,11 +1289,12 @@ html, body {
 }
 
 .studio-pick-ln {
-  width: 24px;
+  min-width: 24px;
   text-align: right;
   color: var(--muted-foreground);
   flex-shrink: 0;
   user-select: none;
+  font-variant-numeric: tabular-nums;
 }
 
 .studio-pick-code {
@@ -1873,4 +1879,193 @@ html, body {
 .studio-anchor-status.is-err {
   background: color-mix(in srgb, var(--destructive) 16%, transparent);
   color: var(--destructive);
+}
+
+/* Preferences modal mounted strictly OUTSIDE ResizablePanelGroup & Transform (zero blur) */
+.studio-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(2, 6, 23, 0.58);
+}
+
+.studio-modal-card {
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  border: 1px solid var(--border);
+  box-shadow: 0 24px 56px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+
+.studio-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.studio-modal-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.studio-modal-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--foreground);
+}
+
+.studio-modal-subtitle {
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+}
+
+.studio-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.studio-modal-card .studio-kv-control {
+  flex: 0 1 240px;
+  max-width: 240px;
+}
+
+.studio-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--studio-surface-subtle);
+  flex-shrink: 0;
+}
+
+.studio-modal-path {
+  font-family: var(--studio-code-font);
+  font-size: 10.5px;
+  color: var(--muted-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.studio-modal-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.studio-settings-preview {
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--studio-code-editor-bg);
+  overflow-x: auto;
+  font-family: var(--studio-editor-font);
+  font-size: var(--studio-editor-size);
+  line-height: var(--studio-editor-line-height);
+}
+
+.studio-settings-preview-inner {
+  display: flex;
+  align-items: stretch;
+  min-width: 100%;
+  width: max-content;
+}
+
+.studio-settings-preview-gutter {
+  flex: 0 0 auto;
+  min-width: 34px;
+  margin: 0;
+  padding: 8px 0;
+  text-align: right;
+  user-select: none;
+  color: var(--muted-foreground);
+  background: var(--studio-surface-subtle);
+  border-right: 1px solid var(--border);
+  white-space: pre;
+  font-family: var(--studio-editor-font);
+  font-size: var(--studio-editor-size);
+  line-height: var(--studio-editor-line-height);
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-settings-preview-code {
+  flex: 1 0 auto;
+  margin: 0;
+  padding: 8px 10px;
+  white-space: pre;
+  font-family: var(--studio-editor-font);
+  font-size: var(--studio-editor-size);
+  line-height: var(--studio-editor-line-height);
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
+  letter-spacing: 0;
+  color: var(--foreground);
+}
+
+.studio-size-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.studio-size-readout {
+  min-width: 42px;
+  text-align: center;
+  font-family: var(--studio-code-font);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--foreground);
+}
+
+.studio-seg-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--studio-surface-subtle);
+}
+
+.studio-seg-btn {
+  padding: 4px 10px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.studio-seg-btn:hover {
+  color: var(--foreground);
+}
+
+.studio-seg-btn[data-active="true"] {
+  background: var(--background);
+  color: var(--foreground);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
 }

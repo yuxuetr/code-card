@@ -43,11 +43,9 @@ pub fn highlight_ir_html(
 ) -> String {
   let effective = detect_highlight_format(source, format);
   let mut out = String::with_capacity(source.len().saturating_mul(2).max(64));
-  let mut lines = source.split('\n').enumerate().peekable();
 
-  while let Some((idx, line)) = lines.next() {
+  for (idx, line) in source.split('\n').enumerate() {
     let line_no = idx + 1;
-    let is_last = lines.peek().is_none();
     let cls = if error_line == Some(line_no) {
       "hl-line is-err"
     } else if focus_line == Some(line_no) {
@@ -62,14 +60,11 @@ pub fn highlight_ir_html(
       IrFormat::Json => highlight_json_line(line, &mut out),
       IrFormat::Yaml => highlight_yaml_line(line, &mut out),
     }
-    if is_last && line.is_empty() {
-      // Prevent `<pre>` from collapsing a trailing empty line after `\n`.
+    if line.is_empty() {
+      // Keep empty block rows non-collapsing with identical vertical metrics.
       out.push(' ');
     }
     out.push_str("</span>");
-    if !is_last {
-      out.push('\n');
-    }
   }
   out
 }
@@ -153,11 +148,9 @@ pub fn highlight_code_html(
   let theme = resolve_editor_theme(card_preset, dark_chrome);
   let highlighted = highlight_code(&raw, language, &theme, tab_size);
   let raw_lines: Vec<&str> = raw.split('\n').collect();
-  let total = raw_lines.len().max(1);
   let mut out = String::with_capacity(raw.len().saturating_mul(3).max(64));
 
   for (idx, raw_line) in raw_lines.iter().enumerate() {
-    let is_last = idx + 1 == total;
     let focused = is_in_ranges(idx, focused_lines);
     let cls = if focused {
       "hl-line is-focused"
@@ -173,14 +166,11 @@ pub fn highlight_code_html(
       push_highlighted_line_spans(hl, &mut out);
     } else if !raw_line.is_empty() {
       push_escaped(raw_line, &mut out);
-    } else if is_last {
-      // Prevent `<pre>` from collapsing a trailing empty line after `\n`.
+    } else {
+      // Keep empty block rows non-collapsing with identical vertical metrics.
       out.push(' ');
     }
     out.push_str("</span>");
-    if !is_last {
-      out.push('\n');
-    }
   }
   out
 }
@@ -542,6 +532,10 @@ mod tests {
     assert!(html.contains(r#"<span class="hl-bool">true</span>"#));
     assert!(html.contains(r#"<span class="hl-num">16</span>"#));
     assert!(html.contains(r#"<span class="hl-comment"># floor</span>"#));
+    assert!(
+      !html.contains('\n'),
+      "block IR rows must not contain literal newlines"
+    );
 
     let gutter = gutter_html(yaml, Some(3), None);
     assert!(gutter.contains(r#"<span class="hl-gutter-line is-err">3</span>"#));
@@ -567,6 +561,10 @@ mod tests {
     // 4 logical lines + 1 trailing empty line after `\n` = 5 `<textarea>` rows.
     assert_eq!(html.matches(r#"class="hl-line"#).count(), 5);
     assert_eq!(gutter.matches(r#"class="hl-gutter-line"#).count(), 5);
+    assert!(
+      !html.contains('\n'),
+      "block code rows must not contain literal newlines that introduce inline-block baseline drift"
+    );
     assert!(
       !gutter.contains('\n'),
       "block gutter spans must not contain literal newlines that double-space rows inside <pre>"

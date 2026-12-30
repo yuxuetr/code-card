@@ -17,7 +17,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use codecard_core::animate::format_timestamp_ms;
-use codecard_core::config::UserConfig;
+use codecard_core::config::{
+  DEFAULT_EDITOR_FONT_SIZE, MAX_EDITOR_FONT_SIZE, MIN_EDITOR_FONT_SIZE, UserConfig,
+  clamp_editor_font_size,
+};
 use codecard_core::diagnostics::DiagnosticSeverity;
 use codecard_core::ir::{
   AnnotationPlacement, Backdrop, CanvasPreset, Card, ChromeStyle, ShadowStyle, WrapMode,
@@ -120,6 +123,9 @@ pub struct StudioLaunchConfig {
   pub initial_left_mode: Option<String>,
   pub initial_dark_chrome: bool,
   pub initial_locale: Option<UiLocale>,
+  pub initial_editor_font_family: Option<String>,
+  pub initial_editor_font_size: Option<u16>,
+  pub initial_settings_open: bool,
   pub initial_selected_callout: Option<SelectedCallout>,
   pub initial_context_menu: Option<CanvasContextMenuState>,
   pub initial_notices: Vec<StudioNotice>,
@@ -140,6 +146,9 @@ impl Default for StudioLaunchConfig {
       initial_left_mode: None,
       initial_dark_chrome: true,
       initial_locale: None,
+      initial_editor_font_family: None,
+      initial_editor_font_size: None,
+      initial_settings_open: false,
       initial_selected_callout: None,
       initial_context_menu: None,
       initial_notices: Vec::new(),
@@ -181,6 +190,32 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
   });
   let mut dark_chrome = use_signal(move || config.initial_dark_chrome);
   let mut locale = use_signal(move || UiLocale::resolve_initial(config.initial_locale));
+  let mut settings_open = use_signal(move || config.initial_settings_open);
+  let init_editor_font = config.initial_editor_font_family.clone();
+  let mut editor_font_family: Signal<Option<String>> = use_signal(move || {
+    if let Some(ref explicit) = init_editor_font {
+      let trimmed = explicit.trim();
+      if !trimmed.is_empty() {
+        return Some(trimmed.to_owned());
+      }
+    }
+    if cfg!(test) {
+      return None;
+    }
+    workspace.peek().font_options().editor_font_family.clone()
+  });
+  let init_editor_size = config.initial_editor_font_size;
+  let mut editor_font_size: Signal<u16> = use_signal(move || {
+    if let Some(sz) = init_editor_size {
+      return clamp_editor_font_size(sz);
+    }
+    if cfg!(test) {
+      return DEFAULT_EDITOR_FONT_SIZE;
+    }
+    UserConfig::load_default()
+      .map(|cfg| cfg.effective_editor_font_size())
+      .unwrap_or(DEFAULT_EDITOR_FONT_SIZE)
+  });
   let mut show_checker = use_signal(|| true);
   let mut right_tab = use_signal(|| "design".to_owned());
   let mut auto_apply = use_signal(|| true);
@@ -269,6 +304,39 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
     if !cfg!(test) {
       let mut cfg = UserConfig::load_default().unwrap_or_default();
       cfg.record_recent_file(canonical, 8);
+      let _ = cfg.save_default();
+    }
+  };
+
+  let mut update_editor_font_family = move |next: Option<String>| {
+    let cleaned = next.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
+    workspace.write().set_editor_font_family(cleaned.clone());
+    editor_font_family.set(cleaned.clone());
+    if !cfg!(test) {
+      let mut cfg = UserConfig::load_default().unwrap_or_default();
+      cfg.editor_font_family = cleaned;
+      let _ = cfg.save_default();
+    }
+  };
+
+  let mut update_editor_font_size = move |next: u16| {
+    let clamped = clamp_editor_font_size(next);
+    editor_font_size.set(clamped);
+    if !cfg!(test) {
+      let mut cfg = UserConfig::load_default().unwrap_or_default();
+      cfg.editor_font_size = Some(clamped);
+      let _ = cfg.save_default();
+    }
+  };
+
+  let mut reset_editor_typography = move || {
+    workspace.write().set_editor_font_family(None);
+    editor_font_family.set(None);
+    editor_font_size.set(DEFAULT_EDITOR_FONT_SIZE);
+    if !cfg!(test) {
+      let mut cfg = UserConfig::load_default().unwrap_or_default();
+      cfg.editor_font_family = None;
+      cfg.editor_font_size = None;
       let _ = cfg.save_default();
     }
   };
@@ -838,6 +906,11 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
   let ligatures_on = ws_read.doc.theme.ligatures;
   let doc_font_family = ws_read.doc.theme.font_family.clone().unwrap_or_default();
   let active_code_font = ws_read.active_code_font_family();
+  let user_default_card_font = ws_read
+    .font_options()
+    .default_font_family
+    .clone()
+    .unwrap_or_default();
   let default_font_label = {
     let raw = ws_read.default_code_font_label();
     if loc == UiLocale::Zh {
@@ -848,6 +921,15 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
   };
   let available_code_fonts = ws_read.available_code_fonts(&system_mono_fonts);
   let custom_font_css = ws_read.custom_font_face_css().to_owned();
+  let cur_editor_font_override = editor_font_family();
+  let effective_editor_font = cur_editor_font_override
+    .as_deref()
+    .filter(|s| !s.trim().is_empty())
+    .unwrap_or(active_code_font.as_str())
+    .to_owned();
+  let cur_editor_font_size = editor_font_size();
+  let editor_typography_css =
+    build_editor_typography_css(&effective_editor_font, cur_editor_font_size);
   let canvas_preset_enum = ws_read.doc.canvas.preset;
   let canvas_padding = ws_read.doc.canvas.padding;
   let canvas_font_size = ws_read.doc.canvas.font_size;
@@ -921,6 +1003,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
     if !custom_font_css.is_empty() {
       style { dangerous_inner_html: "{custom_font_css}" }
     }
+    style { dangerous_inner_html: "{editor_typography_css}" }
 
     ThemeController {
       theme: chrome_theme,
@@ -958,6 +1041,12 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
         match ev.key() {
           Key::Escape => {
             context_menu.set(None);
+            settings_open.set(false);
+          }
+          Key::Character(ref ch) if primary && ch == "," => {
+            ev.prevent_default();
+            context_menu.set(None);
+            settings_open.set(!settings_open());
           }
           Key::Character(ref ch) if primary && ch.eq_ignore_ascii_case("z") && mods.shift() => {
             ev.prevent_default();
@@ -1448,6 +1537,32 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                 "aria-hidden": "true",
                 path { d: "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" }
               }
+            }
+          }
+
+          button {
+            r#type: "button",
+            class: "studio-icon-btn",
+            "data-active": if settings_open() { "true" } else { "false" },
+            "data-testid": "studio-settings-btn",
+            "aria-label": loc.t("Settings", "设置"),
+            title: loc.t("Settings (Cmd/Ctrl ,)", "设置 (⌘, / Ctrl+,)"),
+            onclick: move |_| {
+              context_menu.set(None);
+              settings_open.set(!settings_open());
+            },
+            svg {
+              width: "15",
+              height: "15",
+              view_box: "0 0 24 24",
+              fill: "none",
+              stroke: "currentColor",
+              stroke_width: "1.85",
+              stroke_linecap: "round",
+              stroke_linejoin: "round",
+              "aria-hidden": "true",
+              path { d: "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" }
+              circle { cx: "12", cy: "12", r: "3" }
             }
           }
         }
@@ -3122,6 +3237,380 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
       }
     }
 
+    // Preferences modal mounted strictly OUTSIDE ResizablePanelGroup (`overflow-hidden`)
+    // and OUTSIDE the CSS Transform canvas container!
+    if settings_open() {
+      {
+        let follow_card_label = if loc == UiLocale::Zh {
+          format!("跟随卡片字体 ({active_code_font})")
+        } else {
+          format!("Follow Card Font ({active_code_font})")
+        };
+        let editor_font_selected = cur_editor_font_override.clone().unwrap_or_default();
+        let preview_sample = if loc == UiLocale::Zh {
+          "fn render_card(size: u16) -> Result<Svg> {\n  // 中英文等宽对齐预览 · 可视化 & IR 源码\n  Ok(layout_and_paint(size)?)\n}"
+        } else {
+          "fn render_card(size: u16) -> Result<Svg> {\n  // Live Visual & IR font · 中英对齐预览\n  Ok(layout_and_paint(size)?)\n}"
+        };
+        let preview_code_html = highlight::highlight_code_html(
+          preview_sample,
+          "rust",
+          theme_preset_enum,
+          dark_chrome(),
+          2,
+          &[(1, 1)],
+        );
+        let preview_gutter_html = highlight::code_gutter_html(preview_sample, 1, &[(1, 1)]);
+        let config_path_hint = UserConfig::default_path()
+          .map(|p| p.display().to_string())
+          .unwrap_or_else(|| "~/.config/codecard/config.yaml".to_owned());
+        let editor_is_custom = cur_editor_font_override.is_some()
+          || cur_editor_font_size != DEFAULT_EDITOR_FONT_SIZE;
+        rsx! {
+          div {
+            class: "studio-modal-backdrop",
+            "data-testid": "studio-settings-backdrop",
+            onclick: move |_| settings_open.set(false),
+            div {
+              class: "studio-modal-card",
+              role: "dialog",
+              "aria-modal": "true",
+              "aria-label": loc.t("Studio Settings", "设置"),
+              "data-testid": "studio-settings-modal",
+              onclick: move |ev: MouseEvent| ev.stop_propagation(),
+
+              div {
+                class: "studio-modal-header",
+                div {
+                  class: "studio-modal-heading",
+                  span { class: "studio-modal-title", {loc.t("Preferences", "偏好设置")} }
+                  span {
+                    class: "studio-modal-subtitle",
+                    {loc.t(
+                      "Customize Visual & IR code editor typography and interface defaults.",
+                      "自定义可视化代码区与 IR 源码编辑器的字体、字号及界面默认项。",
+                    )}
+                  }
+                }
+                button {
+                  r#type: "button",
+                  class: "studio-icon-btn",
+                  "data-testid": "studio-settings-close",
+                  "aria-label": loc.t("Close settings", "关闭设置"),
+                  onclick: move |_| settings_open.set(false),
+                  svg {
+                    width: "15",
+                    height: "15",
+                    view_box: "0 0 24 24",
+                    fill: "none",
+                    stroke: "currentColor",
+                    stroke_width: "2",
+                    stroke_linecap: "round",
+                    stroke_linejoin: "round",
+                    "aria-hidden": "true",
+                    path { d: "M18 6 6 18" }
+                    path { d: "m6 6 12 12" }
+                  }
+                }
+              }
+
+              div {
+                class: "studio-modal-body",
+                div {
+                  class: "studio-section",
+                  div {
+                    class: "studio-section-title",
+                    {loc.t("Code Editors (Visual & IR Source)", "代码编辑器（可视化代码 & IR 源码）")}
+                  }
+                  div {
+                    class: "studio-kv",
+                    span { class: "studio-kv-key", {loc.t("Editor Font", "编辑器字体")} }
+                    div {
+                      class: "studio-kv-control",
+                      NativeSelect {
+                        size: NativeSelectSize::Sm,
+                        "data-testid": "studio-editor-font-select",
+                        "aria-label": loc.t("Editor code font family", "编辑器代码字体"),
+                        on_value_change: move |val: String| {
+                          let next = if val.is_empty() { None } else { Some(val) };
+                          update_editor_font_family(next);
+                        },
+                        NativeSelectOption {
+                          value: "".to_owned(),
+                          selected: editor_font_selected.is_empty(),
+                          "{follow_card_label}"
+                        }
+                        for font_name in &available_code_fonts {
+                          NativeSelectOption {
+                            key: "ed-font-{font_name}",
+                            value: font_name.clone(),
+                            selected: !editor_font_selected.is_empty()
+                              && editor_font_selected.eq_ignore_ascii_case(font_name),
+                            "{font_name}"
+                          }
+                        }
+                      }
+                    }
+                  }
+                  div {
+                    class: "studio-font-actions",
+                    Button {
+                      variant: ButtonVariant::Outline,
+                      size: ButtonSize::Xs,
+                      "data-testid": "studio-load-editor-font-btn",
+                      onclick: move |_| {
+                        if let Some(path) = rfd::FileDialog::new()
+                          .add_filter("Monospace Fonts", &["ttf", "otf", "ttc", "otc"])
+                          .pick_file()
+                        {
+                          match workspace.write().load_font_file_for_editor(&path) {
+                            Ok(family) => {
+                              editor_font_family.set(Some(family.clone()));
+                              if !cfg!(test) {
+                                let mut cfg = UserConfig::load_default().unwrap_or_default();
+                                cfg.editor_font_family = Some(family.clone());
+                                if !cfg.font_files.contains(&path) {
+                                  cfg.font_files.push(path.clone());
+                                }
+                                let _ = cfg.save_default();
+                              }
+                              push_notice(
+                                loc.t("Editor Font Loaded", "已加载编辑器字体"),
+                                if loc == UiLocale::Zh {
+                                  format!("已为编辑器应用「{family}」（不影响当前卡片 IR）。")
+                                } else {
+                                  format!("Applied '{family}' to editors (card IR unchanged).")
+                                },
+                                NoticeLevel::Success,
+                              );
+                            }
+                            Err(err) => push_notice(
+                              loc.t("Font Load Failed", "字体加载失败"),
+                              err,
+                              NoticeLevel::Error,
+                            ),
+                          }
+                        }
+                      },
+                      {loc.t("+ Load .ttf/.otf for Editor", "+ 加载编辑器字体文件")}
+                    }
+                    if editor_is_custom {
+                      Button {
+                        variant: ButtonVariant::Ghost,
+                        size: ButtonSize::Xs,
+                        "data-testid": "studio-reset-editor-font-btn",
+                        onclick: move |_| reset_editor_typography(),
+                        {loc.t("Reset Editor Defaults", "恢复编辑器默认")}
+                      }
+                    }
+                  }
+
+                  div {
+                    class: "studio-slider-row",
+                    "data-testid": "studio-editor-font-size-control",
+                    span { class: "studio-kv-key", {loc.t("Font Size", "字体大小")} }
+                    input {
+                      r#type: "range",
+                      min: "{MIN_EDITOR_FONT_SIZE}",
+                      max: "{MAX_EDITOR_FONT_SIZE}",
+                      step: "1",
+                      value: "{cur_editor_font_size}",
+                      "aria-label": loc.t("Editor font size", "编辑器字体大小"),
+                      oninput: move |ev: FormEvent| {
+                        if let Ok(sz) = ev.value().parse::<u16>() {
+                          update_editor_font_size(sz);
+                        }
+                      },
+                    }
+                    div {
+                      class: "studio-size-stepper",
+                      Button {
+                        variant: ButtonVariant::Outline,
+                        size: ButtonSize::Xs,
+                        disabled: cur_editor_font_size <= MIN_EDITOR_FONT_SIZE,
+                        "aria-label": loc.t("Decrease editor font size", "减小编辑器字号"),
+                        onclick: move |_| {
+                          update_editor_font_size(cur_editor_font_size.saturating_sub(1));
+                        },
+                        "−"
+                      }
+                      span {
+                        class: "studio-size-readout",
+                        "data-testid": "studio-editor-font-size-readout",
+                        "{cur_editor_font_size} px"
+                      }
+                      Button {
+                        variant: ButtonVariant::Outline,
+                        size: ButtonSize::Xs,
+                        disabled: cur_editor_font_size >= MAX_EDITOR_FONT_SIZE,
+                        "aria-label": loc.t("Increase editor font size", "增大编辑器字号"),
+                        onclick: move |_| {
+                          update_editor_font_size(cur_editor_font_size.saturating_add(1));
+                        },
+                        "+"
+                      }
+                    }
+                  }
+
+                  div {
+                    class: "studio-settings-preview",
+                    "data-testid": "studio-editor-font-preview",
+                    div {
+                      class: "studio-settings-preview-inner",
+                      pre {
+                        class: "studio-settings-preview-gutter",
+                        "aria-hidden": "true",
+                        dangerous_inner_html: "{preview_gutter_html}",
+                      }
+                      pre {
+                        class: "studio-settings-preview-code",
+                        code { dangerous_inner_html: "{preview_code_html}" }
+                      }
+                    }
+                  }
+                }
+
+                div {
+                  class: "studio-section",
+                  div {
+                    class: "studio-section-title",
+                    {loc.t("Interface & Card Defaults", "界面与卡片全局默认")}
+                  }
+                  div {
+                    class: "studio-kv",
+                    span { class: "studio-kv-key", {loc.t("Default Card Font", "默认卡片字体")} }
+                    div {
+                      class: "studio-kv-control",
+                      NativeSelect {
+                        size: NativeSelectSize::Sm,
+                        "data-testid": "studio-default-card-font-select",
+                        "aria-label": loc.t("Default card code font", "全局默认卡片代码字体"),
+                        on_value_change: move |val: String| {
+                          let next = if val.is_empty() { None } else { Some(val) };
+                          match workspace.write().set_default_card_font_family(next) {
+                            Ok((family, _)) => push_notice(
+                              loc.t("Default Card Font Updated", "已更新默认卡片字体"),
+                              if loc == UiLocale::Zh {
+                                format!("全局默认卡片字体已设为「{family}」。")
+                              } else {
+                                format!("Global default card font set to '{family}'.")
+                              },
+                              NoticeLevel::Success,
+                            ),
+                            Err(err) => push_notice(
+                              loc.t("Font Update Failed", "更新字体失败"),
+                              err,
+                              NoticeLevel::Error,
+                            ),
+                          }
+                        },
+                        NativeSelectOption {
+                          value: "".to_owned(),
+                          selected: user_default_card_font.is_empty(),
+                          {loc.t("Built-in (JetBrains Mono)", "内置默认 (JetBrains Mono)")}
+                        }
+                        for font_name in &available_code_fonts {
+                          NativeSelectOption {
+                            key: "def-card-font-{font_name}",
+                            value: font_name.clone(),
+                            selected: !user_default_card_font.is_empty()
+                              && user_default_card_font.eq_ignore_ascii_case(font_name),
+                            "{font_name}"
+                          }
+                        }
+                      }
+                    }
+                  }
+                  div {
+                    class: "studio-kv",
+                    span { class: "studio-kv-key", {loc.t("UI Language", "界面语言")} }
+                    div {
+                      class: "studio-seg-group",
+                      button {
+                        r#type: "button",
+                        class: "studio-seg-btn",
+                        "data-active": if loc == UiLocale::Zh { "true" } else { "false" },
+                        onclick: move |_| {
+                          locale.set(UiLocale::Zh);
+                          if !cfg!(test) {
+                            let mut cfg = UserConfig::load_default().unwrap_or_default();
+                            cfg.locale = Some(UiLocale::Zh.id().to_owned());
+                            let _ = cfg.save_default();
+                          }
+                        },
+                        "简体中文"
+                      }
+                      button {
+                        r#type: "button",
+                        class: "studio-seg-btn",
+                        "data-active": if loc == UiLocale::En { "true" } else { "false" },
+                        onclick: move |_| {
+                          locale.set(UiLocale::En);
+                          if !cfg!(test) {
+                            let mut cfg = UserConfig::load_default().unwrap_or_default();
+                            cfg.locale = Some(UiLocale::En.id().to_owned());
+                            let _ = cfg.save_default();
+                          }
+                        },
+                        "English"
+                      }
+                    }
+                  }
+                  div {
+                    class: "studio-kv",
+                    span { class: "studio-kv-key", {loc.t("Appearance", "界面外观")} }
+                    div {
+                      class: "studio-seg-group",
+                      button {
+                        r#type: "button",
+                        class: "studio-seg-btn",
+                        "data-active": if dark_chrome() { "true" } else { "false" },
+                        onclick: move |_| dark_chrome.set(true),
+                        {loc.t("Dark", "深色")}
+                      }
+                      button {
+                        r#type: "button",
+                        class: "studio-seg-btn",
+                        "data-active": if !dark_chrome() { "true" } else { "false" },
+                        onclick: move |_| dark_chrome.set(false),
+                        {loc.t("Light", "浅色")}
+                      }
+                    }
+                  }
+                  p {
+                    class: "text-xs text-muted-foreground",
+                    style: "margin: 0; line-height: 1.45;",
+                    {loc.t(
+                      "Changes apply live and save automatically. Per-card font overrides remain in the right-hand Design panel.",
+                      "修改实时生效并自动保存；单张卡片的独立导出字体仍可在右侧「设计」面板中调整。",
+                    )}
+                  }
+                }
+              }
+
+              div {
+                class: "studio-modal-footer",
+                span {
+                  class: "studio-modal-path",
+                  title: "{config_path_hint}",
+                  "{config_path_hint}"
+                }
+                div {
+                  class: "studio-modal-actions",
+                  Button {
+                    variant: ButtonVariant::Primary,
+                    size: ButtonSize::Xs,
+                    onclick: move |_| settings_open.set(false),
+                    {loc.t("Done", "完成")}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
     // Toast viewport strictly mounted OUTSIDE ResizablePanelGroup (`overflow-hidden`).
     SonnerViewport {
       placement: SonnerPlacement::BottomRight,
@@ -3237,7 +3726,13 @@ fn nudge_callout(
 }
 
 fn init_workspace(config: &StudioLaunchConfig) -> StudioWorkspace {
-  let font_opts = config.font_options.clone();
+  let mut font_opts = config.font_options.clone();
+  if let Some(ref explicit_ed) = config.initial_editor_font_family {
+    let trimmed = explicit_ed.trim();
+    if !trimmed.is_empty() {
+      font_opts.editor_font_family = Some(trimmed.to_owned());
+    }
+  }
   if let Some(ref path) = config.initial_file
     && let Ok((ws, _)) = StudioWorkspace::open_or_import_path_with_fonts(path, font_opts.clone())
   {
@@ -3282,6 +3777,46 @@ fn compute_panel_layout(
   };
   let eff_center = (100.0 - eff_left - eff_right).clamp(24.0, 100.0);
   (eff_left, eff_center, eff_right)
+}
+
+fn sanitize_css_font_family(raw: &str) -> String {
+  let mut out = String::with_capacity(raw.len());
+  for ch in raw.trim().chars() {
+    if ch.is_control() || matches!(ch, ';' | '{' | '}' | '<' | '>') {
+      continue;
+    }
+    if ch == '\\' || ch == '\'' {
+      out.push('\\');
+    }
+    out.push(ch);
+  }
+  out
+}
+
+/// Computes an integer CSS line-height (px) paired with `font_size` so `<pre>`,
+/// `<textarea>`, and sticky line-number gutters stay pixel-locked without subpixel drift.
+#[must_use]
+fn editor_line_height_px(font_size: u16) -> u16 {
+  let clamped = clamp_editor_font_size(font_size);
+  let scaled = (f32::from(clamped) * 1.58).round() as u16;
+  scaled.max(clamped.saturating_add(5))
+}
+
+/// Builds the tiny `:root` CSS override stylesheet driving `--studio-editor-font`,
+/// `--studio-editor-size`, and `--studio-editor-line-height` across Visual & IR editors.
+#[must_use]
+fn build_editor_typography_css(font_family: &str, font_size: u16) -> String {
+  let clamped = clamp_editor_font_size(font_size);
+  let lh = editor_line_height_px(clamped);
+  let safe = sanitize_css_font_family(font_family);
+  let stack = if safe.is_empty() {
+    "'JetBrains Mono', 'Noto Sans SC', ui-monospace, monospace".to_owned()
+  } else {
+    format!("'{safe}', 'Noto Sans SC', ui-monospace, monospace")
+  };
+  format!(
+    ":root {{ --studio-editor-font: {stack}; --studio-editor-size: {clamped}px; --studio-editor-line-height: {lh}px; }}"
+  )
 }
 
 const fn notice_to_sonner(level: NoticeLevel) -> SonnerVariant {
@@ -3612,6 +4147,9 @@ mod tests {
       StudioLaunchConfig {
         initial_sample: BuiltInSample::PptSingle,
         initial_locale: Some(UiLocale::Zh),
+        initial_settings_open: true,
+        initial_editor_font_family: Some("Monaco".to_owned()),
+        initial_editor_font_size: Some(15),
         ..StudioLaunchConfig::default()
       },
     ];
@@ -3633,6 +4171,52 @@ mod tests {
       missing.is_empty(),
       "studio.css is missing CSS rules for rendered SSR classes: {missing:?}"
     );
+
+    // Verify Settings modal mounts strictly OUTSIDE ResizablePanelGroup (`</main>`),
+    // injects custom editor typography CSS variables, and translates cleanly in zh/en.
+    let settings_cfg = StudioLaunchConfig {
+      initial_sample: BuiltInSample::PptSingle,
+      initial_locale: Some(UiLocale::Zh),
+      initial_settings_open: true,
+      initial_editor_font_family: Some("Monaco".to_owned()),
+      initial_editor_font_size: Some(15),
+      ..StudioLaunchConfig::default()
+    };
+    let mut settings_dom = VirtualDom::new_with_props(
+      StudioApp,
+      StudioAppProps {
+        config: settings_cfg,
+      },
+    );
+    settings_dom.rebuild_in_place();
+    let settings_html = dioxus_ssr::render(&settings_dom);
+    assert!(settings_html.contains(r#"data-testid="studio-settings-btn""#));
+    assert!(settings_html.contains(r#"data-testid="studio-settings-modal""#));
+    assert!(settings_html.contains(r#"data-testid="studio-editor-font-select""#));
+    assert!(settings_html.contains(r#"data-testid="studio-editor-font-size-control""#));
+    assert!(settings_html.contains(r#"data-testid="studio-editor-font-preview""#));
+    assert!(settings_html.contains("偏好设置"));
+    assert!(settings_html.contains("编辑器字体"));
+    assert!(settings_html.contains("字体大小"));
+    assert!(settings_html.contains("15 px"));
+    assert!(settings_html.contains(
+      "--studio-editor-font: 'Monaco', 'Noto Sans SC', ui-monospace, monospace; --studio-editor-size: 15px; --studio-editor-line-height: 24px;"
+    ));
+    let settings_main_end = settings_html.find("</main>").expect("</main> present");
+    let settings_modal_pos = settings_html
+      .find(r#"data-testid="studio-settings-modal""#)
+      .expect("settings modal present");
+    assert!(
+      settings_modal_pos > settings_main_end,
+      "settings modal MUST be mounted outside ResizablePanelGroup (<main>) and CSS transform"
+    );
+
+    // Verify CSS helper sanitizes unsafe characters and clamps out-of-range sizes.
+    assert_eq!(editor_line_height_px(12), 19);
+    assert_eq!(editor_line_height_px(15), 24);
+    let sanitized = build_editor_typography_css("Monaco'; } body { color: red", 99);
+    assert!(!sanitized.contains("body {"));
+    assert!(sanitized.contains("--studio-editor-size: 24px;"));
 
     // Verify bilingual Chinese SSR mode translates core topbar, editor, focus, and inspector copy.
     let zh_cfg = StudioLaunchConfig {
@@ -3676,6 +4260,10 @@ mod tests {
       };
       let _ = std::fs::write(dir.join("studio-en-dark.html"), wrap(&ppt_html, true));
       let _ = std::fs::write(dir.join("studio-zh-dark.html"), wrap(&zh_html, true));
+      let _ = std::fs::write(
+        dir.join("studio-settings-zh-dark.html"),
+        wrap(&settings_html, true),
+      );
     }
 
     // Verify unsaved confirmation banner and recent files dropdown render cleanly.

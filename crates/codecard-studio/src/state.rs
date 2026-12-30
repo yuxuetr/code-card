@@ -309,6 +309,7 @@ pub struct PreviewSnapshot {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StudioFontOptions {
   pub default_font_family: Option<String>,
+  pub editor_font_family: Option<String>,
   pub font_dirs: Vec<PathBuf>,
   pub font_files: Vec<PathBuf>,
   pub allow_system_fonts: bool,
@@ -326,8 +327,13 @@ impl StudioFontOptions {
       }
     }
     let default_font_family = UserConfig::env_font_family().or(cfg.font_family);
+    let editor_font_family = cfg
+      .editor_font_family
+      .map(|s| s.trim().to_owned())
+      .filter(|s| !s.is_empty());
     Self {
       default_font_family,
+      editor_font_family,
       font_dirs,
       font_files: cfg.font_files,
       allow_system_fonts: cfg.system_fonts,
@@ -360,6 +366,14 @@ impl StudioFontOptions {
       .with_code_font_policy(policy);
     if let Some(req) = engine.requested_code_family(None).map(str::to_owned) {
       engine.ensure_family_loaded(&req);
+    }
+    if let Some(ed) = self
+      .editor_font_family
+      .as_deref()
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+    {
+      engine.ensure_family_loaded(ed);
     }
     engine
   }
@@ -971,6 +985,9 @@ impl StudioWorkspace {
     if let Some(ref def) = self.font_options.default_font_family {
       push_unique(def);
     }
+    if let Some(ref ed) = self.font_options.editor_font_family {
+      push_unique(ed);
+    }
     for loaded in self.text_engine.loaded_families() {
       if !loaded.bundled {
         push_unique(&loaded.family);
@@ -1019,6 +1036,95 @@ impl StudioWorkspace {
       .ok_or_else(|| format!("no font family found in '{}'", path.display()))?;
     self.set_font_family(Some(primary.clone()))?;
     Ok(primary)
+  }
+
+  /// Ensures `family` is loaded into the bundled font database and refreshes `@font-face`
+  /// CSS when new custom/system faces are discovered (never dirties the IR document).
+  pub fn ensure_font_family_loaded(&mut self, family: &str) {
+    let trimmed = family.trim();
+    if trimmed.is_empty() {
+      return;
+    }
+    self.text_engine.ensure_family_loaded(trimmed);
+    let cur_faces = self.text_engine.bundle().faces().len();
+    if cur_faces != self.loaded_face_count {
+      self.loaded_face_count = cur_faces;
+      self.custom_font_css = build_custom_font_face_css(self.text_engine.bundle());
+    }
+  }
+
+  /// Updates the Studio editor code font preference (`None` = follow active card code font)
+  /// and preloads any referenced custom/system face for `@font-face` injection without
+  /// mutating or dirtying the active IR document.
+  pub fn set_editor_font_family(&mut self, font_family: Option<String>) {
+    let cleaned = font_family
+      .map(|s| s.trim().to_owned())
+      .filter(|s| !s.is_empty());
+    if let Some(ref name) = cleaned {
+      self.ensure_font_family_loaded(name);
+    }
+    self.font_options.editor_font_family = cleaned;
+  }
+
+  /// Loads a local `.ttf`/`.otf`/`.ttc` font file specifically for Studio's code editors
+  /// (Visual & IR Source) without mutating or dirtying the active card's `theme.font_family`.
+  pub fn load_font_file_for_editor(&mut self, path: &Path) -> Result<String, String> {
+    let families = self
+      .text_engine
+      .load_font_file(path)
+      .map_err(|e| format!("failed to load font '{}': {e}", path.display()))?;
+    let path_buf = path.to_path_buf();
+    if !self.font_options.font_files.contains(&path_buf) {
+      self.font_options.font_files.push(path_buf);
+    }
+    self.loaded_face_count = self.text_engine.bundle().faces().len();
+    self.custom_font_css = build_custom_font_face_css(self.text_engine.bundle());
+    let primary = families
+      .into_iter()
+      .next()
+      .ok_or_else(|| format!("no font family found in '{}'", path.display()))?;
+    self.font_options.editor_font_family = Some(primary.clone());
+    Ok(primary)
+  }
+
+  /// Updates the global default card code font (`None` = built-in `JetBrains Mono`) and
+  /// refreshes the preview in place without modifying or dirtying the active IR document.
+  pub fn set_default_card_font_family(
+    &mut self,
+    font_family: Option<String>,
+  ) -> Result<(String, Option<PathBuf>), String> {
+    let cleaned = font_family
+      .map(|s| s.trim().to_owned())
+      .filter(|s| !s.is_empty());
+    let policy = match cleaned.as_deref() {
+      Some(name) => {
+        self.text_engine.ensure_family_loaded(name);
+        CodeFontPolicy::FallbackDefault(name.to_owned())
+      }
+      None => CodeFontPolicy::DocumentOrBundled,
+    };
+    self.font_options.default_font_family = cleaned.clone();
+    self.text_engine.set_code_font_policy(policy);
+    self.rebuild_derived()?;
+    let saved_path = if cfg!(test) {
+      None
+    } else {
+      let mut cfg = UserConfig::load_default().unwrap_or_default();
+      cfg.font_family = cleaned.clone();
+      for file in &self.font_options.font_files {
+        if !cfg.font_files.contains(file) {
+          cfg.font_files.push(file.clone());
+        }
+      }
+      for dir in &self.font_options.font_dirs {
+        if !cfg.font_dirs.contains(dir) {
+          cfg.font_dirs.push(dir.clone());
+        }
+      }
+      Some(cfg.save_default()?)
+    };
+    let effective = cleaned.unwrap_or_else(|| DEFAULT_CODE_FONT_FAMILY.to_owned());
+    Ok((effective, saved_path))
   }
 
   /// Persists the currently active code font (and any custom loaded font paths) to
@@ -3556,6 +3662,48 @@ mod tests {
       assert!(ws.preview.svg.contains("Monaco"));
       assert!(ws.custom_font_face_css().contains("font-family: 'Monaco';"));
       assert!(ws.lint_report.is_strict_ok());
+    }
+  }
+
+  #[test]
+  fn editor_font_preferences_do_not_dirty_document_and_inject_font_face() {
+    let mut ws = StudioWorkspace::from_sample(BuiltInSample::PptSingle).expect("load");
+    assert!(!ws.dirty);
+    assert!(ws.doc.theme.font_family.is_none());
+
+    ws.set_editor_font_family(Some("Menlo".to_owned()));
+    assert!(!ws.dirty);
+    assert!(ws.doc.theme.font_family.is_none());
+    assert_eq!(
+      ws.font_options().editor_font_family.as_deref(),
+      Some("Menlo")
+    );
+    assert!(
+      ws.available_code_fonts(&[])
+        .iter()
+        .any(|f| f.eq_ignore_ascii_case("Menlo"))
+    );
+
+    let monaco = Path::new("/System/Library/Fonts/Monaco.ttf");
+    if monaco.exists() {
+      let family = ws
+        .load_font_file_for_editor(monaco)
+        .expect("load editor monaco");
+      assert_eq!(family, "Monaco");
+      assert!(!ws.dirty, "loading an editor font must never dirty the IR");
+      assert!(
+        ws.doc.theme.font_family.is_none(),
+        "editor font load must not mutate card theme.font_family"
+      );
+      assert_eq!(ws.active_code_font_family(), "JetBrains Mono");
+      assert!(ws.custom_font_face_css().contains("font-family: 'Monaco';"));
+
+      let (default_name, _) = ws
+        .set_default_card_font_family(Some("Monaco".to_owned()))
+        .expect("set default card font");
+      assert_eq!(default_name, "Monaco");
+      assert!(!ws.dirty);
+      assert_eq!(ws.active_code_font_family(), "Monaco");
     }
   }
 

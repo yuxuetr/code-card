@@ -12,6 +12,25 @@ use serde::{Deserialize, Serialize};
 use crate::ir::{Document, ThemePreset};
 use crate::parse_raw_value;
 
+/// Default code editor font size (CSS px) in Desktop Studio.
+pub const DEFAULT_EDITOR_FONT_SIZE: u16 = 12;
+/// Minimum allowed code editor font size (CSS px) in Desktop Studio.
+pub const MIN_EDITOR_FONT_SIZE: u16 = 10;
+/// Maximum allowed code editor font size (CSS px) in Desktop Studio.
+pub const MAX_EDITOR_FONT_SIZE: u16 = 24;
+
+/// Clamps an arbitrary editor font size into `[MIN_EDITOR_FONT_SIZE, MAX_EDITOR_FONT_SIZE]`.
+#[must_use]
+pub const fn clamp_editor_font_size(size: u16) -> u16 {
+  if size < MIN_EDITOR_FONT_SIZE {
+    MIN_EDITOR_FONT_SIZE
+  } else if size > MAX_EDITOR_FONT_SIZE {
+    MAX_EDITOR_FONT_SIZE
+  } else {
+    size
+  }
+}
+
 /// Persistent user defaults loaded from `~/.config/codecard/config.yaml`
 /// (overrideable via `CODECARD_CONFIG`; disabled when `CODECARD_NO_CONFIG` is set).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,6 +59,13 @@ pub struct UserConfig {
   /// Preferred Studio UI locale (`"zh"` or `"en"`). When omitted, Studio auto-detects system locale.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub locale: Option<String>,
+  /// Optional code font family override for Studio's Visual & IR Source code editors.
+  /// When `None`, Studio code editors automatically follow the active card code font.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub editor_font_family: Option<String>,
+  /// Optional code font size (CSS px, `10..=24`, default `12`) for Studio's Visual & IR Source editors.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub editor_font_size: Option<u16>,
 }
 
 impl Default for UserConfig {
@@ -52,6 +78,8 @@ impl Default for UserConfig {
       system_fonts: true,
       recent_files: Vec::new(),
       locale: None,
+      editor_font_family: None,
+      editor_font_size: None,
     }
   }
 }
@@ -181,6 +209,14 @@ impl UserConfig {
     self.recent_files.insert(0, normalized);
     self.recent_files.truncate(limit);
   }
+
+  /// Returns the clamped Studio code editor font size in CSS px (`10..=24`, default `12`).
+  #[must_use]
+  pub fn effective_editor_font_size(&self) -> u16 {
+    self
+      .editor_font_size
+      .map_or(DEFAULT_EDITOR_FONT_SIZE, clamp_editor_font_size)
+  }
 }
 
 /// Returns `true` when raw YAML/JSON IR text explicitly specifies a non-null `theme.preset`.
@@ -239,7 +275,12 @@ mod tests {
       system_fonts: true,
       recent_files: Vec::new(),
       locale: Some("zh".to_owned()),
+      editor_font_family: Some("Monaco".to_owned()),
+      editor_font_size: Some(14),
     };
+    assert_eq!(cfg.effective_editor_font_size(), 14);
+    assert_eq!(clamp_editor_font_size(6), MIN_EDITOR_FONT_SIZE);
+    assert_eq!(clamp_editor_font_size(40), MAX_EDITOR_FONT_SIZE);
     cfg.record_recent_file(PathBuf::from("/tmp/first.codecard.yaml"), 2);
     cfg.record_recent_file(PathBuf::from("/tmp/second.codecard.yaml"), 2);
     cfg.record_recent_file(PathBuf::from("/tmp/first.codecard.yaml"), 2);
@@ -260,6 +301,17 @@ mod tests {
     let loaded = UserConfig::load_from_path(&tmp).expect("load config");
     let _ = fs::remove_file(&tmp);
     assert_eq!(loaded, cfg);
+
+    // Legacy config YAML without editor_font_* fields must deserialize cleanly with defaults.
+    let legacy: UserConfig =
+      serde_saphyr::from_str("font_family: Monaco\nlocale: zh\n").expect("parse legacy yaml");
+    assert_eq!(legacy.font_family.as_deref(), Some("Monaco"));
+    assert_eq!(legacy.editor_font_family, None);
+    assert_eq!(legacy.editor_font_size, None);
+    assert_eq!(
+      legacy.effective_editor_font_size(),
+      DEFAULT_EDITOR_FONT_SIZE
+    );
   }
 
   #[test]
