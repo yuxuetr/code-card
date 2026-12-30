@@ -1,9 +1,97 @@
-//! WCAG-AA color math, 5 built-in dark/light/print theme presets, and whitelisted
-//! `theme.tokens` override resolution.
+//! WCAG-AA color math, 20 built-in dark/light/print theme presets with shared
+//! metadata/swatches, and whitelisted `theme.tokens` override resolution.
 
+#[cfg(feature = "schema")]
+use schemars::JsonSchema;
+use serde::Serialize;
 use thiserror::Error;
 
 use crate::ir::{ThemeConfig, ThemePreset, Tone};
+
+/// Polarity category for grouping built-in themes in CLI listings and Studio pickers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeCategory {
+  Dark,
+  Light,
+}
+
+/// Representative 5-color swatch derived directly from a [`ResolvedTheme`] for previews.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ThemeSwatch {
+  pub background: Color,
+  pub foreground: Color,
+  pub accent: Color,
+  pub keyword: Color,
+  pub string: Color,
+}
+
+/// Unified metadata for a built-in [`ThemePreset`], shared by CLI, MCP, and Studio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ThemeMeta {
+  pub preset: ThemePreset,
+  pub id: &'static str,
+  pub label: &'static str,
+  pub category: ThemeCategory,
+  pub description: &'static str,
+  pub swatch: ThemeSwatch,
+}
+
+/// Returns single-source metadata and representative color swatches for `preset`.
+#[must_use]
+pub fn theme_meta(preset: ThemePreset) -> ThemeMeta {
+  let resolved = ResolvedTheme::from_preset(preset);
+  ThemeMeta {
+    preset,
+    id: preset.id(),
+    label: preset.label(),
+    category: if preset.is_light() {
+      ThemeCategory::Light
+    } else {
+      ThemeCategory::Dark
+    },
+    description: theme_description(preset),
+    swatch: ThemeSwatch {
+      background: resolved.card_bg,
+      foreground: resolved.text_fg,
+      accent: resolved.tone(Tone::Accent).stroke,
+      keyword: resolved.syntax.keyword,
+      string: resolved.syntax.string,
+    },
+  }
+}
+
+/// Returns metadata for all 20 built-in WCAG-AA themes in canonical order (13 dark + 7 light).
+#[must_use]
+pub fn builtin_themes() -> Vec<ThemeMeta> {
+  ThemePreset::ALL.iter().copied().map(theme_meta).collect()
+}
+
+const fn theme_description(preset: ThemePreset) -> &'static str {
+  match preset {
+    ThemePreset::TokyoNight => "Deep indigo night tuned for slides and dark video",
+    ThemePreset::CatppuccinMocha => "Soothing pastel dark for smooth code animations",
+    ThemePreset::GithubDark => "Crisp GitHub dark ideal for diffs and PR reviews",
+    ThemePreset::Dracula => "Iconic high-energy violet, pink, and cyan dark",
+    ThemePreset::Nord => "Calm arctic slate blue with cool frost syntax",
+    ThemePreset::OneDarkPro => "Classic Atom/VS Code balanced slate dark",
+    ThemePreset::MonokaiPro => "Warm charcoal with vivid magenta, green, and gold",
+    ThemePreset::GruvboxDark => "Retro warm groove with earthy cream and amber",
+    ThemePreset::SolarizedDark => "Precision deep teal with balanced warm highlights",
+    ThemePreset::RosePine => "Atmospheric muted rose, pine, and gold twilight",
+    ThemePreset::Kanagawa => "Ink-wash indigo inspired by The Great Wave",
+    ThemePreset::NightOwl => "Deep ocean navy engineered for high night legibility",
+    ThemePreset::VitesseDark => "Minimalist near-black with restrained botanical tones",
+    ThemePreset::GithubLight => "Clean daylight white for docs, blogs, and decks",
+    ThemePreset::AcademicPrint => "Ultra-high-contrast ink tuned for vector PDF print",
+    ThemePreset::CatppuccinLatte => "Soft airy pastel light with crisp contrast",
+    ThemePreset::RosePineDawn => "Warm parchment paper with rose, pine, and plum",
+    ThemePreset::SolarizedLight => "Classic warm cream canvas with precision accents",
+    ThemePreset::GruvboxLight => "Retro warm ivory with rich earthy contrast",
+    ThemePreset::VitesseLight => "Minimalist crisp paper with calm teal and olive",
+  }
+}
 
 /// sRGB 24-bit color with exact WCAG 2.1 luminance and contrast ratio helpers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -202,8 +290,23 @@ impl ResolvedTheme {
       ThemePreset::TokyoNight => tokyo_night(),
       ThemePreset::CatppuccinMocha => catppuccin_mocha(),
       ThemePreset::GithubDark => github_dark(),
+      ThemePreset::Dracula => dracula(),
+      ThemePreset::Nord => nord(),
+      ThemePreset::OneDarkPro => one_dark_pro(),
+      ThemePreset::MonokaiPro => monokai_pro(),
+      ThemePreset::GruvboxDark => gruvbox_dark(),
+      ThemePreset::SolarizedDark => solarized_dark(),
+      ThemePreset::RosePine => rose_pine(),
+      ThemePreset::Kanagawa => kanagawa(),
+      ThemePreset::NightOwl => night_owl(),
+      ThemePreset::VitesseDark => vitesse_dark(),
       ThemePreset::GithubLight => github_light(),
       ThemePreset::AcademicPrint => academic_print(),
+      ThemePreset::CatppuccinLatte => catppuccin_latte(),
+      ThemePreset::RosePineDawn => rose_pine_dawn(),
+      ThemePreset::SolarizedLight => solarized_light(),
+      ThemePreset::GruvboxLight => gruvbox_light(),
+      ThemePreset::VitesseLight => vitesse_light(),
     }
   }
 
@@ -620,27 +723,816 @@ fn academic_print() -> ResolvedTheme {
   }
 }
 
+fn dracula() -> ResolvedTheme {
+  ResolvedTheme {
+    preset: ThemePreset::Dracula,
+    is_light: false,
+    canvas_bg: Color::rgb(24, 25, 34),
+    card_bg: Color::rgb(40, 42, 54),
+    chrome_bg: Color::rgb(33, 34, 44),
+    terminal_bg: Color::rgb(29, 30, 39),
+    border: Color::rgb(68, 71, 90),
+    gutter_fg: Color::rgb(142, 152, 198),
+    title_fg: Color::rgb(248, 248, 242),
+    subtitle_fg: Color::rgb(180, 186, 214),
+    text_fg: Color::rgb(248, 248, 242),
+    fold_bg: Color::rgb(52, 55, 70),
+    fold_fg: Color::rgb(189, 196, 224),
+    diff_added_bg: Color::rgb(34, 62, 48),
+    diff_added_word_bg: Color::rgb(48, 102, 72),
+    diff_added_fg: Color::rgb(80, 250, 123),
+    diff_removed_bg: Color::rgb(74, 36, 46),
+    diff_removed_word_bg: Color::rgb(124, 50, 66),
+    diff_removed_fg: Color::rgb(255, 122, 122),
+    diff_modified_bg: Color::rgb(66, 62, 40),
+    diff_modified_fg: Color::rgb(241, 250, 140),
+    tones: [
+      make_tone(Color::rgb(189, 147, 249), 0.15, false), // Accent (purple)
+      make_tone(Color::rgb(139, 233, 253), 0.14, false), // Info (cyan)
+      make_tone(Color::rgb(255, 184, 108), 0.15, false), // Warning (orange)
+      make_tone(Color::rgb(255, 118, 118), 0.16, false), // Danger (red)
+      make_tone(Color::rgb(80, 250, 123), 0.14, false),  // Success (green)
+    ],
+    syntax: SyntaxPalette {
+      plain: Color::rgb(248, 248, 242),
+      comment: Color::rgb(154, 166, 214),
+      keyword: Color::rgb(255, 121, 198),
+      string: Color::rgb(241, 250, 140),
+      number: Color::rgb(189, 147, 249),
+      function: Color::rgb(80, 250, 123),
+      type_name: Color::rgb(139, 233, 253),
+      constant: Color::rgb(189, 147, 249),
+      operator: Color::rgb(255, 121, 198),
+      variable: Color::rgb(248, 248, 242),
+      attribute: Color::rgb(255, 184, 108),
+      macro_name: Color::rgb(139, 233, 253),
+      punctuation: Color::rgb(206, 212, 230),
+      tag: Color::rgb(255, 121, 198),
+    },
+    ansi: dark_ansi_palette(),
+    shadow_color: Color::rgb(10, 11, 16),
+    default_dim_opacity: ThemePreset::Dracula.default_dim_opacity(),
+  }
+}
+
+fn nord() -> ResolvedTheme {
+  ResolvedTheme {
+    preset: ThemePreset::Nord,
+    is_light: false,
+    canvas_bg: Color::rgb(35, 40, 50),
+    card_bg: Color::rgb(46, 52, 64),
+    chrome_bg: Color::rgb(39, 44, 55),
+    terminal_bg: Color::rgb(36, 41, 51),
+    border: Color::rgb(76, 86, 106),
+    gutter_fg: Color::rgb(156, 169, 192),
+    title_fg: Color::rgb(236, 239, 244),
+    subtitle_fg: Color::rgb(184, 194, 212),
+    text_fg: Color::rgb(236, 239, 244),
+    fold_bg: Color::rgb(59, 66, 82),
+    fold_fg: Color::rgb(204, 212, 226),
+    diff_added_bg: Color::rgb(46, 66, 58),
+    diff_added_word_bg: Color::rgb(66, 100, 82),
+    diff_added_fg: Color::rgb(163, 190, 140),
+    diff_removed_bg: Color::rgb(76, 48, 56),
+    diff_removed_word_bg: Color::rgb(118, 66, 76),
+    diff_removed_fg: Color::rgb(235, 142, 150),
+    diff_modified_bg: Color::rgb(74, 68, 50),
+    diff_modified_fg: Color::rgb(235, 203, 139),
+    tones: [
+      make_tone(Color::rgb(136, 192, 208), 0.15, false), // Accent (frost)
+      make_tone(Color::rgb(143, 188, 187), 0.14, false), // Info (teal frost)
+      make_tone(Color::rgb(235, 203, 139), 0.15, false), // Warning (aurora yellow)
+      make_tone(Color::rgb(235, 142, 150), 0.16, false), // Danger (aurora red lifted)
+      make_tone(Color::rgb(163, 190, 140), 0.14, false), // Success (aurora green)
+    ],
+    syntax: SyntaxPalette {
+      plain: Color::rgb(236, 239, 244),
+      comment: Color::rgb(164, 177, 198),
+      keyword: Color::rgb(145, 182, 222),
+      string: Color::rgb(163, 190, 140),
+      number: Color::rgb(206, 170, 200),
+      function: Color::rgb(136, 192, 208),
+      type_name: Color::rgb(143, 188, 187),
+      constant: Color::rgb(206, 170, 200),
+      operator: Color::rgb(145, 182, 222),
+      variable: Color::rgb(229, 233, 240),
+      attribute: Color::rgb(226, 160, 132),
+      macro_name: Color::rgb(235, 203, 139),
+      punctuation: Color::rgb(194, 204, 220),
+      tag: Color::rgb(235, 142, 150),
+    },
+    ansi: dark_ansi_palette(),
+    shadow_color: Color::rgb(16, 20, 28),
+    default_dim_opacity: ThemePreset::Nord.default_dim_opacity(),
+  }
+}
+
+fn one_dark_pro() -> ResolvedTheme {
+  ResolvedTheme {
+    preset: ThemePreset::OneDarkPro,
+    is_light: false,
+    canvas_bg: Color::rgb(28, 31, 38),
+    card_bg: Color::rgb(40, 44, 52),
+    chrome_bg: Color::rgb(33, 37, 43),
+    terminal_bg: Color::rgb(30, 34, 40),
+    border: Color::rgb(62, 68, 81),
+    gutter_fg: Color::rgb(146, 155, 172),
+    title_fg: Color::rgb(234, 238, 246),
+    subtitle_fg: Color::rgb(174, 182, 196),
+    text_fg: Color::rgb(214, 220, 232),
+    fold_bg: Color::rgb(52, 57, 68),
+    fold_fg: Color::rgb(184, 192, 206),
+    diff_added_bg: Color::rgb(38, 58, 44),
+    diff_added_word_bg: Color::rgb(54, 94, 62),
+    diff_added_fg: Color::rgb(152, 195, 121),
+    diff_removed_bg: Color::rgb(68, 38, 44),
+    diff_removed_word_bg: Color::rgb(116, 54, 62),
+    diff_removed_fg: Color::rgb(235, 126, 134),
+    diff_modified_bg: Color::rgb(66, 58, 38),
+    diff_modified_fg: Color::rgb(229, 192, 123),
+    tones: [
+      make_tone(Color::rgb(97, 175, 239), 0.15, false), // Accent (blue)
+      make_tone(Color::rgb(86, 182, 194), 0.14, false), // Info (cyan)
+      make_tone(Color::rgb(229, 192, 123), 0.15, false), // Warning (yellow)
+      make_tone(Color::rgb(235, 126, 134), 0.16, false), // Danger (coral)
+      make_tone(Color::rgb(152, 195, 121), 0.14, false), // Success (green)
+    ],
+    syntax: SyntaxPalette {
+      plain: Color::rgb(214, 220, 232),
+      comment: Color::rgb(154, 163, 180),
+      keyword: Color::rgb(206, 136, 228),
+      string: Color::rgb(152, 195, 121),
+      number: Color::rgb(218, 164, 114),
+      function: Color::rgb(110, 182, 244),
+      type_name: Color::rgb(229, 192, 123),
+      constant: Color::rgb(218, 164, 114),
+      operator: Color::rgb(96, 192, 204),
+      variable: Color::rgb(214, 220, 232),
+      attribute: Color::rgb(218, 164, 114),
+      macro_name: Color::rgb(96, 192, 204),
+      punctuation: Color::rgb(184, 192, 206),
+      tag: Color::rgb(235, 126, 134),
+    },
+    ansi: dark_ansi_palette(),
+    shadow_color: Color::rgb(12, 14, 18),
+    default_dim_opacity: ThemePreset::OneDarkPro.default_dim_opacity(),
+  }
+}
+
+fn monokai_pro() -> ResolvedTheme {
+  ResolvedTheme {
+    preset: ThemePreset::MonokaiPro,
+    is_light: false,
+    canvas_bg: Color::rgb(31, 28, 32),
+    card_bg: Color::rgb(45, 42, 46),
+    chrome_bg: Color::rgb(37, 34, 38),
+    terminal_bg: Color::rgb(34, 31, 35),
+    border: Color::rgb(74, 70, 76),
+    gutter_fg: Color::rgb(156, 152, 160),
+    title_fg: Color::rgb(252, 252, 250),
+    subtitle_fg: Color::rgb(188, 184, 190),
+    text_fg: Color::rgb(252, 252, 250),
+    fold_bg: Color::rgb(58, 54, 60),
+    fold_fg: Color::rgb(198, 194, 200),
+    diff_added_bg: Color::rgb(46, 62, 44),
+    diff_added_word_bg: Color::rgb(70, 102, 58),
+    diff_added_fg: Color::rgb(169, 220, 118),
+    diff_removed_bg: Color::rgb(74, 38, 48),
+    diff_removed_word_bg: Color::rgb(124, 52, 70),
+    diff_removed_fg: Color::rgb(255, 112, 146),
+    diff_modified_bg: Color::rgb(72, 62, 38),
+    diff_modified_fg: Color::rgb(255, 216, 102),
+    tones: [
+      make_tone(Color::rgb(255, 216, 102), 0.14, false), // Accent (gold)
+      make_tone(Color::rgb(120, 220, 232), 0.14, false), // Info (cyan)
+      make_tone(Color::rgb(252, 152, 103), 0.15, false), // Warning (orange)
+      make_tone(Color::rgb(255, 112, 146), 0.16, false), // Danger (magenta-red)
+      make_tone(Color::rgb(169, 220, 118), 0.14, false), // Success (green)
+    ],
+    syntax: SyntaxPalette {
+      plain: Color::rgb(252, 252, 250),
+      comment: Color::rgb(164, 160, 168),
+      keyword: Color::rgb(255, 112, 146),
+      string: Color::rgb(255, 216, 102),
+      number: Color::rgb(184, 170, 248),
+      function: Color::rgb(169, 220, 118),
+      type_name: Color::rgb(120, 220, 232),
+      constant: Color::rgb(184, 170, 248),
+      operator: Color::rgb(255, 112, 146),
+      variable: Color::rgb(252, 252, 250),
+      attribute: Color::rgb(252, 152, 103),
+      macro_name: Color::rgb(120, 220, 232),
+      punctuation: Color::rgb(200, 196, 202),
+      tag: Color::rgb(255, 112, 146),
+    },
+    ansi: dark_ansi_palette(),
+    shadow_color: Color::rgb(12, 10, 14),
+    default_dim_opacity: ThemePreset::MonokaiPro.default_dim_opacity(),
+  }
+}
+
+fn gruvbox_dark() -> ResolvedTheme {
+  ResolvedTheme {
+    preset: ThemePreset::GruvboxDark,
+    is_light: false,
+    canvas_bg: Color::rgb(29, 32, 33),
+    card_bg: Color::rgb(40, 40, 40),
+    chrome_bg: Color::rgb(33, 33, 33),
+    terminal_bg: Color::rgb(29, 32, 33),
+    border: Color::rgb(80, 73, 69),
+    gutter_fg: Color::rgb(168, 153, 132),
+    title_fg: Color::rgb(249, 245, 215),
+    subtitle_fg: Color::rgb(189, 174, 147),
+    text_fg: Color::rgb(235, 219, 178),
+    fold_bg: Color::rgb(56, 52, 50),
+    fold_fg: Color::rgb(204, 190, 162),
+    diff_added_bg: Color::rgb(48, 56, 36),
+    diff_added_word_bg: Color::rgb(78, 92, 46),
+    diff_added_fg: Color::rgb(184, 187, 38),
+    diff_removed_bg: Color::rgb(74, 38, 34),
+    diff_removed_word_bg: Color::rgb(122, 52, 44),
+    diff_removed_fg: Color::rgb(251, 114, 96),
+    diff_modified_bg: Color::rgb(70, 56, 32),
+    diff_modified_fg: Color::rgb(250, 189, 47),
+    tones: [
+      make_tone(Color::rgb(250, 189, 47), 0.15, false), // Accent (yellow)
+      make_tone(Color::rgb(131, 165, 152), 0.14, false), // Info (blue-aqua)
+      make_tone(Color::rgb(254, 146, 58), 0.15, false), // Warning (orange)
+      make_tone(Color::rgb(251, 114, 96), 0.16, false), // Danger (red)
+      make_tone(Color::rgb(184, 187, 38), 0.14, false), // Success (green)
+    ],
+    syntax: SyntaxPalette {
+      plain: Color::rgb(235, 219, 178),
+      comment: Color::rgb(168, 153, 132),
+      keyword: Color::rgb(251, 114, 96),
+      string: Color::rgb(184, 187, 38),
+      number: Color::rgb(218, 146, 168),
+      function: Color::rgb(142, 192, 124),
+      type_name: Color::rgb(250, 189, 47),
+      constant: Color::rgb(218, 146, 168),
+      operator: Color::rgb(254, 146, 58),
+      variable: Color::rgb(235, 219, 178),
+      attribute: Color::rgb(131, 165, 152),
+      macro_name: Color::rgb(142, 192, 124),
+      punctuation: Color::rgb(202, 188, 158),
+      tag: Color::rgb(251, 114, 96),
+    },
+    ansi: dark_ansi_palette(),
+    shadow_color: Color::rgb(14, 14, 14),
+    default_dim_opacity: ThemePreset::GruvboxDark.default_dim_opacity(),
+  }
+}
+
+fn solarized_dark() -> ResolvedTheme {
+  ResolvedTheme {
+    preset: ThemePreset::SolarizedDark,
+    is_light: false,
+    canvas_bg: Color::rgb(0, 32, 41),
+    card_bg: Color::rgb(0, 43, 54),
+    chrome_bg: Color::rgb(7, 54, 66),
+    terminal_bg: Color::rgb(0, 35, 44),
+    border: Color::rgb(30, 82, 96),
+    gutter_fg: Color::rgb(142, 165, 168),
+    title_fg: Color::rgb(253, 246, 227),
+    subtitle_fg: Color::rgb(168, 188, 190),
+    text_fg: Color::rgb(238, 232, 213),
+    fold_bg: Color::rgb(7, 54, 66),
+    fold_fg: Color::rgb(184, 200, 198),
+    diff_added_bg: Color::rgb(16, 66, 52),
+    diff_added_word_bg: Color::rgb(32, 104, 72),
+    diff_added_fg: Color::rgb(164, 194, 58),
+    diff_removed_bg: Color::rgb(70, 38, 46),
+    diff_removed_word_bg: Color::rgb(116, 54, 62),
+    diff_removed_fg: Color::rgb(244, 112, 108),
+    diff_modified_bg: Color::rgb(58, 58, 30),
+    diff_modified_fg: Color::rgb(218, 174, 48),
+    tones: [
+      make_tone(Color::rgb(82, 176, 240), 0.15, false), // Accent (blue)
+      make_tone(Color::rgb(72, 196, 188), 0.14, false), // Info (cyan)
+      make_tone(Color::rgb(218, 174, 48), 0.15, false), // Warning (yellow)
+      make_tone(Color::rgb(244, 112, 108), 0.16, false), // Danger (red)
+      make_tone(Color::rgb(164, 194, 58), 0.14, false), // Success (green)
+    ],
+    syntax: SyntaxPalette {
+      plain: Color::rgb(238, 232, 213),
+      comment: Color::rgb(154, 176, 178),
+      keyword: Color::rgb(164, 194, 58),
+      string: Color::rgb(72, 196, 188),
+      number: Color::rgb(240, 128, 176),
+      function: Color::rgb(82, 176, 240),
+      type_name: Color::rgb(218, 174, 48),
+      constant: Color::rgb(164, 168, 244),
+      operator: Color::rgb(242, 132, 82),
+      variable: Color::rgb(238, 232, 213),
+      attribute: Color::rgb(242, 132, 82),
+      macro_name: Color::rgb(164, 168, 244),
+      punctuation: Color::rgb(186, 200, 196),
+      tag: Color::rgb(244, 112, 108),
+    },
+    ansi: dark_ansi_palette(),
+    shadow_color: Color::rgb(0, 18, 24),
+    default_dim_opacity: ThemePreset::SolarizedDark.default_dim_opacity(),
+  }
+}
+
+fn rose_pine() -> ResolvedTheme {
+  ResolvedTheme {
+    preset: ThemePreset::RosePine,
+    is_light: false,
+    canvas_bg: Color::rgb(18, 16, 26),
+    card_bg: Color::rgb(25, 23, 36),
+    chrome_bg: Color::rgb(31, 29, 46),
+    terminal_bg: Color::rgb(20, 18, 30),
+    border: Color::rgb(64, 61, 82),
+    gutter_fg: Color::rgb(144, 140, 170),
+    title_fg: Color::rgb(236, 234, 250),
+    subtitle_fg: Color::rgb(168, 162, 194),
+    text_fg: Color::rgb(224, 222, 244),
+    fold_bg: Color::rgb(38, 35, 58),
+    fold_fg: Color::rgb(176, 170, 202),
+    diff_added_bg: Color::rgb(30, 52, 56),
+    diff_added_word_bg: Color::rgb(46, 86, 92),
+    diff_added_fg: Color::rgb(156, 207, 216),
+    diff_removed_bg: Color::rgb(64, 30, 44),
+    diff_removed_word_bg: Color::rgb(112, 44, 66),
+    diff_removed_fg: Color::rgb(235, 111, 146),
+    diff_modified_bg: Color::rgb(60, 48, 34),
+    diff_modified_fg: Color::rgb(246, 193, 119),
+    tones: [
+      make_tone(Color::rgb(196, 167, 231), 0.15, false), // Accent (iris)
+      make_tone(Color::rgb(156, 207, 216), 0.14, false), // Info (foam)
+      make_tone(Color::rgb(246, 193, 119), 0.15, false), // Warning (gold)
+      make_tone(Color::rgb(235, 111, 146), 0.16, false), // Danger (love)
+      make_tone(Color::rgb(104, 178, 206), 0.14, false), // Success (pine lifted)
+    ],
+    syntax: SyntaxPalette {
+      plain: Color::rgb(224, 222, 244),
+      comment: Color::rgb(150, 144, 176),
+      keyword: Color::rgb(104, 178, 206),
+      string: Color::rgb(246, 193, 119),
+      number: Color::rgb(235, 188, 186),
+      function: Color::rgb(235, 188, 186),
+      type_name: Color::rgb(156, 207, 216),
+      constant: Color::rgb(196, 167, 231),
+      operator: Color::rgb(156, 207, 216),
+      variable: Color::rgb(224, 222, 244),
+      attribute: Color::rgb(196, 167, 231),
+      macro_name: Color::rgb(235, 111, 146),
+      punctuation: Color::rgb(176, 172, 200),
+      tag: Color::rgb(235, 111, 146),
+    },
+    ansi: dark_ansi_palette(),
+    shadow_color: Color::rgb(9, 8, 15),
+    default_dim_opacity: ThemePreset::RosePine.default_dim_opacity(),
+  }
+}
+
+fn kanagawa() -> ResolvedTheme {
+  ResolvedTheme {
+    preset: ThemePreset::Kanagawa,
+    is_light: false,
+    canvas_bg: Color::rgb(22, 22, 29),
+    card_bg: Color::rgb(31, 31, 40),
+    chrome_bg: Color::rgb(26, 26, 34),
+    terminal_bg: Color::rgb(22, 22, 29),
+    border: Color::rgb(54, 54, 70),
+    gutter_fg: Color::rgb(142, 142, 156),
+    title_fg: Color::rgb(236, 231, 208),
+    subtitle_fg: Color::rgb(176, 172, 156),
+    text_fg: Color::rgb(220, 215, 186),
+    fold_bg: Color::rgb(42, 42, 55),
+    fold_fg: Color::rgb(184, 180, 164),
+    diff_added_bg: Color::rgb(38, 56, 42),
+    diff_added_word_bg: Color::rgb(58, 92, 62),
+    diff_added_fg: Color::rgb(152, 187, 108),
+    diff_removed_bg: Color::rgb(66, 34, 42),
+    diff_removed_word_bg: Color::rgb(114, 48, 60),
+    diff_removed_fg: Color::rgb(242, 116, 136),
+    diff_modified_bg: Color::rgb(60, 52, 34),
+    diff_modified_fg: Color::rgb(230, 195, 132),
+    tones: [
+      make_tone(Color::rgb(126, 156, 216), 0.15, false), // Accent (crystalBlue)
+      make_tone(Color::rgb(122, 168, 159), 0.14, false), // Info (waveAqua2)
+      make_tone(Color::rgb(230, 195, 132), 0.15, false), // Warning (carpYellow)
+      make_tone(Color::rgb(242, 116, 136), 0.16, false), // Danger (waveRed)
+      make_tone(Color::rgb(152, 187, 108), 0.14, false), // Success (springGreen)
+    ],
+    syntax: SyntaxPalette {
+      plain: Color::rgb(220, 215, 186),
+      comment: Color::rgb(154, 152, 138),
+      keyword: Color::rgb(174, 148, 218),
+      string: Color::rgb(152, 187, 108),
+      number: Color::rgb(218, 146, 184),
+      function: Color::rgb(126, 156, 216),
+      type_name: Color::rgb(122, 168, 159),
+      constant: Color::rgb(255, 160, 102),
+      operator: Color::rgb(230, 195, 132),
+      variable: Color::rgb(220, 215, 186),
+      attribute: Color::rgb(255, 160, 102),
+      macro_name: Color::rgb(242, 116, 136),
+      punctuation: Color::rgb(184, 180, 164),
+      tag: Color::rgb(242, 116, 136),
+    },
+    ansi: dark_ansi_palette(),
+    shadow_color: Color::rgb(10, 10, 15),
+    default_dim_opacity: ThemePreset::Kanagawa.default_dim_opacity(),
+  }
+}
+
+fn night_owl() -> ResolvedTheme {
+  ResolvedTheme {
+    preset: ThemePreset::NightOwl,
+    is_light: false,
+    canvas_bg: Color::rgb(1, 14, 26),
+    card_bg: Color::rgb(1, 22, 39),
+    chrome_bg: Color::rgb(6, 30, 50),
+    terminal_bg: Color::rgb(1, 16, 29),
+    border: Color::rgb(29, 59, 83),
+    gutter_fg: Color::rgb(124, 154, 174),
+    title_fg: Color::rgb(232, 240, 252),
+    subtitle_fg: Color::rgb(150, 176, 196),
+    text_fg: Color::rgb(214, 222, 235),
+    fold_bg: Color::rgb(14, 41, 64),
+    fold_fg: Color::rgb(162, 186, 206),
+    diff_added_bg: Color::rgb(18, 56, 46),
+    diff_added_word_bg: Color::rgb(32, 94, 72),
+    diff_added_fg: Color::rgb(173, 219, 103),
+    diff_removed_bg: Color::rgb(66, 24, 42),
+    diff_removed_word_bg: Color::rgb(118, 38, 62),
+    diff_removed_fg: Color::rgb(255, 112, 136),
+    diff_modified_bg: Color::rgb(58, 48, 28),
+    diff_modified_fg: Color::rgb(236, 196, 141),
+    tones: [
+      make_tone(Color::rgb(130, 170, 255), 0.15, false), // Accent (blue)
+      make_tone(Color::rgb(127, 219, 202), 0.14, false), // Info (cyan)
+      make_tone(Color::rgb(236, 196, 141), 0.15, false), // Warning (sand)
+      make_tone(Color::rgb(255, 112, 136), 0.16, false), // Danger (crimson)
+      make_tone(Color::rgb(173, 219, 103), 0.14, false), // Success (lime)
+    ],
+    syntax: SyntaxPalette {
+      plain: Color::rgb(214, 222, 235),
+      comment: Color::rgb(134, 163, 179),
+      keyword: Color::rgb(199, 146, 234),
+      string: Color::rgb(236, 196, 141),
+      number: Color::rgb(247, 140, 108),
+      function: Color::rgb(130, 170, 255),
+      type_name: Color::rgb(127, 219, 202),
+      constant: Color::rgb(247, 140, 108),
+      operator: Color::rgb(127, 219, 202),
+      variable: Color::rgb(214, 222, 235),
+      attribute: Color::rgb(173, 219, 103),
+      macro_name: Color::rgb(127, 219, 202),
+      punctuation: Color::rgb(168, 188, 210),
+      tag: Color::rgb(255, 112, 136),
+    },
+    ansi: dark_ansi_palette(),
+    shadow_color: Color::rgb(0, 8, 16),
+    default_dim_opacity: ThemePreset::NightOwl.default_dim_opacity(),
+  }
+}
+
+fn vitesse_dark() -> ResolvedTheme {
+  ResolvedTheme {
+    preset: ThemePreset::VitesseDark,
+    is_light: false,
+    canvas_bg: Color::rgb(12, 12, 12),
+    card_bg: Color::rgb(18, 18, 18),
+    chrome_bg: Color::rgb(24, 24, 24),
+    terminal_bg: Color::rgb(15, 15, 15),
+    border: Color::rgb(46, 46, 46),
+    gutter_fg: Color::rgb(132, 138, 132),
+    title_fg: Color::rgb(238, 236, 228),
+    subtitle_fg: Color::rgb(162, 166, 158),
+    text_fg: Color::rgb(219, 215, 202),
+    fold_bg: Color::rgb(30, 30, 30),
+    fold_fg: Color::rgb(170, 174, 166),
+    diff_added_bg: Color::rgb(24, 48, 36),
+    diff_added_word_bg: Color::rgb(38, 84, 58),
+    diff_added_fg: Color::rgb(104, 181, 148),
+    diff_removed_bg: Color::rgb(58, 28, 30),
+    diff_removed_word_bg: Color::rgb(104, 42, 46),
+    diff_removed_fg: Color::rgb(224, 138, 138),
+    diff_modified_bg: Color::rgb(52, 46, 26),
+    diff_modified_fg: Color::rgb(230, 204, 119),
+    tones: [
+      make_tone(Color::rgb(104, 181, 148), 0.14, false), // Accent (teal)
+      make_tone(Color::rgb(125, 176, 219), 0.14, false), // Info (blue)
+      make_tone(Color::rgb(230, 204, 119), 0.15, false), // Warning (ochre)
+      make_tone(Color::rgb(224, 138, 138), 0.16, false), // Danger (coral)
+      make_tone(Color::rgb(148, 190, 120), 0.14, false), // Success (olive)
+    ],
+    syntax: SyntaxPalette {
+      plain: Color::rgb(219, 215, 202),
+      comment: Color::rgb(143, 155, 141),
+      keyword: Color::rgb(104, 181, 148),
+      string: Color::rgb(216, 158, 146),
+      number: Color::rgb(104, 181, 148),
+      function: Color::rgb(148, 190, 120),
+      type_name: Color::rgb(125, 176, 219),
+      constant: Color::rgb(216, 158, 146),
+      operator: Color::rgb(224, 138, 138),
+      variable: Color::rgb(219, 215, 202),
+      attribute: Color::rgb(230, 204, 119),
+      macro_name: Color::rgb(227, 136, 176),
+      punctuation: Color::rgb(168, 170, 162),
+      tag: Color::rgb(104, 181, 148),
+    },
+    ansi: dark_ansi_palette(),
+    shadow_color: Color::rgb(4, 4, 4),
+    default_dim_opacity: ThemePreset::VitesseDark.default_dim_opacity(),
+  }
+}
+
+fn catppuccin_latte() -> ResolvedTheme {
+  ResolvedTheme {
+    preset: ThemePreset::CatppuccinLatte,
+    is_light: true,
+    canvas_bg: Color::rgb(220, 224, 232),
+    card_bg: Color::rgb(239, 241, 245),
+    chrome_bg: Color::rgb(230, 233, 239),
+    terminal_bg: Color::rgb(232, 235, 241),
+    border: Color::rgb(188, 192, 204),
+    gutter_fg: Color::rgb(96, 102, 122),
+    title_fg: Color::rgb(48, 52, 72),
+    subtitle_fg: Color::rgb(82, 87, 108),
+    text_fg: Color::rgb(52, 56, 78),
+    fold_bg: Color::rgb(224, 228, 236),
+    fold_fg: Color::rgb(72, 77, 98),
+    diff_added_bg: Color::rgb(214, 238, 218),
+    diff_added_word_bg: Color::rgb(166, 218, 176),
+    diff_added_fg: Color::rgb(32, 106, 26),
+    diff_removed_bg: Color::rgb(248, 218, 226),
+    diff_removed_word_bg: Color::rgb(242, 176, 192),
+    diff_removed_fg: Color::rgb(176, 18, 54),
+    diff_modified_bg: Color::rgb(248, 236, 204),
+    diff_modified_fg: Color::rgb(132, 82, 0),
+    tones: [
+      make_tone(Color::rgb(116, 42, 204), 0.10, true), // Accent (mauve)
+      make_tone(Color::rgb(15, 106, 126), 0.10, true), // Info (sky/teal)
+      make_tone(Color::rgb(132, 82, 0), 0.11, true),   // Warning (yellow)
+      make_tone(Color::rgb(176, 18, 54), 0.11, true),  // Danger (red)
+      make_tone(Color::rgb(32, 106, 26), 0.10, true),  // Success (green)
+    ],
+    syntax: SyntaxPalette {
+      plain: Color::rgb(52, 56, 78),
+      comment: Color::rgb(84, 89, 110),
+      keyword: Color::rgb(116, 42, 204),
+      string: Color::rgb(32, 106, 26),
+      number: Color::rgb(168, 62, 0),
+      function: Color::rgb(24, 88, 208),
+      type_name: Color::rgb(132, 82, 0),
+      constant: Color::rgb(168, 62, 0),
+      operator: Color::rgb(15, 106, 126),
+      variable: Color::rgb(52, 56, 78),
+      attribute: Color::rgb(132, 82, 0),
+      macro_name: Color::rgb(166, 36, 126),
+      punctuation: Color::rgb(78, 84, 106),
+      tag: Color::rgb(176, 18, 54),
+    },
+    ansi: light_ansi_palette(),
+    shadow_color: Color::rgb(48, 52, 72),
+    default_dim_opacity: ThemePreset::CatppuccinLatte.default_dim_opacity(),
+  }
+}
+
+fn rose_pine_dawn() -> ResolvedTheme {
+  ResolvedTheme {
+    preset: ThemePreset::RosePineDawn,
+    is_light: true,
+    canvas_bg: Color::rgb(237, 228, 220),
+    card_bg: Color::rgb(250, 244, 237),
+    chrome_bg: Color::rgb(242, 233, 225),
+    terminal_bg: Color::rgb(244, 236, 228),
+    border: Color::rgb(212, 200, 194),
+    gutter_fg: Color::rgb(106, 100, 126),
+    title_fg: Color::rgb(54, 49, 78),
+    subtitle_fg: Color::rgb(92, 86, 114),
+    text_fg: Color::rgb(58, 53, 82),
+    fold_bg: Color::rgb(238, 228, 220),
+    fold_fg: Color::rgb(82, 76, 104),
+    diff_added_bg: Color::rgb(220, 238, 238),
+    diff_added_word_bg: Color::rgb(176, 214, 216),
+    diff_added_fg: Color::rgb(32, 96, 114),
+    diff_removed_bg: Color::rgb(250, 224, 230),
+    diff_removed_word_bg: Color::rgb(242, 184, 198),
+    diff_removed_fg: Color::rgb(162, 42, 78),
+    diff_modified_bg: Color::rgb(250, 238, 210),
+    diff_modified_fg: Color::rgb(144, 82, 8),
+    tones: [
+      make_tone(Color::rgb(106, 72, 156), 0.10, true), // Accent (iris)
+      make_tone(Color::rgb(32, 96, 114), 0.10, true),  // Info (pine)
+      make_tone(Color::rgb(144, 82, 8), 0.11, true),   // Warning (gold)
+      make_tone(Color::rgb(162, 42, 78), 0.11, true),  // Danger (love)
+      make_tone(Color::rgb(42, 106, 114), 0.10, true), // Success (foam)
+    ],
+    syntax: SyntaxPalette {
+      plain: Color::rgb(58, 53, 82),
+      comment: Color::rgb(98, 92, 120),
+      keyword: Color::rgb(32, 96, 114),
+      string: Color::rgb(144, 82, 8),
+      number: Color::rgb(164, 66, 64),
+      function: Color::rgb(164, 66, 64),
+      type_name: Color::rgb(42, 106, 114),
+      constant: Color::rgb(106, 72, 156),
+      operator: Color::rgb(42, 106, 114),
+      variable: Color::rgb(58, 53, 82),
+      attribute: Color::rgb(106, 72, 156),
+      macro_name: Color::rgb(162, 42, 78),
+      punctuation: Color::rgb(90, 84, 112),
+      tag: Color::rgb(162, 42, 78),
+    },
+    ansi: light_ansi_palette(),
+    shadow_color: Color::rgb(54, 49, 78),
+    default_dim_opacity: ThemePreset::RosePineDawn.default_dim_opacity(),
+  }
+}
+
+fn solarized_light() -> ResolvedTheme {
+  ResolvedTheme {
+    preset: ThemePreset::SolarizedLight,
+    is_light: true,
+    canvas_bg: Color::rgb(235, 228, 207),
+    card_bg: Color::rgb(253, 246, 227),
+    chrome_bg: Color::rgb(238, 232, 213),
+    terminal_bg: Color::rgb(245, 239, 220),
+    border: Color::rgb(206, 198, 176),
+    gutter_fg: Color::rgb(88, 106, 110),
+    title_fg: Color::rgb(28, 48, 56),
+    subtitle_fg: Color::rgb(78, 96, 102),
+    text_fg: Color::rgb(36, 58, 66),
+    fold_bg: Color::rgb(238, 232, 213),
+    fold_fg: Color::rgb(70, 88, 94),
+    diff_added_bg: Color::rgb(228, 240, 210),
+    diff_added_word_bg: Color::rgb(192, 218, 154),
+    diff_added_fg: Color::rgb(80, 102, 0),
+    diff_removed_bg: Color::rgb(252, 226, 220),
+    diff_removed_word_bg: Color::rgb(244, 184, 176),
+    diff_removed_fg: Color::rgb(186, 32, 30),
+    diff_modified_bg: Color::rgb(248, 236, 196),
+    diff_modified_fg: Color::rgb(130, 94, 0),
+    tones: [
+      make_tone(Color::rgb(18, 102, 162), 0.10, true), // Accent (blue)
+      make_tone(Color::rgb(14, 114, 106), 0.10, true), // Info (cyan)
+      make_tone(Color::rgb(130, 94, 0), 0.11, true),   // Warning (yellow)
+      make_tone(Color::rgb(186, 32, 30), 0.11, true),  // Danger (red)
+      make_tone(Color::rgb(80, 102, 0), 0.10, true),   // Success (green)
+    ],
+    syntax: SyntaxPalette {
+      plain: Color::rgb(36, 58, 66),
+      comment: Color::rgb(82, 100, 106),
+      keyword: Color::rgb(80, 102, 0),
+      string: Color::rgb(14, 114, 106),
+      number: Color::rgb(174, 34, 102),
+      function: Color::rgb(18, 102, 162),
+      type_name: Color::rgb(130, 94, 0),
+      constant: Color::rgb(74, 80, 166),
+      operator: Color::rgb(172, 58, 14),
+      variable: Color::rgb(36, 58, 66),
+      attribute: Color::rgb(172, 58, 14),
+      macro_name: Color::rgb(74, 80, 166),
+      punctuation: Color::rgb(74, 92, 98),
+      tag: Color::rgb(186, 32, 30),
+    },
+    ansi: light_ansi_palette(),
+    shadow_color: Color::rgb(28, 48, 56),
+    default_dim_opacity: ThemePreset::SolarizedLight.default_dim_opacity(),
+  }
+}
+
+fn gruvbox_light() -> ResolvedTheme {
+  ResolvedTheme {
+    preset: ThemePreset::GruvboxLight,
+    is_light: true,
+    canvas_bg: Color::rgb(235, 219, 178),
+    card_bg: Color::rgb(251, 241, 199),
+    chrome_bg: Color::rgb(242, 229, 188),
+    terminal_bg: Color::rgb(244, 232, 192),
+    border: Color::rgb(206, 190, 148),
+    gutter_fg: Color::rgb(104, 94, 84),
+    title_fg: Color::rgb(40, 40, 40),
+    subtitle_fg: Color::rgb(88, 80, 72),
+    text_fg: Color::rgb(40, 40, 40),
+    fold_bg: Color::rgb(238, 224, 182),
+    fold_fg: Color::rgb(78, 70, 62),
+    diff_added_bg: Color::rgb(228, 236, 188),
+    diff_added_word_bg: Color::rgb(196, 210, 134),
+    diff_added_fg: Color::rgb(86, 96, 6),
+    diff_removed_bg: Color::rgb(248, 218, 206),
+    diff_removed_word_bg: Color::rgb(240, 178, 160),
+    diff_removed_fg: Color::rgb(174, 26, 16),
+    diff_modified_bg: Color::rgb(248, 232, 182),
+    diff_modified_fg: Color::rgb(138, 88, 4),
+    tones: [
+      make_tone(Color::rgb(7, 94, 114), 0.10, true), // Accent (blue)
+      make_tone(Color::rgb(46, 108, 72), 0.10, true), // Info (aqua)
+      make_tone(Color::rgb(138, 88, 4), 0.11, true), // Warning (yellow)
+      make_tone(Color::rgb(174, 26, 16), 0.11, true), // Danger (red)
+      make_tone(Color::rgb(86, 96, 6), 0.10, true),  // Success (green)
+    ],
+    syntax: SyntaxPalette {
+      plain: Color::rgb(40, 40, 40),
+      comment: Color::rgb(94, 86, 78),
+      keyword: Color::rgb(174, 26, 16),
+      string: Color::rgb(86, 96, 6),
+      number: Color::rgb(134, 48, 90),
+      function: Color::rgb(46, 108, 72),
+      type_name: Color::rgb(138, 88, 4),
+      constant: Color::rgb(134, 48, 90),
+      operator: Color::rgb(164, 56, 6),
+      variable: Color::rgb(40, 40, 40),
+      attribute: Color::rgb(7, 94, 114),
+      macro_name: Color::rgb(46, 108, 72),
+      punctuation: Color::rgb(82, 74, 66),
+      tag: Color::rgb(174, 26, 16),
+    },
+    ansi: light_ansi_palette(),
+    shadow_color: Color::rgb(40, 40, 40),
+    default_dim_opacity: ThemePreset::GruvboxLight.default_dim_opacity(),
+  }
+}
+
+fn vitesse_light() -> ResolvedTheme {
+  ResolvedTheme {
+    preset: ThemePreset::VitesseLight,
+    is_light: true,
+    canvas_bg: Color::rgb(242, 242, 240),
+    card_bg: Color::rgb(255, 255, 255),
+    chrome_bg: Color::rgb(247, 247, 245),
+    terminal_bg: Color::rgb(248, 248, 246),
+    border: Color::rgb(218, 220, 216),
+    gutter_fg: Color::rgb(98, 106, 98),
+    title_fg: Color::rgb(34, 38, 36),
+    subtitle_fg: Color::rgb(88, 96, 88),
+    text_fg: Color::rgb(42, 46, 44),
+    fold_bg: Color::rgb(240, 242, 238),
+    fold_fg: Color::rgb(76, 84, 76),
+    diff_added_bg: Color::rgb(224, 244, 236),
+    diff_added_word_bg: Color::rgb(174, 224, 204),
+    diff_added_fg: Color::rgb(20, 108, 86),
+    diff_removed_bg: Color::rgb(252, 230, 232),
+    diff_removed_word_bg: Color::rgb(244, 188, 194),
+    diff_removed_fg: Color::rgb(168, 40, 56),
+    diff_modified_bg: Color::rgb(252, 244, 214),
+    diff_modified_fg: Color::rgb(138, 91, 8),
+    tones: [
+      make_tone(Color::rgb(20, 108, 86), 0.10, true), // Accent (teal)
+      make_tone(Color::rgb(33, 93, 138), 0.10, true), // Info (blue)
+      make_tone(Color::rgb(138, 91, 8), 0.11, true),  // Warning (amber)
+      make_tone(Color::rgb(168, 40, 56), 0.11, true), // Danger (crimson)
+      make_tone(Color::rgb(67, 107, 40), 0.10, true), // Success (olive)
+    ],
+    syntax: SyntaxPalette {
+      plain: Color::rgb(42, 46, 44),
+      comment: Color::rgb(92, 102, 92),
+      keyword: Color::rgb(20, 108, 86),
+      string: Color::rgb(153, 67, 45),
+      number: Color::rgb(20, 108, 86),
+      function: Color::rgb(67, 107, 40),
+      type_name: Color::rgb(33, 93, 138),
+      constant: Color::rgb(153, 67, 45),
+      operator: Color::rgb(168, 40, 56),
+      variable: Color::rgb(42, 46, 44),
+      attribute: Color::rgb(138, 91, 8),
+      macro_name: Color::rgb(138, 45, 102),
+      punctuation: Color::rgb(82, 88, 84),
+      tag: Color::rgb(20, 108, 86),
+    },
+    ansi: light_ansi_palette(),
+    shadow_color: Color::rgb(34, 38, 36),
+    default_dim_opacity: ThemePreset::VitesseLight.default_dim_opacity(),
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
 
   #[test]
-  fn all_five_presets_meet_wcag_aa_contrast_standards() {
-    let presets = [
-      ThemePreset::TokyoNight,
-      ThemePreset::CatppuccinMocha,
-      ThemePreset::GithubDark,
-      ThemePreset::GithubLight,
-      ThemePreset::AcademicPrint,
-    ];
+  fn all_twenty_presets_meet_wcag_aa_contrast_standards() {
+    assert_eq!(ThemePreset::ALL.len(), 20);
 
-    for preset in presets {
+    for &preset in ThemePreset::ALL {
       let t = ResolvedTheme::from_preset(preset);
       let bg = t.card_bg;
       assert!(
         t.text_fg.contrast_ratio(bg) >= 7.0,
         "{preset:?} text_fg contrast too low: {:.2}",
         t.text_fg.contrast_ratio(bg)
+      );
+      assert!(
+        t.title_fg.contrast_ratio(bg) >= 7.0,
+        "{preset:?} title_fg contrast too low: {:.2}",
+        t.title_fg.contrast_ratio(bg)
+      );
+      assert!(
+        t.subtitle_fg.contrast_ratio(bg) >= 4.5,
+        "{preset:?} subtitle_fg contrast too low: {:.2}",
+        t.subtitle_fg.contrast_ratio(bg)
+      );
+      assert!(
+        t.fold_fg.contrast_ratio(t.fold_bg) >= 4.5,
+        "{preset:?} fold_fg vs fold_bg contrast too low: {:.2}",
+        t.fold_fg.contrast_ratio(t.fold_bg)
       );
 
       let tokens = [
@@ -652,8 +1544,10 @@ mod tests {
         ("type_name", t.syntax.type_name),
         ("constant", t.syntax.constant),
         ("operator", t.syntax.operator),
+        ("variable", t.syntax.variable),
         ("attribute", t.syntax.attribute),
         ("macro_name", t.syntax.macro_name),
+        ("punctuation", t.syntax.punctuation),
         ("tag", t.syntax.tag),
       ];
       for (name, color) in tokens {
@@ -670,6 +1564,23 @@ mod tests {
         dimmed.contrast_ratio(bg) >= 2.5,
         "{preset:?} dimmed text contrast {:.2} < 2.5",
         dimmed.contrast_ratio(bg)
+      );
+
+      // Diff foregrounds must remain >= 4.5:1 on their tinted diff rows.
+      assert!(
+        t.diff_added_fg.contrast_ratio(t.diff_added_bg) >= 4.5,
+        "{preset:?} diff_added_fg contrast {:.2} < 4.5",
+        t.diff_added_fg.contrast_ratio(t.diff_added_bg)
+      );
+      assert!(
+        t.diff_removed_fg.contrast_ratio(t.diff_removed_bg) >= 4.5,
+        "{preset:?} diff_removed_fg contrast {:.2} < 4.5",
+        t.diff_removed_fg.contrast_ratio(t.diff_removed_bg)
+      );
+      assert!(
+        t.diff_modified_fg.contrast_ratio(t.diff_modified_bg) >= 4.5,
+        "{preset:?} diff_modified_fg contrast {:.2} < 4.5",
+        t.diff_modified_fg.contrast_ratio(t.diff_modified_bg)
       );
 
       // Every tone's badge text and label text must meet WCAG-AA >= 4.5:1.
@@ -692,6 +1603,42 @@ mod tests {
           pal.label_fg.contrast_ratio(bg)
         );
       }
+    }
+  }
+
+  #[test]
+  fn theme_metadata_and_serde_ids_stay_synchronized() {
+    let all = builtin_themes();
+    assert_eq!(all.len(), 20);
+    let dark_count = all
+      .iter()
+      .filter(|m| m.category == ThemeCategory::Dark)
+      .count();
+    let light_count = all
+      .iter()
+      .filter(|m| m.category == ThemeCategory::Light)
+      .count();
+    assert_eq!(dark_count, 13);
+    assert_eq!(light_count, 7);
+
+    let mut seen_ids = std::collections::BTreeSet::new();
+    for meta in all {
+      assert!(seen_ids.insert(meta.id), "duplicate theme id {}", meta.id);
+      assert!(!meta.label.is_empty());
+      assert!(!meta.description.is_empty());
+      let json = serde_json::to_string(&meta.preset).expect("serialize preset");
+      assert_eq!(json, format!("\"{}\"", meta.id));
+      assert_eq!(ThemePreset::parse(meta.id), Some(meta.preset));
+      assert_eq!(
+        ThemePreset::parse(&meta.id.to_ascii_uppercase()),
+        Some(meta.preset)
+      );
+      let resolved = ResolvedTheme::from_preset(meta.preset);
+      assert_eq!(meta.swatch.background, resolved.card_bg);
+      assert_eq!(meta.swatch.foreground, resolved.text_fg);
+      assert_eq!(meta.swatch.accent, resolved.tone(Tone::Accent).stroke);
+      assert_eq!(meta.swatch.keyword, resolved.syntax.keyword);
+      assert_eq!(meta.swatch.string, resolved.syntax.string);
     }
   }
 

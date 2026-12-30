@@ -204,6 +204,7 @@ fn dispatch_request(
 }
 
 fn tool_definitions() -> Value {
+  let theme_ids: Vec<&'static str> = ThemePreset::ALL.iter().map(|p| p.id()).collect();
   json!([
     {
       "name": "codecard_schema",
@@ -227,7 +228,7 @@ fn tool_definitions() -> Value {
           "kind": { "type": "string", "enum": ["single", "split", "diff", "sequence"] },
           "slug": { "type": "string" },
           "preset": { "type": "string", "enum": ["auto", "ppt-16x9", "ppt-half", "video-16x9", "video-9x16", "square", "a4-print"] },
-          "theme": { "type": "string", "enum": ["tokyo-night", "catppuccin-mocha", "github-dark", "github-light", "academic-print"] },
+          "theme": { "type": "string", "enum": theme_ids },
           "font_family": { "type": "string", "description": "Optional custom monospace code font family (e.g. `Monaco`, `Monaco Nerd Font`, `Fira Code`)." },
           "format": { "type": "string", "enum": ["yaml", "json"] },
           "out_path": { "type": "string", "description": "Optional local path to write the starter file." }
@@ -396,10 +397,11 @@ fn tool_schema(args: &Value) -> Value {
   } else {
     None
   };
+  let theme_ids: Vec<&'static str> = ThemePreset::ALL.iter().map(|p| p.id()).collect();
   tool_ok(json!({
     "ir_version": IR_VERSION,
     "presets": ["auto", "ppt-16x9", "ppt-half", "video-16x9", "video-9x16", "square", "a4-print"],
-    "themes": ["tokyo-night", "catppuccin-mocha", "github-dark", "github-light", "academic-print"],
+    "themes": theme_ids,
     "focus_modes": ["spotlight", "band", "box", "popout"],
     "card_kinds": ["single", "split", "diff", "sequence"],
     "schema": schema_val
@@ -1158,14 +1160,7 @@ pub(crate) fn parse_canvas_preset(raw: &str) -> Option<CanvasPreset> {
 }
 
 pub(crate) fn parse_theme_preset(raw: &str) -> Option<ThemePreset> {
-  match raw.trim().to_ascii_lowercase().as_str() {
-    "tokyo-night" => Some(ThemePreset::TokyoNight),
-    "catppuccin-mocha" => Some(ThemePreset::CatppuccinMocha),
-    "github-dark" => Some(ThemePreset::GithubDark),
-    "github-light" => Some(ThemePreset::GithubLight),
-    "academic-print" => Some(ThemePreset::AcademicPrint),
-    _ => None,
-  }
+  ThemePreset::parse(raw)
 }
 
 fn resolve_output_file(

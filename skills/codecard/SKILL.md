@@ -36,11 +36,13 @@ If using MCP, call `codecard_schema` (`include_schema: false`) to confirm server
 
 | Goal | `card.kind` | Recommended `canvas.preset` | Recommended `theme.preset` |
 | :--- | :--- | :--- | :--- |
-| Keynote / PPT code slide | `single` | `ppt-16x9` (or `ppt-half`) | `tokyo-night` / `github-dark` |
-| Before vs After / Dual-language | `split` | `ppt-16x9` or `a4-print` | `academic-print` (PDF) / `tokyo-night` (PPT) |
-| Bugfix / Refactor / PR review | `diff` | `ppt-16x9` | `github-dark` (`view: "word-inline"`) |
-| Step-by-step slides / video storyboard | `sequence` | `video-16x9` / `video-9x16` / `ppt-16x9` | `catppuccin-mocha` / `tokyo-night` |
-| Technical blog / README card | `single` | `auto` | `tokyo-night` or `github-light` |
+| Keynote / PPT code slide | `single` | `ppt-16x9` (or `ppt-half`) | `tokyo-night` / `dracula` / `one-dark-pro` / `nord` |
+| Before vs After / Dual-language | `split` | `ppt-16x9` or `a4-print` | `academic-print` / `vitesse-light` (PDF) / `tokyo-night` (PPT) |
+| Bugfix / Refactor / PR review | `diff` | `ppt-16x9` | `github-dark` / `gruvbox-dark` (`view: "word-inline"`) |
+| Step-by-step slides / video storyboard | `sequence` | `video-16x9` / `video-9x16` / `ppt-16x9` | `catppuccin-mocha` / `night-owl` / `kanagawa` / `rose-pine` |
+| Technical blog / README card | `single` | `auto` | `vitesse-dark` / `github-light` / `catppuccin-latte` / `solarized-light` |
+
+*(20 built-in WCAG-AA themes: 13 dark + 7 light — see `references/ir-quickref.md` or `codecard_schema`.)*
 
 ### Key Authoring Principles
 1. **Prefer semantic anchors over hand-counted line numbers**: Use `{ match: "snippet" }` and `{ range: { start_match: "...", end_match: "..." } }` in `focus`, `diff`, `fold`, and `annotations` so you never miscount lines.

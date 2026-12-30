@@ -22,6 +22,7 @@ use codecard_core::ir::{
   AnnotationPlacement, CanvasPreset, Card, ChromeStyle, ShadowStyle, ThemePreset, WrapMode,
 };
 use codecard_core::text::discover_system_monospace_fonts;
+use codecard_core::theme::builtin_themes;
 use dioxus::document::Eval;
 use dioxus::prelude::*;
 use dioxus_shadcn::{
@@ -1210,16 +1211,16 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                             size: NativeSelectSize::Sm,
                             "aria-label": "Theme preset",
                             on_value_change: move |val: String| {
-                              if let Some(p) = parse_theme_preset(&val) {
+                              if let Some(p) = ThemePreset::parse(&val) {
                                 let _ = workspace.write().set_theme_preset(p);
                               }
                             },
-                            for (id, label, preset) in THEME_PRESET_OPTIONS {
+                            for theme in builtin_themes() {
                               NativeSelectOption {
-                                key: "{id}",
-                                value: id.to_owned(),
-                                selected: theme_preset_enum == preset,
-                                "{label}"
+                                key: "{theme.id}",
+                                value: theme.id.to_owned(),
+                                selected: theme_preset_enum == theme.preset,
+                                "{theme.label}"
                               }
                             }
                           }
@@ -1857,22 +1858,6 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
   }
 }
 
-const THEME_PRESET_OPTIONS: [(&str, &str, ThemePreset); 5] = [
-  ("tokyo-night", "Tokyo Night", ThemePreset::TokyoNight),
-  (
-    "catppuccin-mocha",
-    "Catppuccin Mocha",
-    ThemePreset::CatppuccinMocha,
-  ),
-  ("github-dark", "GitHub Dark", ThemePreset::GithubDark),
-  ("github-light", "GitHub Light", ThemePreset::GithubLight),
-  (
-    "academic-print",
-    "Academic Print",
-    ThemePreset::AcademicPrint,
-  ),
-];
-
 const CHROME_STYLE_OPTIONS: [(&str, &str, ChromeStyle); 4] = [
   ("macos", "macOS Dots", ChromeStyle::Macos),
   ("minimal", "Minimal Bar", ChromeStyle::Minimal),
@@ -1909,13 +1894,6 @@ const WRAP_MODE_OPTIONS: [(&str, &str, WrapMode); 3] = [
   ("hard", "Hard Wrap", WrapMode::Hard),
   ("none", "No Wrap", WrapMode::None),
 ];
-
-fn parse_theme_preset(raw: &str) -> Option<ThemePreset> {
-  THEME_PRESET_OPTIONS
-    .iter()
-    .find(|(id, _, _)| *id == raw)
-    .map(|(_, _, v)| *v)
-}
 
 fn parse_chrome_style(raw: &str) -> Option<ChromeStyle> {
   CHROME_STYLE_OPTIONS

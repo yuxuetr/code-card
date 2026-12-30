@@ -75,7 +75,7 @@ pub struct FromFileArgs {
   /// Canvas preset (`auto`, `ppt-16x9`, `video-16x9`, `a4-print`, ...).
   #[arg(long)]
   pub preset: Option<String>,
-  /// Theme preset (`tokyo-night`, `catppuccin-mocha`, `github-dark`, `github-light`, `academic-print`).
+  /// Theme preset (20 WCAG-AA presets, e.g. `tokyo-night`, `dracula`, `nord`, `github-light`, `academic-print`).
   #[arg(long)]
   pub theme: Option<String>,
   /// Preserve original leading indentation instead of stripping common indent.

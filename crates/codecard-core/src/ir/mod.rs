@@ -398,7 +398,7 @@ impl CanvasConfig {
   }
 }
 
-/// Built-in WCAG-AA color theme presets.
+/// Built-in WCAG-AA color theme presets (13 dark + 7 light).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "kebab-case")]
@@ -407,26 +407,152 @@ pub enum ThemePreset {
   TokyoNight,
   CatppuccinMocha,
   GithubDark,
+  Dracula,
+  Nord,
+  OneDarkPro,
+  MonokaiPro,
+  GruvboxDark,
+  SolarizedDark,
+  RosePine,
+  Kanagawa,
+  NightOwl,
+  VitesseDark,
   GithubLight,
   AcademicPrint,
+  CatppuccinLatte,
+  RosePineDawn,
+  SolarizedLight,
+  GruvboxLight,
+  VitesseLight,
 }
 
 impl ThemePreset {
+  /// All 20 built-in theme presets in canonical order (13 dark followed by 7 light).
+  pub const ALL: &'static [Self] = &[
+    Self::TokyoNight,
+    Self::CatppuccinMocha,
+    Self::GithubDark,
+    Self::Dracula,
+    Self::Nord,
+    Self::OneDarkPro,
+    Self::MonokaiPro,
+    Self::GruvboxDark,
+    Self::SolarizedDark,
+    Self::RosePine,
+    Self::Kanagawa,
+    Self::NightOwl,
+    Self::VitesseDark,
+    Self::GithubLight,
+    Self::AcademicPrint,
+    Self::CatppuccinLatte,
+    Self::RosePineDawn,
+    Self::SolarizedLight,
+    Self::GruvboxLight,
+    Self::VitesseLight,
+  ];
+
+  /// Canonical kebab-case IR identifier matching serde serialization.
+  #[must_use]
+  pub const fn id(self) -> &'static str {
+    match self {
+      Self::TokyoNight => "tokyo-night",
+      Self::CatppuccinMocha => "catppuccin-mocha",
+      Self::GithubDark => "github-dark",
+      Self::Dracula => "dracula",
+      Self::Nord => "nord",
+      Self::OneDarkPro => "one-dark-pro",
+      Self::MonokaiPro => "monokai-pro",
+      Self::GruvboxDark => "gruvbox-dark",
+      Self::SolarizedDark => "solarized-dark",
+      Self::RosePine => "rose-pine",
+      Self::Kanagawa => "kanagawa",
+      Self::NightOwl => "night-owl",
+      Self::VitesseDark => "vitesse-dark",
+      Self::GithubLight => "github-light",
+      Self::AcademicPrint => "academic-print",
+      Self::CatppuccinLatte => "catppuccin-latte",
+      Self::RosePineDawn => "rose-pine-dawn",
+      Self::SolarizedLight => "solarized-light",
+      Self::GruvboxLight => "gruvbox-light",
+      Self::VitesseLight => "vitesse-light",
+    }
+  }
+
+  /// Human-readable display label for CLI listings and Studio pickers.
+  #[must_use]
+  pub const fn label(self) -> &'static str {
+    match self {
+      Self::TokyoNight => "Tokyo Night",
+      Self::CatppuccinMocha => "Catppuccin Mocha",
+      Self::GithubDark => "GitHub Dark",
+      Self::Dracula => "Dracula",
+      Self::Nord => "Nord",
+      Self::OneDarkPro => "One Dark Pro",
+      Self::MonokaiPro => "Monokai Pro",
+      Self::GruvboxDark => "Gruvbox Dark",
+      Self::SolarizedDark => "Solarized Dark",
+      Self::RosePine => "Rosé Pine",
+      Self::Kanagawa => "Kanagawa",
+      Self::NightOwl => "Night Owl",
+      Self::VitesseDark => "Vitesse Dark",
+      Self::GithubLight => "GitHub Light",
+      Self::AcademicPrint => "Academic Print",
+      Self::CatppuccinLatte => "Catppuccin Latte",
+      Self::RosePineDawn => "Rosé Pine Dawn",
+      Self::SolarizedLight => "Solarized Light",
+      Self::GruvboxLight => "Gruvbox Light",
+      Self::VitesseLight => "Vitesse Light",
+    }
+  }
+
+  /// Parses a theme preset ID (case-insensitive, trimmed).
+  #[must_use]
+  pub fn parse(raw: &str) -> Option<Self> {
+    let key = raw.trim().to_ascii_lowercase();
+    Self::ALL.iter().copied().find(|preset| preset.id() == key)
+  }
+
   /// Returns `true` for light/print themes that require higher dimmed-line opacity floors.
   #[must_use]
   pub const fn is_light(self) -> bool {
-    matches!(self, Self::GithubLight | Self::AcademicPrint)
+    matches!(
+      self,
+      Self::GithubLight
+        | Self::AcademicPrint
+        | Self::CatppuccinLatte
+        | Self::RosePineDawn
+        | Self::SolarizedLight
+        | Self::GruvboxLight
+        | Self::VitesseLight
+    )
   }
 
   /// Default dimmed-line opacity when `focus.dim_opacity` is omitted.
   #[must_use]
   pub const fn default_dim_opacity(self) -> f32 {
     match self {
-      Self::TokyoNight => 0.38,
-      Self::CatppuccinMocha | Self::GithubDark => 0.40,
-      Self::GithubLight => 0.58,
-      Self::AcademicPrint => 0.62,
+      Self::TokyoNight | Self::NightOwl | Self::VitesseDark | Self::RosePine => 0.38,
+      Self::CatppuccinMocha | Self::GithubDark | Self::Dracula | Self::Kanagawa => 0.40,
+      Self::OneDarkPro | Self::MonokaiPro | Self::GruvboxDark | Self::SolarizedDark => 0.42,
+      Self::Nord => 0.45,
+      Self::GithubLight | Self::VitesseLight => 0.58,
+      Self::AcademicPrint | Self::GruvboxLight => 0.60,
+      Self::CatppuccinLatte | Self::RosePineDawn | Self::SolarizedLight => 0.62,
     }
+  }
+}
+
+impl std::fmt::Display for ThemePreset {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str(self.id())
+  }
+}
+
+impl std::str::FromStr for ThemePreset {
+  type Err = String;
+
+  fn from_str(s: &str) -> Result<Self, Self::Err> {
+    Self::parse(s).ok_or_else(|| format!("unknown theme preset '{s}'"))
   }
 }
 
@@ -1348,5 +1474,12 @@ card:
     assert!(schema_json.contains("ppt-16x9"));
     assert!(schema_json.contains("video-16x9"));
     assert!(schema_json.contains("a4-print"));
+    for &preset in ThemePreset::ALL {
+      assert!(
+        schema_json.contains(&format!("\"{}\"", preset.id())),
+        "JSON Schema missing theme preset '{}'",
+        preset.id()
+      );
+    }
   }
 }

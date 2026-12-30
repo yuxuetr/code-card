@@ -24,7 +24,8 @@ canvas:
   wrap: "auto"              # none | auto | hard
   tab_size: 2               # optional u8 (1..=8)
 theme:
-  preset: "tokyo-night"     # tokyo-night | catppuccin-mocha | github-dark | github-light | academic-print
+  preset: "tokyo-night"     # Dark (13): tokyo-night | catppuccin-mocha | github-dark | dracula | nord | one-dark-pro | monokai-pro | gruvbox-dark | solarized-dark | rose-pine | kanagawa | night-owl | vitesse-dark
+                            # Light (7): github-light | academic-print | catppuccin-latte | rose-pine-dawn | solarized-light | gruvbox-light | vitesse-light
   chrome: "macos"           # macos | minimal | terminal | none
   shadow: "layered"         # layered (PDF-safe default) | blur (auto-degraded in PDF) | none
   line_numbers: true        # optional bool

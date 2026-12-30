@@ -43,7 +43,7 @@ canvas:                        # 可选，省略时按 auto 紧凑布局
   tab_size: 2                  # 可选 u8（1..=8），Tab 展开宽度（默认 2）
 
 theme:                         # 可选，缺省为 tokyo-night
-  preset: "tokyo-night"        # tokyo-night | catppuccin-mocha | github-dark | github-light | academic-print
+  preset: "tokyo-night"        # 20 套 WCAG-AA 内置主题（13 暗色 + 7 浅色，见第 2.2 节）
   chrome: "macos"              # macos | minimal | terminal | none
   shadow: "layered"            # layered(默认纯矢量软影，PDF 0 光栅且 10x 提速) | blur(仅 SVG/PNG) | none
   line_numbers: true           # 可选 bool，默认 true
@@ -70,15 +70,30 @@ overrides: {}                  # 可选，人工/Studio 微调层（见第 6 节
 | `square` | `1080 × 1080` | `18.0` | 社交媒体技术卡片 |
 | `a4-print` | `794 × auto` | `11.5` | A4 矢量 PDF 论文与白皮书印刷 |
 
-### 2.2 内置主题预设表 (`ThemePreset`, WCAG-AA)
+### 2.2 内置主题预设表 (`ThemePreset`, 20 套 WCAG-AA)
 
 | `preset` | 极性 | 典型场景 | 默认压暗保底 (`dim_opacity`) |
 | :--- | :---: | :--- | :---: |
 | `tokyo-night` | Dark | 演讲 PPT、深色视频主推默认主题 | `0.38` |
 | `catppuccin-mocha` | Dark | 柔和对比度代码动画与教程视频 | `0.40` |
 | `github-dark` | Dark | Git Diff / PR 评审对比卡片 | `0.40` |
+| `dracula` | Dark | 经典高活力紫/粉/青深色主题 | `0.40` |
+| `nord` | Dark | 极光冷灰蓝护眼演示卡片 | `0.45` |
+| `one-dark-pro` | Dark | 经典 Atom / VS Code 平衡深灰主题 | `0.42` |
+| `monokai-pro` | Dark | 暖炭黑配高对比洋红/金黄/翠绿 | `0.42` |
+| `gruvbox-dark` | Dark | 复古暖色大地调与奶油高对比代码 | `0.42` |
+| `solarized-dark` | Dark | 精密深青绿背景配均衡暖色高亮 | `0.42` |
+| `rose-pine` | Dark | 低饱和暮色玫瑰、松青与暗金 | `0.38` |
+| `kanagawa` | Dark | 浮世绘水墨靛蓝与和纸柔白 | `0.40` |
+| `night-owl` | Dark | 深海海军蓝，暗室高清晰度演示 | `0.38` |
+| `vitesse-dark` | Dark | 极简近黑配克制植物青绿/橄榄 | `0.38` |
 | `github-light` | Light | 浅色商务 PPT、技术博客文档 | `0.58`（亮色防发虚保底） |
-| `academic-print` | Light | 矢量 PDF 学术论文、黑白打印高对比度 | `0.62`（印刷清晰保底） |
+| `academic-print` | Light | 矢量 PDF 学术论文、黑白打印高对比度 | `0.60`（印刷清晰保底） |
+| `catppuccin-latte` | Light | 清爽柔和浅色马卡龙教程卡片 | `0.62` |
+| `rose-pine-dawn` | Light | 暖色羊皮纸质感浅色卡片 | `0.62` |
+| `solarized-light` | Light | 经典暖米白画布配精密配色 | `0.62` |
+| `gruvbox-light` | Light | 复古象牙黄配浓郁大地对比色 | `0.60` |
+| `vitesse-light` | Light | 极简白纸配克制青绿与橄榄色 | `0.58` |
 
 > **PDF 阴影降级铁律**（见 Spike 01）：当 `theme.shadow == "blur"` 时，仅在 SVG/PNG 目标输出 `<feDropShadow>`；矢量 PDF 导出目标**强制自动降级**为 `layered` 纯矢量多层软影，确保 `svg2pdf` 产出 **0 个光栅 `/Subtype /Image` XObject**。
 

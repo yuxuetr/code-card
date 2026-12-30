@@ -56,7 +56,7 @@
 
 ## Stage 5: 主题全家桶、渐变背景与 Studio 可视化编辑升级 (v0.5)
 
-- [ ] **S5.1**: 扩充 20 套 WCAG-AA 认证深/浅色内置主题预设 (`codecard-core::theme`) — 在现有 5 套基础上新增 10 套暗色（`dracula`/`nord`/`one-dark-pro`/`monokai-pro`/`gruvbox-dark`/`solarized-dark`/`rose-pine`/`kanagawa`/`night-owl`/`vitesse-dark`）与 5 套浅色（`catppuccin-latte`/`rose-pine-dawn`/`solarized-light`/`gruvbox-light`/`vitesse-light`），全部通过正文 ≥ 7:1、语法 token/徽标 ≥ 4.5:1、压暗背景行 ≥ 2.5:1 自动化对比度门禁，并同步 JSON Schema、`skills/codecard` 与双 `wasm32` 检查
+- [x] **S5.1** *(DONE)*: 扩充 20 套 WCAG-AA 认证深/浅色内置主题预设 (`codecard-core::theme`) — 在现有 5 套基础上新增 10 套暗色（`dracula`/`nord`/`one-dark-pro`/`monokai-pro`/`gruvbox-dark`/`solarized-dark`/`rose-pine`/`kanagawa`/`night-owl`/`vitesse-dark`）与 5 套浅色（`catppuccin-latte`/`rose-pine-dawn`/`solarized-light`/`gruvbox-light`/`vitesse-light`），全部通过正文 ≥ 7:1、语法 token/徽标 ≥ 4.5:1、压暗背景行 ≥ 2.5:1 自动化对比度门禁，并同步 JSON Schema、`skills/codecard` 与双 `wasm32` 检查（`ThemePreset::ALL`/`id`/`label`/`parse` + `theme::builtin_themes`/`ThemeMeta`/`ThemeSwatch` 统一单真相源，消除 CLI/MCP/Studio 重复主题表；20/20 套主题全部通过正文/标题 ≥7:1、13 类语法 token/Diff/折叠/徽标/标签 ≥4.5:1、压暗行 ≥2.5:1 数学实测，同步 JSON Schema、`docs/ir-spec-v0.1.md` 与 `skills/codecard`；112/112 单测、`clippy -D warnings` 与双 `wasm32` 全绿）
   - 为每套主题暴露统一元信息（ID、显示名、深浅分类、代表色板 swatch）供 CLI 与 Studio 共用，避免多处维护重复主题表
 - [ ] **S5.2**: 实现卡片外围渐变壁纸背景 (`canvas.backdrop`) 与纯矢量多端渲染 — 支持声明式内置渐变预设（`sunset`/`ocean`/`aurora`/`midnight`/`peach`/`slate`/`mint`/`lavender` 等）与自定义线性渐变（角度与起止色标），兼顾社交分享图、封面图与 PPT/PDF 交付
   - 明确 `transparent` 与 `backdrop` 协同语义，确保 PDF 导出严格使用纯矢量 `<linearGradient>` 0 光栅图，完成多套渐变卡片 2× PNG 与 PDF 多模态视觉目检
