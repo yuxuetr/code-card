@@ -1,0 +1,932 @@
+//! Minimal zero-dependency stdio JSON-RPC 2.0 MCP Server (`codecard mcp`).
+//!
+//! Reuses a single long-lived [`TextEngine`] across tool calls and exposes 6 tools:
+//! - `codecard_schema`: IR v0.1 JSON Schema + presets/themes/modes summary
+//! - `codecard_init`: generate a 0-lint starter `.codecard.yaml` / `.codecard.json`
+//! - `codecard_validate`: parse + run all 13 deterministic lint gates (supports `path`, `fix`, `strict`)
+//! - `codecard_render`: render SVG / PNG / PDF / PPTX + optional `include_png_preview: true` multimodal image
+//! - `codecard_format`: canonicalize YAML/JSON formatting and optionally prune orphan overrides
+//! - `codecard_pptx`: scan existing `.pptx` placeholders, export multi-card decks, or inject cards in-place
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{BufRead, Write};
+use std::path::PathBuf;
+use std::time::Instant;
+
+use base64::Engine as _;
+use codecard_core::export::pptx::{
+  PptxSlideInput, export_document_pptx, export_pptx_slides, inject_pptx_placeholders,
+  render_document_step_payload, scan_pptx_placeholders,
+};
+use codecard_core::ir::{CanvasPreset, Card, Document, ThemePreset};
+use codecard_core::lint::{fix_document, validate_document};
+use codecard_core::render::{
+  SvgTarget, render_document_pdf, render_document_step_png, render_document_step_svg,
+};
+use codecard_core::text::TextEngine;
+use codecard_core::theme::ResolvedTheme;
+use codecard_core::{IR_VERSION, IrFormat, detect_ir_format};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::templates::{StarterKind, starter_content};
+
+const SERVER_NAME: &str = "codecard";
+const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
+const DEFAULT_PROTOCOL_VERSION: &str = "2024-11-05";
+
+#[derive(Debug, Deserialize)]
+struct JsonRpcRequest {
+  #[allow(dead_code)]
+  jsonrpc: Option<String>,
+  id: Option<Value>,
+  method: String,
+  #[serde(default)]
+  params: Value,
+}
+
+#[derive(Debug, Serialize)]
+struct JsonRpcResponse {
+  jsonrpc: &'static str,
+  id: Value,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  result: Option<Value>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  error: Option<JsonRpcError>,
+}
+
+#[derive(Debug, Serialize)]
+struct JsonRpcError {
+  code: i32,
+  message: String,
+}
+
+/// Runs the stdio JSON-RPC 2.0 loop reusing a pre-initialized [`TextEngine`].
+pub fn serve_stdio<R: BufRead, W: Write>(
+  mut reader: R,
+  mut writer: W,
+  mut engine: TextEngine,
+) -> Result<(), String> {
+  let mut line = String::new();
+  loop {
+    line.clear();
+    let n = reader.read_line(&mut line).map_err(|e| e.to_string())?;
+    if n == 0 {
+      break;
+    }
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+      continue;
+    }
+
+    let req: JsonRpcRequest = match serde_json::from_str(trimmed) {
+      Ok(r) => r,
+      Err(err) => {
+        let resp = JsonRpcResponse {
+          jsonrpc: "2.0",
+          id: Value::Null,
+          result: None,
+          error: Some(JsonRpcError {
+            code: -32700,
+            message: format!("Parse error: {err}"),
+          }),
+        };
+        write_response(&mut writer, &resp)?;
+        continue;
+      }
+    };
+
+    // JSON-RPC notifications omit `id` and expect no reply.
+    let Some(id) = req.id else {
+      continue;
+    };
+
+    let resp = dispatch_request(&mut engine, id, &req.method, &req.params);
+    write_response(&mut writer, &resp)?;
+  }
+  Ok(())
+}
+
+fn write_response<W: Write>(writer: &mut W, resp: &JsonRpcResponse) -> Result<(), String> {
+  let encoded = serde_json::to_string(resp).map_err(|e| e.to_string())?;
+  writer
+    .write_all(encoded.as_bytes())
+    .and_then(|_| writer.write_all(b"\n"))
+    .and_then(|_| writer.flush())
+    .map_err(|e| e.to_string())
+}
+
+fn ok_resp(id: Value, result: Value) -> JsonRpcResponse {
+  JsonRpcResponse {
+    jsonrpc: "2.0",
+    id,
+    result: Some(result),
+    error: None,
+  }
+}
+
+fn err_resp(id: Value, code: i32, message: impl Into<String>) -> JsonRpcResponse {
+  JsonRpcResponse {
+    jsonrpc: "2.0",
+    id,
+    result: None,
+    error: Some(JsonRpcError {
+      code,
+      message: message.into(),
+    }),
+  }
+}
+
+fn tool_ok(payload: Value) -> Value {
+  let text = serde_json::to_string_pretty(&payload).unwrap_or_else(|_| payload.to_string());
+  json!({
+    "content": [{ "type": "text", "text": text }],
+    "isError": false
+  })
+}
+
+fn tool_err(message: impl Into<String>) -> Value {
+  json!({
+    "content": [{ "type": "text", "text": message.into() }],
+    "isError": true
+  })
+}
+
+fn dispatch_request(
+  engine: &mut TextEngine,
+  id: Value,
+  method: &str,
+  params: &Value,
+) -> JsonRpcResponse {
+  match method {
+    "initialize" => {
+      let proto = params
+        .get("protocolVersion")
+        .and_then(Value::as_str)
+        .unwrap_or(DEFAULT_PROTOCOL_VERSION);
+      ok_resp(
+        id,
+        json!({
+          "protocolVersion": proto,
+          "capabilities": { "tools": { "listChanged": false } },
+          "serverInfo": {
+            "name": SERVER_NAME,
+            "version": SERVER_VERSION
+          }
+        }),
+      )
+    }
+    "ping" => ok_resp(id, json!({})),
+    "tools/list" => ok_resp(id, json!({ "tools": tool_definitions() })),
+    "tools/call" => {
+      let Some(name) = params.get("name").and_then(Value::as_str) else {
+        return err_resp(id, -32602, "missing tool `name`");
+      };
+      let args = params
+        .get("arguments")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+      let result = handle_tool_call(engine, name, &args);
+      ok_resp(id, result)
+    }
+    other => err_resp(id, -32601, format!("Method not found: {other}")),
+  }
+}
+
+fn tool_definitions() -> Value {
+  json!([
+    {
+      "name": "codecard_schema",
+      "description": "Returns the CodeCard IR v0.1 JSON Schema plus available presets, themes, focus modes, and diagnostic codes.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "include_schema": {
+            "type": "boolean",
+            "description": "Include full JSON Schema object (default true)."
+          }
+        }
+      }
+    },
+    {
+      "name": "codecard_init",
+      "description": "Generates a valid, 0-lint starter CodeCard IR document (`single`, `split`, `diff`, or `sequence`) in YAML or JSON.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": { "type": "string", "enum": ["single", "split", "diff", "sequence"] },
+          "slug": { "type": "string" },
+          "preset": { "type": "string", "enum": ["auto", "ppt-16x9", "ppt-half", "video-16x9", "video-9x16", "square", "a4-print"] },
+          "theme": { "type": "string", "enum": ["tokyo-night", "catppuccin-mocha", "github-dark", "github-light", "academic-print"] },
+          "format": { "type": "string", "enum": ["yaml", "json"] },
+          "out_path": { "type": "string", "description": "Optional local path to write the starter file." }
+        },
+        "required": ["kind"]
+      }
+    },
+    {
+      "name": "codecard_validate",
+      "description": "Validates a CodeCard IR document (inline `source` or local `path`) against all 13 deterministic lint gates and optionally applies safe lossless `--fix`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source": { "type": "string", "description": "Inline YAML or JSON IR text." },
+          "path": { "type": "string", "description": "Local file path to read IR from (preferred for large files)." },
+          "fix": { "type": "boolean", "description": "Apply safe lossless fixes (orphan overrides, overflow wrapping, annotation collisions)." },
+          "strict": { "type": "boolean", "description": "Treat warnings as failure." },
+          "write": { "type": "boolean", "description": "Write fixed IR back to `path` when `fix: true`." }
+        }
+      }
+    },
+    {
+      "name": "codecard_render",
+      "description": "Validates and renders a CodeCard IR document (`source` or local `path`) to SVG, high-DPI PNG, pure-vector PDF, or 16:9 PPTX. Set `include_png_preview: true` to receive a multimodal PNG image for visual self-inspection.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source": { "type": "string" },
+          "path": { "type": "string" },
+          "formats": {
+            "type": "array",
+            "items": { "type": "string", "enum": ["svg", "png", "pdf", "pptx"] },
+            "description": "Output formats to produce (default [\"svg\", \"png\"])."
+          },
+          "out_dir": { "type": "string", "description": "Directory to write output files into." },
+          "out_path": { "type": "string", "description": "Exact output file path when rendering a single format." },
+          "scale": { "type": "number", "description": "PNG/PPTX raster scale factor (default 2.0)." },
+          "step": { "type": "integer", "description": "0-based sequence step index (default 0)." },
+          "include_svg": { "type": "boolean", "description": "Return SVG text inline when true." },
+          "include_png_preview": { "type": "boolean", "description": "Attach rendered PNG as an MCP multimodal image block for visual QA." }
+        }
+      }
+    },
+    {
+      "name": "codecard_format",
+      "description": "Canonicalizes a CodeCard IR document to YAML or JSON and optionally prunes orphan overrides.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source": { "type": "string" },
+          "path": { "type": "string" },
+          "to": { "type": "string", "enum": ["yaml", "json"] },
+          "prune_overrides": { "type": "boolean" },
+          "write": { "type": "boolean" }
+        }
+      }
+    },
+    {
+      "name": "codecard_pptx",
+      "description": "Scans an existing `.pptx` template for `{{code:<slug>}}` / `descr=\"codecard:<slug>\"` placeholders, exports multi-card 16:9 PPTX decks, or injects rendered 300 DPI cards in-place.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": { "type": "string", "enum": ["scan", "export", "inject"] },
+          "template_path": { "type": "string", "description": "Existing .pptx template path (for `scan` / `inject`)." },
+          "card_paths": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Local .codecard.yaml/.json file paths (for `export` / `inject`)."
+          },
+          "out_path": { "type": "string", "description": "Output .pptx file path (for `export` / `inject`)." },
+          "scale": { "type": "number", "description": "Render scale (default 3.0 for 300 DPI)." }
+        },
+        "required": ["action"]
+      }
+    }
+  ])
+}
+
+fn handle_tool_call(engine: &mut TextEngine, name: &str, args: &Value) -> Value {
+  match name {
+    "codecard_schema" => tool_schema(args),
+    "codecard_init" => tool_init(args),
+    "codecard_validate" => tool_validate(engine, args),
+    "codecard_render" => tool_render(engine, args),
+    "codecard_format" => tool_format(args),
+    "codecard_pptx" => tool_pptx(engine, args),
+    other => tool_err(format!("Unknown tool '{other}'")),
+  }
+}
+
+fn load_source(args: &Value) -> Result<(String, Option<PathBuf>), String> {
+  if let Some(path_str) = args.get("path").and_then(Value::as_str) {
+    let path = PathBuf::from(path_str);
+    let content =
+      fs::read_to_string(&path).map_err(|e| format!("failed to read '{}': {e}", path.display()))?;
+    return Ok((content, Some(path)));
+  }
+  if let Some(src) = args.get("source").and_then(Value::as_str) {
+    return Ok((src.to_string(), None));
+  }
+  Err("provide either `path` (recommended) or inline `source`".to_string())
+}
+
+fn tool_schema(args: &Value) -> Value {
+  let include_schema = args
+    .get("include_schema")
+    .and_then(Value::as_bool)
+    .unwrap_or(true);
+  let schema_val = if include_schema {
+    serde_json::to_value(Document::json_schema()).ok()
+  } else {
+    None
+  };
+  tool_ok(json!({
+    "ir_version": IR_VERSION,
+    "presets": ["auto", "ppt-16x9", "ppt-half", "video-16x9", "video-9x16", "square", "a4-print"],
+    "themes": ["tokyo-night", "catppuccin-mocha", "github-dark", "github-light", "academic-print"],
+    "focus_modes": ["spotlight", "band", "box", "popout"],
+    "card_kinds": ["single", "split", "diff", "sequence"],
+    "schema": schema_val
+  }))
+}
+
+fn tool_init(args: &Value) -> Value {
+  let kind = match args.get("kind").and_then(Value::as_str).unwrap_or("single") {
+    "single" => StarterKind::Single,
+    "split" => StarterKind::Split,
+    "diff" => StarterKind::Diff,
+    "sequence" => StarterKind::Sequence,
+    other => {
+      return tool_err(format!(
+        "invalid kind '{other}'; expected single|split|diff|sequence"
+      ));
+    }
+  };
+  let slug = args
+    .get("slug")
+    .and_then(Value::as_str)
+    .unwrap_or("code-card");
+  let preset = args
+    .get("preset")
+    .and_then(Value::as_str)
+    .and_then(parse_canvas_preset);
+  let theme = args
+    .get("theme")
+    .and_then(Value::as_str)
+    .and_then(parse_theme_preset);
+  let fmt = match args.get("format").and_then(Value::as_str).unwrap_or("yaml") {
+    "json" => IrFormat::Json,
+    _ => IrFormat::Yaml,
+  };
+
+  let content = match starter_content(kind, slug, preset, theme, fmt) {
+    Ok(c) => c,
+    Err(e) => return tool_err(e),
+  };
+
+  if let Some(out_path) = args.get("out_path").and_then(Value::as_str) {
+    if let Err(e) = write_file_creating_parents(&PathBuf::from(out_path), content.as_bytes()) {
+      return tool_err(e);
+    }
+    return tool_ok(json!({ "ok": true, "written": out_path, "source": content }));
+  }
+
+  tool_ok(json!({ "ok": true, "source": content }))
+}
+
+fn tool_validate(engine: &mut TextEngine, args: &Value) -> Value {
+  let (source, path) = match load_source(args) {
+    Ok(v) => v,
+    Err(e) => return tool_err(e),
+  };
+  let do_fix = args.get("fix").and_then(Value::as_bool).unwrap_or(false);
+  let strict = args.get("strict").and_then(Value::as_bool).unwrap_or(false);
+  let write = args.get("write").and_then(Value::as_bool).unwrap_or(false);
+
+  let mut doc = match Document::parse_with_diagnostics(&source) {
+    Ok(d) => d,
+    Err(report) => return tool_ok(serde_json::to_value(&report).unwrap_or_else(|_| json!({}))),
+  };
+
+  if do_fix {
+    let fixed = fix_document(&mut doc, engine);
+    let serialized = match detect_ir_format(&source) {
+      IrFormat::Json => doc.to_json_pretty(),
+      IrFormat::Yaml => doc.to_yaml(),
+    };
+    let fixed_source = match serialized {
+      Ok(s) => s,
+      Err(e) => return tool_err(e.to_string()),
+    };
+    if write
+      && let Some(ref p) = path
+      && let Err(e) = fs::write(p, &fixed_source)
+    {
+      return tool_err(format!("failed to write '{}': {e}", p.display()));
+    }
+    let ok = if strict {
+      fixed.report.is_strict_ok()
+    } else {
+      fixed.report.ok
+    };
+    return tool_ok(json!({
+      "ok": ok,
+      "actions": fixed.actions,
+      "report": fixed.report,
+      "fixed_source": fixed_source
+    }));
+  }
+
+  let report = validate_document(&doc, engine);
+  let ok = if strict {
+    report.is_strict_ok()
+  } else {
+    report.ok
+  };
+  tool_ok(json!({
+    "ok": ok,
+    "error_count": report.error_count,
+    "warning_count": report.warning_count,
+    "summary": report.summary,
+    "diagnostics": report.diagnostics
+  }))
+}
+
+fn tool_render(engine: &mut TextEngine, args: &Value) -> Value {
+  let started = Instant::now();
+  let (source, _path) = match load_source(args) {
+    Ok(v) => v,
+    Err(e) => return tool_err(e),
+  };
+  let doc = match Document::parse_with_diagnostics(&source) {
+    Ok(d) => d,
+    Err(report) => {
+      return tool_ok(json!({
+        "ok": false,
+        "report": report
+      }));
+    }
+  };
+  let report = validate_document(&doc, engine);
+  if !report.ok {
+    return tool_ok(json!({
+      "ok": false,
+      "report": report
+    }));
+  }
+
+  let formats: Vec<String> = args
+    .get("formats")
+    .and_then(Value::as_array)
+    .map(|arr| {
+      arr
+        .iter()
+        .filter_map(Value::as_str)
+        .map(|s| s.to_ascii_lowercase())
+        .collect()
+    })
+    .filter(|v: &Vec<String>| !v.is_empty())
+    .unwrap_or_else(|| vec!["svg".to_string(), "png".to_string()]);
+
+  let scale = args
+    .get("scale")
+    .and_then(Value::as_f64)
+    .map_or(2.0f32, |v| (v as f32).clamp(0.25, 6.0));
+  let step = args
+    .get("step")
+    .and_then(Value::as_u64)
+    .map_or(0usize, |v| v as usize);
+  let out_dir = args
+    .get("out_dir")
+    .and_then(Value::as_str)
+    .map(PathBuf::from);
+  let out_path = args
+    .get("out_path")
+    .and_then(Value::as_str)
+    .map(PathBuf::from);
+  let include_svg = args
+    .get("include_svg")
+    .and_then(Value::as_bool)
+    .unwrap_or(false);
+  let include_png_preview = args
+    .get("include_png_preview")
+    .and_then(Value::as_bool)
+    .unwrap_or(false);
+
+  let mut written_files: Vec<String> = Vec::new();
+  let mut inline_svg: Option<String> = None;
+  let mut preview_png: Option<Vec<u8>> = None;
+
+  for fmt in &formats {
+    let target_file = resolve_output_file(
+      out_path.as_ref(),
+      out_dir.as_ref(),
+      &doc.meta.slug,
+      fmt,
+      formats.len() == 1,
+    );
+    match fmt.as_str() {
+      "svg" => {
+        let svg = match render_document_step_svg(&doc, step, engine, SvgTarget::Web) {
+          Ok(s) => s,
+          Err(e) => return tool_err(e.to_string()),
+        };
+        if let Some(path) = target_file {
+          if let Err(e) = write_file_creating_parents(&path, svg.as_bytes()) {
+            return tool_err(e);
+          }
+          written_files.push(path.display().to_string());
+        }
+        if include_svg {
+          inline_svg = Some(svg);
+        }
+      }
+      "png" => {
+        let png = match render_document_step_png(&doc, step, engine, scale) {
+          Ok(p) => p,
+          Err(e) => return tool_err(e.to_string()),
+        };
+        if let Some(path) = target_file {
+          if let Err(e) = write_file_creating_parents(&path, &png) {
+            return tool_err(e);
+          }
+          written_files.push(path.display().to_string());
+        }
+        if include_png_preview {
+          preview_png = Some(png);
+        }
+      }
+      "pdf" => {
+        let pdf = match render_document_pdf(&doc, engine) {
+          Ok(p) => p,
+          Err(e) => return tool_err(e.to_string()),
+        };
+        if let Some(path) = target_file {
+          if let Err(e) = write_file_creating_parents(&path, &pdf) {
+            return tool_err(e);
+          }
+          written_files.push(path.display().to_string());
+        }
+      }
+      "pptx" => {
+        let pptx = match export_document_pptx(&doc, engine, scale.max(2.0)) {
+          Ok(p) => p,
+          Err(e) => return tool_err(e.to_string()),
+        };
+        if let Some(path) = target_file {
+          if let Err(e) = write_file_creating_parents(&path, &pptx) {
+            return tool_err(e);
+          }
+          written_files.push(path.display().to_string());
+        }
+      }
+      other => return tool_err(format!("unsupported format '{other}'")),
+    }
+  }
+
+  if include_png_preview && preview_png.is_none() {
+    match render_document_step_png(&doc, step, engine, scale.min(2.0)) {
+      Ok(p) => preview_png = Some(p),
+      Err(e) => return tool_err(e.to_string()),
+    }
+  }
+
+  let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+  let summary_json = json!({
+    "ok": true,
+    "slug": doc.meta.slug,
+    "formats": formats,
+    "written_files": written_files,
+    "elapsed_ms": (elapsed_ms * 100.0).round() / 100.0,
+    "report": report,
+    "svg": inline_svg
+  });
+
+  let mut content = vec![json!({
+    "type": "text",
+    "text": serde_json::to_string_pretty(&summary_json).unwrap_or_else(|_| summary_json.to_string())
+  })];
+  if let Some(png_bytes) = preview_png {
+    let encoded = base64::engine::general_purpose::STANDARD.encode(png_bytes);
+    content.push(json!({
+      "type": "image",
+      "data": encoded,
+      "mimeType": "image/png"
+    }));
+  }
+
+  json!({
+    "content": content,
+    "isError": false
+  })
+}
+
+fn tool_format(args: &Value) -> Value {
+  let (source, path) = match load_source(args) {
+    Ok(v) => v,
+    Err(e) => return tool_err(e),
+  };
+  let mut doc = match Document::parse_with_diagnostics(&source) {
+    Ok(d) => d,
+    Err(report) => return tool_ok(serde_json::to_value(&report).unwrap_or_else(|_| json!({}))),
+  };
+  let prune = args
+    .get("prune_overrides")
+    .and_then(Value::as_bool)
+    .unwrap_or(false);
+  let removed = if prune {
+    doc.prune_orphan_overrides()
+  } else {
+    Vec::new()
+  };
+
+  let target_fmt = match args.get("to").and_then(Value::as_str) {
+    Some("json") => IrFormat::Json,
+    Some("yaml") => IrFormat::Yaml,
+    _ => detect_ir_format(&source),
+  };
+  let formatted = match target_fmt {
+    IrFormat::Json => doc.to_json_pretty(),
+    IrFormat::Yaml => doc.to_yaml(),
+  };
+  let formatted = match formatted {
+    Ok(s) => s,
+    Err(e) => return tool_err(e.to_string()),
+  };
+
+  if args.get("write").and_then(Value::as_bool).unwrap_or(false)
+    && let Some(ref p) = path
+    && let Err(e) = fs::write(p, &formatted)
+  {
+    return tool_err(format!("failed to write '{}': {e}", p.display()));
+  }
+
+  tool_ok(json!({
+    "ok": true,
+    "removed_overrides": removed,
+    "source": formatted
+  }))
+}
+
+fn tool_pptx(engine: &mut TextEngine, args: &Value) -> Value {
+  let action = args.get("action").and_then(Value::as_str).unwrap_or("scan");
+  let scale = args
+    .get("scale")
+    .and_then(Value::as_f64)
+    .map_or(3.0f32, |v| (v as f32).clamp(1.0, 6.0));
+
+  match action {
+    "scan" => {
+      let Some(tpl) = args.get("template_path").and_then(Value::as_str) else {
+        return tool_err("`template_path` is required for `scan`");
+      };
+      let bytes = match fs::read(tpl) {
+        Ok(b) => b,
+        Err(e) => return tool_err(format!("failed to read '{tpl}': {e}")),
+      };
+      match scan_pptx_placeholders(&bytes) {
+        Ok(slots) => {
+          tool_ok(json!({ "ok": true, "placeholder_count": slots.len(), "placeholders": slots }))
+        }
+        Err(e) => tool_err(e.to_string()),
+      }
+    }
+    "export" => {
+      let Some(out_path) = args.get("out_path").and_then(Value::as_str) else {
+        return tool_err("`out_path` is required for `export`");
+      };
+      let paths: Vec<String> = args
+        .get("card_paths")
+        .and_then(Value::as_array)
+        .map(|a| {
+          a.iter()
+            .filter_map(Value::as_str)
+            .map(String::from)
+            .collect()
+        })
+        .unwrap_or_default();
+      if paths.is_empty() {
+        return tool_err("`card_paths` must contain at least one IR file path");
+      }
+
+      let mut slides = Vec::new();
+      for p in &paths {
+        let raw = match fs::read_to_string(p) {
+          Ok(s) => s,
+          Err(e) => return tool_err(format!("failed to read '{p}': {e}")),
+        };
+        let doc = match Document::parse(&raw) {
+          Ok(d) => d,
+          Err(e) => return tool_err(format!("invalid IR '{p}': {e}")),
+        };
+        let theme = ResolvedTheme::resolve(&doc.theme)
+          .unwrap_or_else(|_| ResolvedTheme::from_preset(doc.theme.preset));
+        let steps = match &doc.card {
+          Card::Sequence(seq) => seq.steps.len().max(1),
+          _ => 1,
+        };
+        for step_idx in 0..steps {
+          let image = match render_document_step_payload(&doc, step_idx, engine, scale) {
+            Ok(img) => img,
+            Err(e) => return tool_err(e.to_string()),
+          };
+          slides.push(PptxSlideInput {
+            image,
+            slide_bg_hex: Some(theme.canvas_bg.to_hex()),
+            title: doc.meta.title.clone(),
+          });
+        }
+      }
+      let pptx_bytes = match export_pptx_slides(&slides) {
+        Ok(b) => b,
+        Err(e) => return tool_err(e.to_string()),
+      };
+      if let Err(e) = write_file_creating_parents(&PathBuf::from(out_path), &pptx_bytes) {
+        return tool_err(e);
+      }
+      tool_ok(json!({
+        "ok": true,
+        "out_path": out_path,
+        "slide_count": slides.len(),
+        "bytes": pptx_bytes.len()
+      }))
+    }
+    "inject" => {
+      let Some(tpl) = args.get("template_path").and_then(Value::as_str) else {
+        return tool_err("`template_path` is required for `inject`");
+      };
+      let Some(out_path) = args.get("out_path").and_then(Value::as_str) else {
+        return tool_err("`out_path` is required for `inject`");
+      };
+      let tpl_bytes = match fs::read(tpl) {
+        Ok(b) => b,
+        Err(e) => return tool_err(format!("failed to read '{tpl}': {e}")),
+      };
+      let paths: Vec<String> = args
+        .get("card_paths")
+        .and_then(Value::as_array)
+        .map(|a| {
+          a.iter()
+            .filter_map(Value::as_str)
+            .map(String::from)
+            .collect()
+        })
+        .unwrap_or_default();
+
+      let mut cards = BTreeMap::new();
+      for p in &paths {
+        let raw = match fs::read_to_string(p) {
+          Ok(s) => s,
+          Err(e) => return tool_err(format!("failed to read '{p}': {e}")),
+        };
+        let doc = match Document::parse(&raw) {
+          Ok(d) => d,
+          Err(e) => return tool_err(format!("invalid IR '{p}': {e}")),
+        };
+        let payload = match render_document_step_payload(&doc, 0, engine, scale) {
+          Ok(img) => img,
+          Err(e) => return tool_err(e.to_string()),
+        };
+        cards.insert(doc.meta.slug, payload);
+      }
+
+      match inject_pptx_placeholders(&tpl_bytes, &cards) {
+        Ok(res) => {
+          if let Err(e) = write_file_creating_parents(&PathBuf::from(out_path), &res.pptx_bytes) {
+            return tool_err(e);
+          }
+          tool_ok(json!({
+            "ok": true,
+            "out_path": out_path,
+            "injected": res.injected,
+            "unmatched_placeholders": res.unmatched_placeholders,
+            "unused_cards": res.unused_cards
+          }))
+        }
+        Err(e) => tool_err(e.to_string()),
+      }
+    }
+    other => tool_err(format!(
+      "unknown pptx action '{other}'; expected scan|export|inject"
+    )),
+  }
+}
+
+pub(crate) fn parse_canvas_preset(raw: &str) -> Option<CanvasPreset> {
+  match raw.trim().to_ascii_lowercase().as_str() {
+    "auto" => Some(CanvasPreset::Auto),
+    "ppt-16x9" => Some(CanvasPreset::Ppt16x9),
+    "ppt-half" => Some(CanvasPreset::PptHalf),
+    "video-16x9" => Some(CanvasPreset::Video16x9),
+    "video-9x16" => Some(CanvasPreset::Video9x16),
+    "square" => Some(CanvasPreset::Square),
+    "a4-print" => Some(CanvasPreset::A4Print),
+    _ => None,
+  }
+}
+
+pub(crate) fn parse_theme_preset(raw: &str) -> Option<ThemePreset> {
+  match raw.trim().to_ascii_lowercase().as_str() {
+    "tokyo-night" => Some(ThemePreset::TokyoNight),
+    "catppuccin-mocha" => Some(ThemePreset::CatppuccinMocha),
+    "github-dark" => Some(ThemePreset::GithubDark),
+    "github-light" => Some(ThemePreset::GithubLight),
+    "academic-print" => Some(ThemePreset::AcademicPrint),
+    _ => None,
+  }
+}
+
+fn resolve_output_file(
+  out_path: Option<&PathBuf>,
+  out_dir: Option<&PathBuf>,
+  slug: &str,
+  ext: &str,
+  single_format: bool,
+) -> Option<PathBuf> {
+  if single_format && let Some(p) = out_path {
+    return Some(p.clone());
+  }
+  out_dir.map(|dir| dir.join(format!("{slug}.{ext}")))
+}
+
+pub(crate) fn write_file_creating_parents(path: &PathBuf, bytes: &[u8]) -> Result<(), String> {
+  if let Some(parent) = path.parent()
+    && !parent.as_os_str().is_empty()
+  {
+    fs::create_dir_all(parent)
+      .map_err(|e| format!("failed to create directory '{}': {e}", parent.display()))?;
+  }
+  fs::write(path, bytes).map_err(|e| format!("failed to write '{}': {e}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use std::io::Cursor;
+
+  #[test]
+  fn mcp_initialize_list_validate_and_render_with_png_preview() {
+    let init_req =
+      r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}"#;
+    let list_req = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#;
+    let starter_req = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"codecard_init","arguments":{"kind":"single","slug":"mcp-demo"}}}"#;
+
+    let input = format!("{init_req}\n{list_req}\n{starter_req}\n");
+    let mut output = Vec::new();
+    serve_stdio(
+      Cursor::new(input.as_bytes()),
+      &mut output,
+      TextEngine::with_default_fonts(),
+    )
+    .expect("serve stdio");
+
+    let text = String::from_utf8(output).expect("utf8");
+    let lines: Vec<Value> = text
+      .lines()
+      .map(|l| serde_json::from_str(l).expect("valid jsonrpc"))
+      .collect();
+    assert_eq!(lines.len(), 3);
+    assert_eq!(lines[0]["result"]["serverInfo"]["name"], "codecard");
+    assert_eq!(
+      lines[1]["result"]["tools"].as_array().expect("tools").len(),
+      6
+    );
+
+    // Extract starter YAML and invoke codecard_render with include_png_preview: true!
+    let starter_payload: Value = serde_json::from_str(
+      lines[2]["result"]["content"][0]["text"]
+        .as_str()
+        .expect("starter text"),
+    )
+    .expect("starter json");
+    let yaml_src = starter_payload["source"].as_str().expect("yaml");
+
+    let render_req = json!({
+      "jsonrpc": "2.0",
+      "id": 4,
+      "method": "tools/call",
+      "params": {
+        "name": "codecard_render",
+        "arguments": {
+          "source": yaml_src,
+          "formats": ["svg"],
+          "include_svg": true,
+          "include_png_preview": true
+        }
+      }
+    });
+    let mut out2 = Vec::new();
+    serve_stdio(
+      Cursor::new(format!("{render_req}\n").into_bytes()),
+      &mut out2,
+      TextEngine::with_default_fonts(),
+    )
+    .expect("render stdio");
+    let resp: Value = serde_json::from_slice(&out2).expect("parse render response");
+    let content = resp["result"]["content"].as_array().expect("content array");
+    assert_eq!(
+      content.len(),
+      2,
+      "expected text summary + multimodal PNG image"
+    );
+    assert_eq!(content[1]["type"], "image");
+    assert_eq!(content[1]["mimeType"], "image/png");
+    let png_b64 = content[1]["data"].as_str().expect("base64 data");
+    let decoded = base64::engine::general_purpose::STANDARD
+      .decode(png_b64)
+      .expect("decode base64 png");
+    assert!(decoded.starts_with(&[0x89, b'P', b'N', b'G']));
+  }
+}

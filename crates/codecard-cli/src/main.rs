@@ -1,8 +1,34 @@
 //! Single-binary `codecard` CLI and stdio MCP Server entrypoint.
 
-use std::process::ExitCode;
+mod mcp;
+mod templates;
 
-use clap::{Parser, Subcommand};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
+use clap_complete::Shell;
+use codecard_core::export::pptx::{
+  PptxSlideInput, export_document_pptx, export_pptx_slides, inject_pptx_placeholders,
+  render_document_step_payload, scan_pptx_placeholders,
+};
+use codecard_core::ir::{Card, Document};
+use codecard_core::lint::{fix_document, validate_document};
+use codecard_core::render::{
+  SvgTarget, render_document_pdf, render_document_step_png, render_document_step_svg,
+};
+use codecard_core::text::{FontBundle, TextEngine};
+use codecard_core::theme::ResolvedTheme;
+use codecard_core::{IrFormat, detect_ir_format};
+use serde_json::json;
+
+use crate::mcp::{parse_canvas_preset, parse_theme_preset, write_file_creating_parents};
+use crate::templates::{StarterKind, starter_content};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -11,8 +37,46 @@ use clap::{Parser, Subcommand};
   about = "Pure-Rust declarative code card and code animation engine"
 )]
 struct Cli {
+  /// Optional directory containing external .ttf/.otf fonts (e.g. Maple Mono CN).
+  #[arg(long, global = true)]
+  font_dir: Option<PathBuf>,
+
   #[command(subcommand)]
   command: Command,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum KindArg {
+  Single,
+  Split,
+  Diff,
+  Sequence,
+}
+
+impl From<KindArg> for StarterKind {
+  fn from(value: KindArg) -> Self {
+    match value {
+      KindArg::Single => Self::Single,
+      KindArg::Split => Self::Split,
+      KindArg::Diff => Self::Diff,
+      KindArg::Sequence => Self::Sequence,
+    }
+  }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum IrFormatArg {
+  Yaml,
+  Json,
+}
+
+impl From<IrFormatArg> for IrFormat {
+  fn from(value: IrFormatArg) -> Self {
+    match value {
+      IrFormatArg::Yaml => Self::Yaml,
+      IrFormatArg::Json => Self::Json,
+    }
+  }
 }
 
 #[derive(Debug, Subcommand)]
@@ -23,30 +87,743 @@ enum Command {
     #[arg(long)]
     json: bool,
   },
+  /// Generates a clean, 0-lint starter `.codecard.yaml` or `.codecard.json` file.
+  Init {
+    /// Card kind to scaffold.
+    #[arg(value_enum, default_value_t = KindArg::Single)]
+    kind: KindArg,
+    /// Card slug used for output filenames and PPTX `{{code:<slug>}}` slots.
+    #[arg(long, default_value = "code-card")]
+    slug: String,
+    /// Optional canvas preset override (`auto`, `ppt-16x9`, `video-16x9`, `a4-print`, ...).
+    #[arg(long)]
+    preset: Option<String>,
+    /// Optional theme preset override (`tokyo-night`, `academic-print`, ...).
+    #[arg(long)]
+    theme: Option<String>,
+    /// Serialization format (`yaml` or `json`).
+    #[arg(long, value_enum, default_value_t = IrFormatArg::Yaml)]
+    format: IrFormatArg,
+    /// Write starter document to a file instead of stdout.
+    #[arg(short, long)]
+    output: Option<PathBuf>,
+  },
+  /// Parses and runs all 13 deterministic readability and visual quality gates.
+  Validate {
+    /// Input `.codecard.yaml` / `.codecard.json` file (or `-` for stdin).
+    input: PathBuf,
+    /// Treat warnings as errors (exit non-zero if any warning exists).
+    #[arg(long)]
+    strict: bool,
+    /// Apply safe lossless auto-fixes (orphan overrides, overflow wrapping, collisions).
+    #[arg(long)]
+    fix: bool,
+    /// Output structured machine-readable JSON report.
+    #[arg(long)]
+    json: bool,
+  },
+  /// Renders a CodeCard IR file to SVG, high-DPI PNG, pure-vector PDF, or 16:9 PPTX.
+  Render {
+    /// Input `.codecard.yaml` / `.codecard.json` file (or `-` for stdin).
+    input: PathBuf,
+    /// Comma-separated output formats (`svg`, `png`, `pdf`, `pptx`).
+    #[arg(long, default_value = "svg,png")]
+    format: String,
+    /// Output directory (or exact file path when rendering a single format).
+    #[arg(short, long, default_value = ".")]
+    out: PathBuf,
+    /// Raster scale factor for PNG / PPTX (default 2.0; use 3.0 for 300 DPI).
+    #[arg(long, default_value_t = 2.0)]
+    scale: f32,
+    /// Optional theme preset override without modifying the IR file.
+    #[arg(long)]
+    theme: Option<String>,
+    /// Optional canvas preset override without modifying the IR file.
+    #[arg(long)]
+    preset: Option<String>,
+    /// 0-based step index when rendering a single step from a `sequence` card.
+    #[arg(long, default_value_t = 0)]
+    step: usize,
+    /// Export every step of a `sequence` card as `<slug>-step-01.<ext>` ...
+    #[arg(long)]
+    all_steps: bool,
+    /// Refuse to render if any lint warning is present.
+    #[arg(long)]
+    strict: bool,
+    /// Emit machine-readable JSON output manifest.
+    #[arg(long)]
+    json: bool,
+  },
+  /// Pure-Rust PPTX slide deck generation and existing `.pptx` placeholder injection.
+  Pptx {
+    #[command(subcommand)]
+    action: PptxCommand,
+  },
+  /// Canonicalizes YAML/JSON IR formatting and converts between YAML and JSON.
+  Fmt {
+    /// Input `.codecard.yaml` / `.codecard.json` file (or `-` for stdin).
+    input: PathBuf,
+    /// Convert output to `yaml` or `json` (defaults to preserving input format).
+    #[arg(long, value_enum)]
+    to: Option<IrFormatArg>,
+    /// Rewrite input file in-place.
+    #[arg(short, long)]
+    write: bool,
+    /// Exit non-zero if input is not canonically formatted.
+    #[arg(long)]
+    check: bool,
+    /// Remove stale `overrides` entries while formatting.
+    #[arg(long)]
+    prune_overrides: bool,
+  },
+  /// Watches a `.codecard` file and re-validates + re-renders automatically on save.
+  Watch {
+    /// Input `.codecard.yaml` / `.codecard.json` file.
+    input: PathBuf,
+    /// Comma-separated output formats (`svg`, `png`, `pdf`, `pptx`).
+    #[arg(long, default_value = "svg,png")]
+    format: String,
+    /// Output directory (or exact file path for a single format).
+    #[arg(short, long, default_value = ".")]
+    out: PathBuf,
+    /// PNG raster scale factor.
+    #[arg(long, default_value_t = 2.0)]
+    scale: f32,
+  },
+  /// Exports the CodeCard IR v0.1 JSON Schema.
+  Schema {
+    /// Write schema to a file instead of stdout.
+    #[arg(short, long)]
+    output: Option<PathBuf>,
+  },
+  /// Generates shell completion scripts (`bash`, `zsh`, `fish`, `powershell`, `elvish`).
+  Completions {
+    /// Target shell.
+    #[arg(value_enum)]
+    shell: Shell,
+  },
+  /// Starts the zero-dependency stdio JSON-RPC 2.0 MCP Server.
+  Mcp,
 }
 
-fn run(cli: Cli) -> Result<String, String> {
+#[derive(Debug, Subcommand)]
+enum PptxCommand {
+  /// Exports one or more `.codecard` files into a widescreen 16:9 `.pptx` deck.
+  Export {
+    /// One or more input `.codecard.yaml` / `.codecard.json` files.
+    #[arg(required = true)]
+    inputs: Vec<PathBuf>,
+    /// Output `.pptx` file path.
+    #[arg(short, long)]
+    output: PathBuf,
+    /// Render scale factor (default 3.0 for crisp 300 DPI slides).
+    #[arg(long, default_value_t = 3.0)]
+    scale: f32,
+    /// Emit JSON summary.
+    #[arg(long)]
+    json: bool,
+  },
+  /// Scans an existing `.pptx` template for `{{code:<slug>}}` and `descr="codecard:<slug>"` slots.
+  Scan {
+    /// Existing `.pptx` template file path.
+    template: PathBuf,
+    /// Emit JSON placeholder report.
+    #[arg(long)]
+    json: bool,
+  },
+  /// Renders `.codecard` files and injects them in-place into matching `.pptx` template placeholders.
+  Inject {
+    /// Existing `.pptx` template file path.
+    template: PathBuf,
+    /// One or more `.codecard.yaml` / `.codecard.json` files matched by `meta.slug`.
+    #[arg(required = true)]
+    cards: Vec<PathBuf>,
+    /// Output `.pptx` file path.
+    #[arg(short, long)]
+    output: PathBuf,
+    /// Render scale factor (default 3.0 for 300 DPI transparent PNGs).
+    #[arg(long, default_value_t = 3.0)]
+    scale: f32,
+    /// Emit JSON injection summary.
+    #[arg(long)]
+    json: bool,
+  },
+}
+
+fn build_text_engine(font_dir: Option<&Path>) -> Result<TextEngine, String> {
+  let mut bundle = FontBundle::default_bundle();
+  if let Some(dir) = font_dir {
+    bundle
+      .load_dir(dir)
+      .map_err(|e| format!("failed to load fonts from '{}': {e}", dir.display()))?;
+  }
+  Ok(TextEngine::new(bundle))
+}
+
+fn read_input(path: &Path) -> Result<String, String> {
+  if path == Path::new("-") {
+    let mut buf = String::new();
+    io::stdin()
+      .read_to_string(&mut buf)
+      .map_err(|e| format!("failed to read stdin: {e}"))?;
+    Ok(buf)
+  } else {
+    fs::read_to_string(path).map_err(|e| format!("failed to read '{}': {e}", path.display()))
+  }
+}
+
+fn run(cli: Cli) -> Result<Option<String>, String> {
+  let font_dir = cli.font_dir.as_deref();
   match cli.command {
-    Command::Info { json } => {
-      if json {
-        serde_json::to_string_pretty(&codecard_core::engine_capabilities())
-          .map_err(|err| format!("failed to serialize info JSON: {err}"))
+    Command::Info { json: as_json } => {
+      if as_json {
+        let out = serde_json::to_string_pretty(&codecard_core::engine_capabilities())
+          .map_err(|err| format!("failed to serialize info JSON: {err}"))?;
+        Ok(Some(out))
       } else {
-        Ok(codecard_core::engine_banner())
+        Ok(Some(codecard_core::engine_banner()))
+      }
+    }
+    Command::Init {
+      kind,
+      slug,
+      preset,
+      theme,
+      format,
+      output,
+    } => {
+      let preset_val = match preset.as_deref() {
+        Some(raw) => {
+          Some(parse_canvas_preset(raw).ok_or_else(|| format!("unknown canvas preset '{raw}'"))?)
+        }
+        None => None,
+      };
+      let theme_val = match theme.as_deref() {
+        Some(raw) => {
+          Some(parse_theme_preset(raw).ok_or_else(|| format!("unknown theme preset '{raw}'"))?)
+        }
+        None => None,
+      };
+      let content = starter_content(kind.into(), &slug, preset_val, theme_val, format.into())?;
+      if let Some(out_path) = output {
+        write_file_creating_parents(&out_path, content.as_bytes())?;
+        Ok(Some(format!("wrote {}", out_path.display())))
+      } else {
+        Ok(Some(content))
+      }
+    }
+    Command::Validate {
+      input,
+      strict,
+      fix,
+      json: as_json,
+    } => {
+      let raw = read_input(&input)?;
+      let mut engine = build_text_engine(font_dir)?;
+      let mut doc = match Document::parse_with_diagnostics(&raw) {
+        Ok(d) => d,
+        Err(report) => {
+          let rendered = if as_json {
+            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+          } else {
+            format_report_human(&report)
+          };
+          return Err(rendered);
+        }
+      };
+
+      let report = if fix {
+        let fixed = fix_document(&mut doc, &mut engine);
+        if !fixed.actions.is_empty() && input != Path::new("-") {
+          let serialized = match detect_ir_format(&raw) {
+            IrFormat::Json => doc.to_json_pretty().map_err(|e| e.to_string())?,
+            IrFormat::Yaml => doc.to_yaml().map_err(|e| e.to_string())?,
+          };
+          fs::write(&input, serialized)
+            .map_err(|e| format!("failed to write fixed IR '{}': {e}", input.display()))?;
+        }
+        fixed.report
+      } else {
+        validate_document(&doc, &mut engine)
+      };
+
+      let passed = if strict {
+        report.is_strict_ok()
+      } else {
+        report.ok
+      };
+      let rendered = if as_json {
+        serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+      } else {
+        format_report_human(&report)
+      };
+      if passed {
+        Ok(Some(rendered))
+      } else {
+        Err(rendered)
+      }
+    }
+    Command::Render {
+      input,
+      format,
+      out,
+      scale,
+      theme,
+      preset,
+      step,
+      all_steps,
+      strict,
+      json: as_json,
+    } => {
+      let mut engine = build_text_engine(font_dir)?;
+      let summary = render_once(
+        &input,
+        &format,
+        &out,
+        scale,
+        theme.as_deref(),
+        preset.as_deref(),
+        step,
+        all_steps,
+        strict,
+        &mut engine,
+      )?;
+      if as_json {
+        Ok(Some(
+          serde_json::to_string_pretty(&summary).map_err(|e| e.to_string())?,
+        ))
+      } else {
+        let files = summary["written_files"]
+          .as_array()
+          .map(|a| {
+            a.iter()
+              .filter_map(serde_json::Value::as_str)
+              .collect::<Vec<_>>()
+              .join(", ")
+          })
+          .unwrap_or_default();
+        Ok(Some(format!(
+          "rendered ({:.1} ms): {files}",
+          summary["elapsed_ms"].as_f64().unwrap_or(0.0)
+        )))
+      }
+    }
+    Command::Pptx { action } => {
+      let mut engine = build_text_engine(font_dir)?;
+      run_pptx(action, &mut engine)
+    }
+    Command::Fmt {
+      input,
+      to,
+      write,
+      check,
+      prune_overrides,
+    } => {
+      let raw = read_input(&input)?;
+      let mut doc = Document::parse_with_diagnostics(&raw).map_err(|r| format_report_human(&r))?;
+      if prune_overrides {
+        let _ = doc.prune_orphan_overrides();
+      }
+      let target_fmt = to
+        .map(IrFormat::from)
+        .unwrap_or_else(|| detect_ir_format(&raw));
+      let formatted = match target_fmt {
+        IrFormat::Json => doc.to_json_pretty().map_err(|e| e.to_string())?,
+        IrFormat::Yaml => doc.to_yaml().map_err(|e| e.to_string())?,
+      };
+      if check {
+        if raw.trim() == formatted.trim() {
+          return Ok(Some(format!("{}: formatted cleanly", input.display())));
+        }
+        return Err(format!(
+          "{}: formatting differs; run `codecard fmt --write {}`",
+          input.display(),
+          input.display()
+        ));
+      }
+      if write {
+        if input == Path::new("-") {
+          return Err("cannot use `--write` with stdin `-`".to_string());
+        }
+        fs::write(&input, &formatted)
+          .map_err(|e| format!("failed to write '{}': {e}", input.display()))?;
+        Ok(Some(format!("formatted {}", input.display())))
+      } else {
+        Ok(Some(formatted))
+      }
+    }
+    Command::Watch {
+      input,
+      format,
+      out,
+      scale,
+    } => {
+      let mut engine = build_text_engine(font_dir)?;
+      let mut last_mtime = fs::metadata(&input).and_then(|m| m.modified()).ok();
+      match render_once(
+        &input,
+        &format,
+        &out,
+        scale,
+        None,
+        None,
+        0,
+        false,
+        false,
+        &mut engine,
+      ) {
+        Ok(val) => println!(
+          "[watch] rendered {} ({:.1} ms)",
+          input.display(),
+          val["elapsed_ms"].as_f64().unwrap_or(0.0)
+        ),
+        Err(err) => eprintln!("[watch] error: {err}"),
+      }
+      loop {
+        thread::sleep(Duration::from_millis(250));
+        let cur_mtime = fs::metadata(&input).and_then(|m| m.modified()).ok();
+        if cur_mtime != last_mtime {
+          last_mtime = cur_mtime;
+          match render_once(
+            &input,
+            &format,
+            &out,
+            scale,
+            None,
+            None,
+            0,
+            false,
+            false,
+            &mut engine,
+          ) {
+            Ok(val) => println!(
+              "[watch] re-rendered {} ({:.1} ms)",
+              input.display(),
+              val["elapsed_ms"].as_f64().unwrap_or(0.0)
+            ),
+            Err(err) => eprintln!("[watch] error: {err}"),
+          }
+        }
+      }
+    }
+    Command::Schema { output } => {
+      let schema = Document::json_schema_pretty().map_err(|e| e.to_string())?;
+      if let Some(out_path) = output {
+        write_file_creating_parents(&out_path, schema.as_bytes())?;
+        Ok(Some(format!("wrote schema to {}", out_path.display())))
+      } else {
+        Ok(Some(schema))
+      }
+    }
+    Command::Completions { shell } => {
+      let mut cmd = Cli::command();
+      let mut buf = Vec::new();
+      clap_complete::generate(shell, &mut cmd, "codecard", &mut buf);
+      let script = String::from_utf8(buf).map_err(|e| e.to_string())?;
+      Ok(Some(script))
+    }
+    Command::Mcp => {
+      let engine = build_text_engine(font_dir)?;
+      let stdin = io::stdin();
+      let stdout = io::stdout();
+      mcp::serve_stdio(stdin.lock(), stdout.lock(), engine)?;
+      Ok(None)
+    }
+  }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_once(
+  input: &Path,
+  format_csv: &str,
+  out: &Path,
+  scale: f32,
+  theme_override: Option<&str>,
+  preset_override: Option<&str>,
+  step: usize,
+  all_steps: bool,
+  strict: bool,
+  engine: &mut TextEngine,
+) -> Result<serde_json::Value, String> {
+  let started = Instant::now();
+  let raw = read_input(input)?;
+  let mut doc = Document::parse_with_diagnostics(&raw).map_err(|r| format_report_human(&r))?;
+
+  if let Some(t) = theme_override {
+    doc.theme.preset =
+      parse_theme_preset(t).ok_or_else(|| format!("unknown theme preset '{t}'"))?;
+  }
+  if let Some(p) = preset_override {
+    doc.canvas.preset =
+      parse_canvas_preset(p).ok_or_else(|| format!("unknown canvas preset '{p}'"))?;
+  }
+
+  let report = validate_document(&doc, engine);
+  let passed = if strict {
+    report.is_strict_ok()
+  } else {
+    report.ok
+  };
+  if !passed {
+    return Err(format_report_human(&report));
+  }
+
+  let formats: Vec<String> = format_csv
+    .split(',')
+    .map(|s| s.trim().to_ascii_lowercase())
+    .filter(|s| !s.is_empty())
+    .collect();
+  if formats.is_empty() {
+    return Err("`--format` must specify at least one of svg, png, pdf, pptx".to_string());
+  }
+
+  let single_format = formats.len() == 1 && !all_steps;
+  let step_indices: Vec<usize> = if all_steps && let Card::Sequence(ref seq) = doc.card {
+    (0..seq.steps.len()).collect()
+  } else {
+    vec![step]
+  };
+
+  let mut written_files = Vec::new();
+  for fmt in &formats {
+    match fmt.as_str() {
+      "svg" => {
+        for &s_idx in &step_indices {
+          let svg = render_document_step_svg(&doc, s_idx, engine, SvgTarget::Web)
+            .map_err(|e| e.to_string())?;
+          let path =
+            resolve_cli_out_path(out, &doc.meta.slug, "svg", single_format, all_steps, s_idx);
+          write_file_creating_parents(&path, svg.as_bytes())?;
+          written_files.push(path.display().to_string());
+        }
+      }
+      "png" => {
+        for &s_idx in &step_indices {
+          let png =
+            render_document_step_png(&doc, s_idx, engine, scale).map_err(|e| e.to_string())?;
+          let path =
+            resolve_cli_out_path(out, &doc.meta.slug, "png", single_format, all_steps, s_idx);
+          write_file_creating_parents(&path, &png)?;
+          written_files.push(path.display().to_string());
+        }
+      }
+      "pdf" => {
+        let pdf = render_document_pdf(&doc, engine).map_err(|e| e.to_string())?;
+        let path = resolve_cli_out_path(out, &doc.meta.slug, "pdf", single_format, false, 0);
+        write_file_creating_parents(&path, &pdf)?;
+        written_files.push(path.display().to_string());
+      }
+      "pptx" => {
+        let pptx = export_document_pptx(&doc, engine, scale.max(2.0)).map_err(|e| e.to_string())?;
+        let path = resolve_cli_out_path(out, &doc.meta.slug, "pptx", single_format, false, 0);
+        write_file_creating_parents(&path, &pptx)?;
+        written_files.push(path.display().to_string());
+      }
+      other => {
+        return Err(format!(
+          "unsupported format '{other}'; expected svg|png|pdf|pptx"
+        ));
+      }
+    }
+  }
+
+  let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+  Ok(json!({
+    "ok": true,
+    "slug": doc.meta.slug,
+    "formats": formats,
+    "written_files": written_files,
+    "elapsed_ms": (elapsed_ms * 100.0).round() / 100.0,
+    "report": report
+  }))
+}
+
+fn resolve_cli_out_path(
+  out: &Path,
+  slug: &str,
+  ext: &str,
+  single_format: bool,
+  all_steps: bool,
+  step_idx: usize,
+) -> PathBuf {
+  if single_format
+    && out
+      .extension()
+      .and_then(|e| e.to_str())
+      .is_some_and(|e| e.eq_ignore_ascii_case(ext))
+  {
+    return out.to_path_buf();
+  }
+  let name = if all_steps {
+    format!("{slug}-step-{:02}.{ext}", step_idx + 1)
+  } else {
+    format!("{slug}.{ext}")
+  };
+  out.join(name)
+}
+
+fn run_pptx(action: PptxCommand, engine: &mut TextEngine) -> Result<Option<String>, String> {
+  match action {
+    PptxCommand::Export {
+      inputs,
+      output,
+      scale,
+      json: as_json,
+    } => {
+      let mut slides = Vec::new();
+      for path in &inputs {
+        let raw = read_input(path)?;
+        let doc = Document::parse_with_diagnostics(&raw).map_err(|r| format_report_human(&r))?;
+        let theme = ResolvedTheme::resolve(&doc.theme)
+          .unwrap_or_else(|_| ResolvedTheme::from_preset(doc.theme.preset));
+        let steps = match &doc.card {
+          Card::Sequence(seq) => seq.steps.len().max(1),
+          _ => 1,
+        };
+        for step_idx in 0..steps {
+          let image = render_document_step_payload(&doc, step_idx, engine, scale)
+            .map_err(|e| e.to_string())?;
+          slides.push(PptxSlideInput {
+            image,
+            slide_bg_hex: Some(theme.canvas_bg.to_hex()),
+            title: doc.meta.title.clone(),
+          });
+        }
+      }
+      let pptx_bytes = export_pptx_slides(&slides).map_err(|e| e.to_string())?;
+      write_file_creating_parents(&output, &pptx_bytes)?;
+      if as_json {
+        Ok(Some(
+          serde_json::to_string_pretty(&json!({
+            "ok": true,
+            "output": output.display().to_string(),
+            "slide_count": slides.len(),
+            "bytes": pptx_bytes.len()
+          }))
+          .map_err(|e| e.to_string())?,
+        ))
+      } else {
+        Ok(Some(format!(
+          "exported {} slide(s) to {} ({} bytes)",
+          slides.len(),
+          output.display(),
+          pptx_bytes.len()
+        )))
+      }
+    }
+    PptxCommand::Scan {
+      template,
+      json: as_json,
+    } => {
+      let bytes =
+        fs::read(&template).map_err(|e| format!("failed to read '{}': {e}", template.display()))?;
+      let slots = scan_pptx_placeholders(&bytes).map_err(|e| e.to_string())?;
+      if as_json {
+        Ok(Some(
+          serde_json::to_string_pretty(&json!({
+            "ok": true,
+            "template": template.display().to_string(),
+            "placeholder_count": slots.len(),
+            "placeholders": slots
+          }))
+          .map_err(|e| e.to_string())?,
+        ))
+      } else if slots.is_empty() {
+        Ok(Some(format!(
+          "no codecard placeholders found in {}",
+          template.display()
+        )))
+      } else {
+        let mut lines = vec![format!(
+          "found {} placeholder(s) in {}:",
+          slots.len(),
+          template.display()
+        )];
+        for s in slots {
+          lines.push(format!(
+            "  slide {} · slug='{}' ({:?}) · {}x{} px @300dpi",
+            s.slide_index, s.slug, s.match_kind, s.target_width_300dpi, s.target_height_300dpi
+          ));
+        }
+        Ok(Some(lines.join("\n")))
+      }
+    }
+    PptxCommand::Inject {
+      template,
+      cards,
+      output,
+      scale,
+      json: as_json,
+    } => {
+      let tpl_bytes =
+        fs::read(&template).map_err(|e| format!("failed to read '{}': {e}", template.display()))?;
+      let mut payloads = BTreeMap::new();
+      for path in &cards {
+        let raw = read_input(path)?;
+        let doc = Document::parse_with_diagnostics(&raw).map_err(|r| format_report_human(&r))?;
+        let payload =
+          render_document_step_payload(&doc, 0, engine, scale).map_err(|e| e.to_string())?;
+        payloads.insert(doc.meta.slug, payload);
+      }
+      let res = inject_pptx_placeholders(&tpl_bytes, &payloads).map_err(|e| e.to_string())?;
+      write_file_creating_parents(&output, &res.pptx_bytes)?;
+      if as_json {
+        Ok(Some(
+          serde_json::to_string_pretty(&json!({
+            "ok": true,
+            "output": output.display().to_string(),
+            "injected": res.injected,
+            "unmatched_placeholders": res.unmatched_placeholders,
+            "unused_cards": res.unused_cards
+          }))
+          .map_err(|e| e.to_string())?,
+        ))
+      } else {
+        Ok(Some(format!(
+          "injected {} card(s) into {} (unmatched placeholders: {}, unused cards: {})",
+          res.injected.len(),
+          output.display(),
+          res.unmatched_placeholders.len(),
+          res.unused_cards.len()
+        )))
       }
     }
   }
 }
 
+fn format_report_human(report: &codecard_core::diagnostics::ValidationReport) -> String {
+  let mut lines = vec![report.summary.clone()];
+  for d in &report.diagnostics {
+    let loc = match (d.line, d.column) {
+      (Some(l), Some(c)) => format!(" (line {l}, col {c})"),
+      (Some(l), None) => format!(" (line {l})"),
+      _ => String::new(),
+    };
+    let path = d
+      .path
+      .as_deref()
+      .map_or_else(String::new, |p| format!(" [{p}]"));
+    lines.push(format!(
+      "  [{:?}] {}{path}{loc}: {}",
+      d.severity, d.code, d.message
+    ));
+    if let Some(ref sug) = d.suggestion {
+      lines.push(format!("    hint: {sug}"));
+    }
+  }
+  lines.join("\n")
+}
+
 fn main() -> ExitCode {
   let cli = Cli::parse();
   match run(cli) {
-    Ok(output) => {
+    Ok(Some(output)) => {
       println!("{output}");
       ExitCode::SUCCESS
     }
+    Ok(None) => ExitCode::SUCCESS,
     Err(err) => {
-      eprintln!("error: {err}");
+      eprintln!("{err}");
       ExitCode::FAILURE
     }
   }
@@ -59,13 +836,115 @@ mod tests {
   #[test]
   fn info_command_emits_banner_and_valid_json() {
     let text_cli = Cli::try_parse_from(["codecard", "info"]).expect("parse info");
-    let text_out = run(text_cli).expect("run info");
+    let text_out = run(text_cli).expect("run info").expect("output");
     assert!(text_out.contains("codecard-core"));
 
     let json_cli = Cli::try_parse_from(["codecard", "info", "--json"]).expect("parse info --json");
-    let json_out = run(json_cli).expect("run info --json");
+    let json_out = run(json_cli).expect("run info --json").expect("output");
     let parsed: serde_json::Value = serde_json::from_str(&json_out).expect("valid json");
     assert_eq!(parsed["ir_version"], "0.1");
     assert!(parsed["syntax_count"].as_u64().unwrap_or(0) >= 150);
+  }
+
+  #[test]
+  fn all_four_starter_templates_pass_strict_validation() {
+    let mut engine = TextEngine::with_default_fonts();
+    for kind in [
+      StarterKind::Single,
+      StarterKind::Split,
+      StarterKind::Diff,
+      StarterKind::Sequence,
+    ] {
+      let yaml = starter_content(kind, "starter-check", None, None, IrFormat::Yaml)
+        .expect("generate starter");
+      let doc = Document::parse(&yaml).expect("parse starter");
+      let report = validate_document(&doc, &mut engine);
+      assert!(
+        report.is_strict_ok(),
+        "{kind:?} starter failed strict lint: {} -> {:?}",
+        report.summary,
+        report.diagnostics
+      );
+    }
+  }
+
+  #[test]
+  fn cli_end_to_end_init_validate_render_fmt_schema_completions() {
+    let tmp = std::env::temp_dir().join(format!("codecard-cli-e2e-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("mkdir");
+    let ir_path = tmp.join("demo.codecard.yaml");
+
+    // 1. init
+    let cli = Cli::try_parse_from([
+      "codecard",
+      "init",
+      "single",
+      "--slug",
+      "cli-demo",
+      "-o",
+      ir_path.to_str().expect("str"),
+    ])
+    .expect("parse init");
+    run(cli).expect("run init");
+
+    // 2. validate --strict --json
+    let cli = Cli::try_parse_from([
+      "codecard",
+      "validate",
+      ir_path.to_str().expect("str"),
+      "--strict",
+      "--json",
+    ])
+    .expect("parse validate");
+    let val_out = run(cli).expect("run validate").expect("output");
+    let val_json: serde_json::Value = serde_json::from_str(&val_out).expect("json");
+    assert_eq!(val_json["ok"], true);
+    assert_eq!(val_json["warning_count"], 0);
+
+    // 3. render svg,png,pdf,pptx
+    let out_dir = tmp.join("out");
+    let cli = Cli::try_parse_from([
+      "codecard",
+      "render",
+      ir_path.to_str().expect("str"),
+      "--format",
+      "svg,png,pdf,pptx",
+      "-o",
+      out_dir.to_str().expect("str"),
+      "--json",
+    ])
+    .expect("parse render");
+    let ren_out = run(cli).expect("run render").expect("output");
+    let ren_json: serde_json::Value = serde_json::from_str(&ren_out).expect("json");
+    assert_eq!(ren_json["ok"], true);
+    assert!(out_dir.join("cli-demo.svg").exists());
+    assert!(out_dir.join("cli-demo.png").exists());
+    assert!(out_dir.join("cli-demo.pdf").exists());
+    assert!(out_dir.join("cli-demo.pptx").exists());
+
+    // 4. fmt --to json
+    let cli = Cli::try_parse_from([
+      "codecard",
+      "fmt",
+      ir_path.to_str().expect("str"),
+      "--to",
+      "json",
+    ])
+    .expect("parse fmt");
+    let fmt_out = run(cli).expect("run fmt").expect("output");
+    assert!(fmt_out.trim_start().starts_with('{'));
+
+    // 5. schema & completions
+    let schema_cli = Cli::try_parse_from(["codecard", "schema"]).expect("parse schema");
+    let schema_out = run(schema_cli).expect("run schema").expect("output");
+    assert!(schema_out.contains("ppt-16x9"));
+
+    let comp_cli =
+      Cli::try_parse_from(["codecard", "completions", "zsh"]).expect("parse completions");
+    let comp_out = run(comp_cli).expect("run completions").expect("output");
+    assert!(comp_out.contains("#compdef codecard"));
+
+    let _ = fs::remove_dir_all(&tmp);
   }
 }

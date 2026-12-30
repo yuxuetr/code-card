@@ -15,7 +15,9 @@ rust-version = "1.89"
 authors = ["CodeCard Contributors"]
 
 [workspace.dependencies]
+base64 = "0.22"
 clap = { version = "4.5", features = ["derive"] }
+clap_complete = "4.5"
 codecard-core = { version = "0.1.0", path = "crates/codecard-core" }
 cosmic-text = { version = "0.19", default-features = false, features = ["std"] }
 crc32fast = "1.5"

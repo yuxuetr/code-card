@@ -12,8 +12,11 @@ name = "codecard"
 path = "src/main.rs"
 
 [dependencies]
+base64.workspace = true
 clap.workspace = true
+clap_complete.workspace = true
 codecard-core.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 
 [lints]
