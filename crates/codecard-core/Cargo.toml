@@ -7,6 +7,9 @@ license.workspace = true
 rust-version.workspace = true
 authors.workspace = true
 
+[lib]
+crate-type = ["cdylib", "rlib"]
+
 [features]
 default = ["bundled-fonts", "export-raster", "export-pdf", "export-pptx", "schema"]
 bundled-fonts = []

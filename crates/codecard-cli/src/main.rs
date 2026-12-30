@@ -1,5 +1,6 @@
 //! Single-binary `codecard` CLI and stdio MCP Server entrypoint.
 
+mod markdown;
 mod mcp;
 mod templates;
 mod video;
@@ -29,6 +30,7 @@ use codecard_core::text::{FontBundle, TextEngine, TextRenderMode};
 use codecard_core::{IrFormat, detect_ir_format};
 use serde_json::json;
 
+use crate::markdown::{MdArgs, run_md};
 use crate::mcp::{parse_canvas_preset, parse_theme_preset, write_file_creating_parents};
 use crate::templates::{StarterKind, starter_content};
 use crate::video::{VideoCommand, run_video};
@@ -173,6 +175,8 @@ enum Command {
     #[command(subcommand)]
     action: VideoCommand,
   },
+  /// Incrementally renders or verifies fenced ```codecard blocks in Markdown/Slidev/Marp docs.
+  Md(MdArgs),
   /// Canonicalizes YAML/JSON IR formatting and converts between YAML and JSON.
   Fmt {
     /// Input `.codecard.yaml` / `.codecard.json` file (or `-` for stdin).
@@ -440,6 +444,10 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
     Command::Video { action } => {
       let mut engine = build_text_engine(font_dir)?;
       run_video(action, &mut engine)
+    }
+    Command::Md(args) => {
+      let mut engine = build_text_engine(font_dir)?;
+      run_md(args, &mut engine)
     }
     Command::Fmt {
       input,

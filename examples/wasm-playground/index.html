@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:;"
+    />
+    <title>CodeCard WASM Playground</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="pg-topbar">
+      <div class="pg-brand">
+        <span class="pg-badge">&lt;/&gt;</span>
+        <strong>CodeCard WASM Playground</strong>
+        <span id="engine-meta" class="pg-meta">Loading WASM…</span>
+      </div>
+      <div class="pg-actions">
+        <select id="sample-select" aria-label="Built-in sample">
+          <option value="ppt">PPT 16:9 · Spotlight</option>
+          <option value="diff">Diff · Constant-Time Auth</option>
+          <option value="sequence">Video · 3-Step Magic Move</option>
+        </select>
+        <button id="download-svg" type="button">Download SVG</button>
+      </div>
+    </header>
+
+    <main class="pg-main">
+      <section class="pg-editor-pane">
+        <textarea id="ir-input" spellcheck="false" aria-label="CodeCard YAML/JSON IR"></textarea>
+        <div id="lint-bar" class="pg-lint-bar">Ready</div>
+      </section>
+
+      <section class="pg-preview-pane">
+        <div id="svg-stage" class="pg-stage"></div>
+        <div id="timeline-bar" class="pg-timeline" hidden>
+          <span id="timeline-readout">00:00.00</span>
+          <input id="timeline-slider" type="range" min="0" max="6000" step="33" value="0" />
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

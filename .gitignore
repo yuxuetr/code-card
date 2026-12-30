@@ -3,6 +3,7 @@
 /out/
 /fixtures/exports/
 /playground/dist
+/examples/wasm-playground/pkg/
 **/*.rs.bk
 .DS_Store
 *.swp

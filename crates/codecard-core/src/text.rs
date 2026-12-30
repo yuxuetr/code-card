@@ -448,6 +448,35 @@ impl TextEngine {
       };
     }
 
+    // Minimal WASM / zero-font fallback: when no font binaries have been loaded into
+    // `fontdb`, estimate deterministic monospace/UI advances so `BrowserClean` SVGs render
+    // cleanly using browser CSS font stacks until optional `.ttf`/`.otf` fonts are registered.
+    if self.font_system.db().is_empty() {
+      let mut runs = Vec::with_capacity(sanitized.len());
+      let mut cursor_x = 0.0f32;
+      for (clean, orig_span) in &sanitized {
+        let w = estimate_text_width(clean, role, font_size);
+        runs.push(ShapedRun {
+          text: clean.clone(),
+          x: cursor_x,
+          width: w,
+          font_family: css_stack.clone(),
+          font_size,
+          color: orig_span.color,
+          bg: orig_span.bg,
+          style: orig_span.style,
+          byte_start: orig_span.byte_start,
+          byte_end: orig_span.byte_end,
+        });
+        cursor_x += w;
+      }
+      return ShapedLine {
+        runs,
+        width: cursor_x,
+        missing_glyphs,
+      };
+    }
+
     let mut buffer = Buffer::new(&mut self.font_system, metrics);
     buffer.set_wrap(Wrap::None);
     buffer.set_size(None, None);
@@ -749,6 +778,39 @@ fn record_missing(out: &mut Vec<MissingGlyphHit>, ch: char, is_emoji_or_vs: bool
   }
 }
 
+/// Deterministic fallback width estimation used when `fontdb` is empty
+/// (e.g., minimal `--no-default-features --features wasm` builds before external fonts load).
+fn estimate_text_width(text: &str, role: FontRole, font_size: f32) -> f32 {
+  let (ascii_ratio, wide_ratio) = match role {
+    FontRole::Code => (0.60_f32, 1.00_f32),
+    FontRole::Ui => (0.54_f32, 0.98_f32),
+  };
+  text
+    .chars()
+    .map(|ch| {
+      if is_cjk_or_wide_char(ch) {
+        font_size * wide_ratio
+      } else {
+        font_size * ascii_ratio
+      }
+    })
+    .sum()
+}
+
+fn is_cjk_or_wide_char(ch: char) -> bool {
+  let cp = ch as u32;
+  matches!(
+    cp,
+    0x1100..=0x11FF
+      | 0x2E80..=0x9FFF
+      | 0xAC00..=0xD7AF
+      | 0xF900..=0xFAFF
+      | 0xFE10..=0xFE6F
+      | 0xFF00..=0xFF60
+      | 0x20000..=0x2FA1F
+  )
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -898,5 +960,32 @@ mod tests {
         shaped.width
       );
     }
+  }
+
+  #[test]
+  fn empty_font_bundle_uses_deterministic_fallback_metrics_for_wasm() {
+    let mut engine = TextEngine::new(FontBundle::empty());
+    let span = StyledSpan {
+      text: "let msg = \"你好\";".to_string(),
+      color: Color::rgb(255, 255, 255),
+      bg: None,
+      style: FontStyle::default(),
+      byte_start: 0,
+      byte_end: "let msg = \"你好\";".len(),
+    };
+    let shaped = engine.shape_spans(
+      &[span],
+      FontRole::Code,
+      16.0,
+      None,
+      true,
+      TextRenderMode::BrowserClean,
+    );
+    assert_eq!(shaped.runs.len(), 1);
+    assert!(
+      shaped.width > 120.0 && shaped.width < 240.0,
+      "unexpected fallback width: {:.1}",
+      shaped.width
+    );
   }
 }

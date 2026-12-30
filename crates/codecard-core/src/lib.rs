@@ -15,6 +15,8 @@ pub mod lint;
 pub mod render;
 pub mod text;
 pub mod theme;
+#[cfg(feature = "wasm")]
+pub mod wasm;
 
 use std::sync::OnceLock;
 
