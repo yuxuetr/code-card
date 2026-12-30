@@ -13,6 +13,7 @@ name = "codecard-studio"
 path = "src/main.rs"
 
 [dependencies]
+arboard = "3"
 codecard-core = { workspace = true, features = ["animate"] }
 dioxus = { version = "0.7", features = ["desktop"] }
 dioxus-shadcn = { version = "0.11.0", features = [
@@ -35,6 +36,26 @@ serde_json.workspace = true
 [dev-dependencies]
 dioxus-ssr = "0.7"
 tempfile = "3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+  "std",
+  "NSApplication",
+  "NSBitmapImageRep",
+  "NSGraphics",
+  "NSImage",
+  "NSImageRep",
+  "NSPasteboard",
+  "NSResponder",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+  "std",
+  "NSArray",
+  "NSData",
+  "NSGeometry",
+  "NSString",
+] }
 
 [lints]
 workspace = true

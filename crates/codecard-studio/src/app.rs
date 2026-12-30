@@ -18,7 +18,9 @@ use std::time::Duration;
 
 use codecard_core::animate::format_timestamp_ms;
 use codecard_core::diagnostics::DiagnosticSeverity;
-use codecard_core::ir::{AnnotationPlacement, Card};
+use codecard_core::ir::{
+  AnnotationPlacement, CanvasPreset, Card, ChromeStyle, ShadowStyle, ThemePreset, WrapMode,
+};
 use dioxus::document::Eval;
 use dioxus::prelude::*;
 use dioxus_shadcn::{
@@ -30,6 +32,8 @@ use dioxus_shadcn::{
   ToolbarGroup, ToolbarSeparator, resizable_resize_pair,
 };
 
+use crate::clipboard;
+use crate::export::{StudioExportFormat, export_workspace_to_path, ffmpeg_available};
 use crate::fonts::bundled_font_face_css;
 use crate::highlight;
 use crate::state::{BuiltInSample, NoticeLevel, ReloadOutcome, StudioNotice, StudioWorkspace};
@@ -112,9 +116,10 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
   let mut right_collapsed = use_signal(move || config.initial_right_collapsed);
   let mut dark_chrome = use_signal(move || config.initial_dark_chrome);
   let mut show_checker = use_signal(|| true);
-  let mut right_tab = use_signal(|| "overview".to_owned());
+  let mut right_tab = use_signal(|| "design".to_owned());
   let mut auto_apply = use_signal(|| true);
   let mut focus_source_line = use_signal(|| Option::<usize>::None);
+  let has_ffmpeg = use_hook(ffmpeg_available);
 
   let mut stage_size = use_signal(|| (DEFAULT_STAGE_W, DEFAULT_STAGE_H));
   let mut has_initial_fit = use_signal(|| false);
@@ -374,9 +379,16 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
     .map(|p| p.display().to_string())
     .unwrap_or_else(|| "Unsaved built-in sample".to_owned());
   let card_kind = ws_read.doc.card.kind_str().to_owned();
-  let theme_preset = format!("{:?}", ws_read.doc.theme.preset);
-  let canvas_preset = format!("{:?}", ws_read.doc.canvas.preset);
+  let doc_slug = ws_read.doc.meta.slug.clone();
+  let theme_preset_enum = ws_read.doc.theme.preset;
+  let chrome_style_enum = ws_read.doc.theme.chrome;
+  let shadow_style_enum = ws_read.doc.theme.shadow;
+  let line_numbers_on = ws_read.doc.theme.line_numbers;
+  let ligatures_on = ws_read.doc.theme.ligatures;
+  let canvas_preset_enum = ws_read.doc.canvas.preset;
+  let wrap_mode_enum = ws_read.doc.canvas.wrap;
   let transparent_card = ws_read.doc.canvas.transparent;
+  let min_font_floor = ws_read.doc.canvas.effective_min_font_size();
   let overrides_count = ws_read.overrides_count();
   let can_undo = ws_read.history.can_undo();
   let can_redo = ws_read.history.can_redo();
@@ -387,6 +399,11 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
   let preview_time_ms = ws_read.preview_time_ms;
   let total_duration_ms = ws_read.total_duration_ms();
   let report = ws_read.effective_report().clone();
+  let diag_lines: Vec<Option<usize>> = report
+    .diagnostics
+    .iter()
+    .map(|d| ws_read.locate_diagnostic_line(d))
+    .collect();
   let fixable_count = report.diagnostics.iter().filter(|d| d.fixable).count();
   let step_entries: Vec<(usize, String, u64)> = match (&ws_read.doc.card, &ws_read.storyboard) {
     (Card::Sequence(seq), Some(sb)) => seq
@@ -635,6 +652,26 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
 
         div {
           class: "studio-topbar-right",
+          Button {
+            variant: ButtonVariant::Primary,
+            size: ButtonSize::Xs,
+            "data-testid": "studio-copy-png-btn",
+            onclick: move |_| {
+              let res = workspace
+                .write()
+                .render_current_pixmap(2.0)
+                .and_then(|pix| clipboard::copy_rendered_png(&pix));
+              match res {
+                Ok((w, h)) => push_notice(
+                  "Copied PNG",
+                  format!("Copied {w}×{h} transparent PNG directly to clipboard."),
+                  NoticeLevel::Success,
+                ),
+                Err(err) => push_notice("Copy PNG Failed", err, NoticeLevel::Error),
+              }
+            },
+            "Copy PNG"
+          }
           Button {
             variant: ButtonVariant::Ghost,
             size: ButtonSize::Xs,
@@ -986,16 +1023,17 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                   div {
                     class: "studio-pane-header",
                     TabsList {
-                      TabsTrigger { value: "overview".to_owned(), "Overview" }
+                      TabsTrigger { value: "design".to_owned(), "Design" }
                       TabsTrigger {
                         value: "lint".to_owned(),
                         "Lint ({report.error_count}/{report.warning_count})"
                       }
+                      TabsTrigger { value: "export".to_owned(), "Export" }
                     }
                   }
 
                   TabsContent {
-                    value: "overview".to_owned(),
+                    value: "design".to_owned(),
                     div {
                       class: "studio-pane-scroll",
                       if let Some(ref sel) = cur_selected {
@@ -1097,11 +1135,155 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
 
                       div {
                         class: "studio-section",
-                        div { class: "studio-section-title", "Card Spec" }
+                        "data-testid": "studio-theme-inspector",
+                        div { class: "studio-section-title", "Theme & Chrome" }
+                        div {
+                          class: "studio-kv",
+                          span { class: "studio-kv-key", "Preset" }
+                          NativeSelect {
+                            size: NativeSelectSize::Sm,
+                            "aria-label": "Theme preset",
+                            on_value_change: move |val: String| {
+                              if let Some(p) = parse_theme_preset(&val) {
+                                let _ = workspace.write().set_theme_preset(p);
+                              }
+                            },
+                            for (id, label, preset) in THEME_PRESET_OPTIONS {
+                              NativeSelectOption {
+                                key: "{id}",
+                                value: id.to_owned(),
+                                selected: theme_preset_enum == preset,
+                                "{label}"
+                              }
+                            }
+                          }
+                        }
+                        div {
+                          class: "studio-kv",
+                          span { class: "studio-kv-key", "Chrome" }
+                          NativeSelect {
+                            size: NativeSelectSize::Sm,
+                            "aria-label": "Window chrome",
+                            on_value_change: move |val: String| {
+                              if let Some(c) = parse_chrome_style(&val) {
+                                let _ = workspace.write().set_chrome_style(c);
+                              }
+                            },
+                            for (id, label, style_val) in CHROME_STYLE_OPTIONS {
+                              NativeSelectOption {
+                                key: "{id}",
+                                value: id.to_owned(),
+                                selected: chrome_style_enum == style_val,
+                                "{label}"
+                              }
+                            }
+                          }
+                        }
+                        div {
+                          class: "studio-kv",
+                          span { class: "studio-kv-key", "Shadow" }
+                          NativeSelect {
+                            size: NativeSelectSize::Sm,
+                            "aria-label": "Shadow mode",
+                            on_value_change: move |val: String| {
+                              if let Some(s) = parse_shadow_style(&val) {
+                                let _ = workspace.write().set_shadow_style(s);
+                              }
+                            },
+                            for (id, label, sh_val) in SHADOW_STYLE_OPTIONS {
+                              NativeSelectOption {
+                                key: "{id}",
+                                value: id.to_owned(),
+                                selected: shadow_style_enum == sh_val,
+                                "{label}"
+                              }
+                            }
+                          }
+                        }
+                        div {
+                          class: "studio-kv",
+                          span { class: "studio-kv-key", "Line Numbers" }
+                          Switch {
+                            checked: line_numbers_on,
+                            size: SwitchSize::Sm,
+                            on_checked_change: move |v: bool| {
+                              let _ = workspace.write().set_line_numbers(v);
+                            },
+                          }
+                        }
+                        div {
+                          class: "studio-kv",
+                          span { class: "studio-kv-key", "Ligatures" }
+                          Switch {
+                            checked: ligatures_on,
+                            size: SwitchSize::Sm,
+                            on_checked_change: move |v: bool| {
+                              let _ = workspace.write().set_ligatures(v);
+                            },
+                          }
+                        }
+                      }
+
+                      div {
+                        class: "studio-section",
+                        "data-testid": "studio-canvas-inspector",
+                        div { class: "studio-section-title", "Canvas & Readability" }
                         div { class: "studio-kv", span { class: "studio-kv-key", "Kind" } span { class: "studio-kv-val", "{card_kind}" } }
-                        div { class: "studio-kv", span { class: "studio-kv-key", "Theme" } span { class: "studio-kv-val", "{theme_preset}" } }
-                        div { class: "studio-kv", span { class: "studio-kv-key", "Canvas" } span { class: "studio-kv-val", "{canvas_preset}" } }
-                        div { class: "studio-kv", span { class: "studio-kv-key", "Transparent" } span { class: "studio-kv-val", "{transparent_card}" } }
+                        div {
+                          class: "studio-kv",
+                          span { class: "studio-kv-key", "Preset" }
+                          NativeSelect {
+                            size: NativeSelectSize::Sm,
+                            "aria-label": "Canvas preset",
+                            on_value_change: move |val: String| {
+                              if let Some(c) = parse_canvas_preset(&val) {
+                                let _ = workspace.write().set_canvas_preset(c);
+                                fit_stage_camera();
+                              }
+                            },
+                            for (id, label, c_val) in CANVAS_PRESET_OPTIONS {
+                              NativeSelectOption {
+                                key: "{id}",
+                                value: id.to_owned(),
+                                selected: canvas_preset_enum == c_val,
+                                "{label}"
+                              }
+                            }
+                          }
+                        }
+                        div {
+                          class: "studio-kv",
+                          span { class: "studio-kv-key", "Wrap" }
+                          NativeSelect {
+                            size: NativeSelectSize::Sm,
+                            "aria-label": "Wrap mode",
+                            on_value_change: move |val: String| {
+                              if let Some(w) = parse_wrap_mode(&val) {
+                                let _ = workspace.write().set_wrap_mode(w);
+                              }
+                            },
+                            for (id, label, w_val) in WRAP_MODE_OPTIONS {
+                              NativeSelectOption {
+                                key: "{id}",
+                                value: id.to_owned(),
+                                selected: wrap_mode_enum == w_val,
+                                "{label}"
+                              }
+                            }
+                          }
+                        }
+                        div {
+                          class: "studio-kv",
+                          span { class: "studio-kv-key", "Transparent" }
+                          Switch {
+                            checked: transparent_card,
+                            size: SwitchSize::Sm,
+                            on_checked_change: move |v: bool| {
+                              let _ = workspace.write().set_transparent(v);
+                            },
+                          }
+                        }
+                        div { class: "studio-kv", span { class: "studio-kv-key", "Font / Floor" } span { class: "studio-kv-val", "{preview.effective_font_size:.1} / {min_font_floor:.1} px" } }
                       }
 
                       div {
@@ -1176,7 +1358,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                       } else {
                         for (idx, diag) in report.diagnostics.iter().enumerate() {
                           {
-                            let d_line = diag.line;
+                            let located_line = diag_lines.get(idx).copied().flatten();
                             let is_err = diag.severity == DiagnosticSeverity::Error;
                             let code_str = format!("{:?}", diag.code);
                             let msg = diag.message.clone();
@@ -1184,7 +1366,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                             let loc = diag
                               .path
                               .clone()
-                              .or_else(|| d_line.map(|l| format!("line {l}")))
+                              .or_else(|| located_line.map(|l| format!("line {l}")))
                               .unwrap_or_else(|| "document".to_owned());
                             rsx! {
                               button {
@@ -1192,7 +1374,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                                 r#type: "button",
                                 class: "studio-diag-card",
                                 onclick: move |_| {
-                                  if let Some(line_no) = d_line {
+                                  if let Some(line_no) = located_line {
                                     focus_source_line.set(Some(line_no));
                                     if left_collapsed() {
                                       left_collapsed.set(false);
@@ -1212,6 +1394,174 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                                   div { class: "studio-diag-hint", "{hint}" }
                                 }
                               }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+
+                  TabsContent {
+                    value: "export".to_owned(),
+                    div {
+                      class: "studio-pane-scroll",
+                      "data-testid": "studio-export-panel",
+                      div {
+                        class: "studio-section",
+                        div { class: "studio-section-title", "Clipboard (Zero ImageIO)" }
+                        Button {
+                          variant: ButtonVariant::Primary,
+                          size: ButtonSize::Sm,
+                          onclick: move |_| {
+                            let res = workspace
+                              .write()
+                              .render_current_pixmap(2.0)
+                              .and_then(|pix| clipboard::copy_rendered_png(&pix));
+                            match res {
+                              Ok((w, h)) => push_notice(
+                                "Copied 2× PNG",
+                                format!("Wrote {w}×{h} PNG directly to OS clipboard."),
+                                NoticeLevel::Success,
+                              ),
+                              Err(err) => push_notice("Copy PNG Failed", err, NoticeLevel::Error),
+                            }
+                          },
+                          "Copy 2× Transparent PNG"
+                        }
+                        div {
+                          class: "flex items-center gap-1.5",
+                          Button {
+                            variant: ButtonVariant::Outline,
+                            size: ButtonSize::Xs,
+                            onclick: move |_| {
+                              let svg = workspace.read().preview.svg.clone();
+                              match clipboard::copy_text(&svg) {
+                                Ok(()) => push_notice("Copied SVG", "Copied pure zero-<foreignObject> SVG.".to_owned(), NoticeLevel::Info),
+                                Err(err) => push_notice("Copy SVG Failed", err, NoticeLevel::Error),
+                              }
+                            },
+                            "Copy SVG"
+                          }
+                          Button {
+                            variant: ButtonVariant::Outline,
+                            size: ButtonSize::Xs,
+                            onclick: move |_| {
+                              let ir = workspace.read().raw_source.clone();
+                              match clipboard::copy_text(&ir) {
+                                Ok(()) => push_notice("Copied IR", "Copied declarative IR source.".to_owned(), NoticeLevel::Info),
+                                Err(err) => push_notice("Copy IR Failed", err, NoticeLevel::Error),
+                              }
+                            },
+                            "Copy IR"
+                          }
+                        }
+                      }
+
+                      div {
+                        class: "studio-section",
+                        div { class: "studio-section-title", "Deliverables (Pure Rust)" }
+                        for fmt in [
+                          StudioExportFormat::Svg,
+                          StudioExportFormat::Png2x,
+                          StudioExportFormat::Png3x,
+                          StudioExportFormat::VectorPdf,
+                          StudioExportFormat::Pptx,
+                        ] {
+                          {
+                            let slug_for_btn = doc_slug.clone();
+                            rsx! {
+                              Button {
+                                key: "exp-{fmt.extension()}-{fmt.label()}",
+                                variant: ButtonVariant::Outline,
+                                size: ButtonSize::Sm,
+                                onclick: move |_| {
+                                  if let Some(target) = rfd::FileDialog::new()
+                                    .set_file_name(fmt.default_filename(&slug_for_btn))
+                                    .add_filter(fmt.label(), &[fmt.extension()])
+                                    .save_file()
+                                  {
+                                    match export_workspace_to_path(&mut workspace.write(), fmt, &target) {
+                                      Ok(msg) => push_notice("Exported", msg, NoticeLevel::Success),
+                                      Err(err) => push_notice("Export Failed", err, NoticeLevel::Error),
+                                    }
+                                  }
+                                },
+                                "{fmt.label()}"
+                              }
+                            }
+                          }
+                        }
+                      }
+
+                      div {
+                        class: "studio-section",
+                        div { class: "studio-section-title", "Transparent Video Overlay" }
+                        {
+                          let slug_seq = doc_slug.clone();
+                          let slug_webm = doc_slug.clone();
+                          let slug_mov = doc_slug.clone();
+                          rsx! {
+                            Button {
+                              variant: ButtonVariant::Outline,
+                              size: ButtonSize::Sm,
+                              onclick: move |_| {
+                                if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                                  let out_dir = dir.join(StudioExportFormat::VideoPngSeq.default_filename(&slug_seq));
+                                  match export_workspace_to_path(
+                                    &mut workspace.write(),
+                                    StudioExportFormat::VideoPngSeq,
+                                    &out_dir,
+                                  ) {
+                                    Ok(msg) => push_notice("Frames Exported", msg, NoticeLevel::Success),
+                                    Err(err) => push_notice("Export Failed", err, NoticeLevel::Error),
+                                  }
+                                }
+                              },
+                              "Export PNG Sequence (Zero-Dep)"
+                            }
+                            Button {
+                              variant: ButtonVariant::Outline,
+                              size: ButtonSize::Sm,
+                              disabled: !has_ffmpeg,
+                              onclick: move |_| {
+                                if let Some(target) = rfd::FileDialog::new()
+                                  .set_file_name(StudioExportFormat::VideoWebmAlpha.default_filename(&slug_webm))
+                                  .add_filter("WebM VP9 Alpha", &["webm"])
+                                  .save_file()
+                                {
+                                  match export_workspace_to_path(
+                                    &mut workspace.write(),
+                                    StudioExportFormat::VideoWebmAlpha,
+                                    &target,
+                                  ) {
+                                    Ok(msg) => push_notice("Video Exported", msg, NoticeLevel::Success),
+                                    Err(err) => push_notice("Video Export Failed", err, NoticeLevel::Error),
+                                  }
+                                }
+                              },
+                              if has_ffmpeg { "Export WebM VP9 Alpha (.webm)" } else { "WebM Alpha (requires ffmpeg)" }
+                            }
+                            Button {
+                              variant: ButtonVariant::Outline,
+                              size: ButtonSize::Sm,
+                              disabled: !has_ffmpeg,
+                              onclick: move |_| {
+                                if let Some(target) = rfd::FileDialog::new()
+                                  .set_file_name(StudioExportFormat::VideoProresAlpha.default_filename(&slug_mov))
+                                  .add_filter("ProRes 4444 Alpha", &["mov"])
+                                  .save_file()
+                                {
+                                  match export_workspace_to_path(
+                                    &mut workspace.write(),
+                                    StudioExportFormat::VideoProresAlpha,
+                                    &target,
+                                  ) {
+                                    Ok(msg) => push_notice("Video Exported", msg, NoticeLevel::Success),
+                                    Err(err) => push_notice("Video Export Failed", err, NoticeLevel::Error),
+                                  }
+                                }
+                              },
+                              if has_ffmpeg { "Export ProRes 4444 Alpha (.mov)" } else { "ProRes 4444 (requires ffmpeg)" }
                             }
                           }
                         }
@@ -1374,6 +1724,94 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
   }
 }
 
+const THEME_PRESET_OPTIONS: [(&str, &str, ThemePreset); 5] = [
+  ("tokyo-night", "Tokyo Night", ThemePreset::TokyoNight),
+  (
+    "catppuccin-mocha",
+    "Catppuccin Mocha",
+    ThemePreset::CatppuccinMocha,
+  ),
+  ("github-dark", "GitHub Dark", ThemePreset::GithubDark),
+  ("github-light", "GitHub Light", ThemePreset::GithubLight),
+  (
+    "academic-print",
+    "Academic Print",
+    ThemePreset::AcademicPrint,
+  ),
+];
+
+const CHROME_STYLE_OPTIONS: [(&str, &str, ChromeStyle); 4] = [
+  ("macos", "macOS Dots", ChromeStyle::Macos),
+  ("minimal", "Minimal Bar", ChromeStyle::Minimal),
+  ("terminal", "Terminal >_", ChromeStyle::Terminal),
+  ("none", "Frameless", ChromeStyle::None),
+];
+
+const SHADOW_STYLE_OPTIONS: [(&str, &str, ShadowStyle); 3] = [
+  ("layered", "Layered (PDF-Safe)", ShadowStyle::Layered),
+  ("blur", "Blur (Raster)", ShadowStyle::Blur),
+  ("none", "None", ShadowStyle::None),
+];
+
+const CANVAS_PRESET_OPTIONS: [(&str, &str, CanvasPreset); 7] = [
+  ("auto", "Auto Fit", CanvasPreset::Auto),
+  ("ppt-16x9", "PPT 16:9 (1280×720)", CanvasPreset::Ppt16x9),
+  ("ppt-half", "PPT Half (640×720)", CanvasPreset::PptHalf),
+  (
+    "video-16x9",
+    "Video 16:9 (1920×1080)",
+    CanvasPreset::Video16x9,
+  ),
+  (
+    "video-9x16",
+    "Video 9:16 (1080×1920)",
+    CanvasPreset::Video9x16,
+  ),
+  ("square", "Square (1080×1080)", CanvasPreset::Square),
+  ("a4-print", "A4 Print (794w)", CanvasPreset::A4Print),
+];
+
+const WRAP_MODE_OPTIONS: [(&str, &str, WrapMode); 3] = [
+  ("auto", "Auto Wrap", WrapMode::Auto),
+  ("hard", "Hard Wrap", WrapMode::Hard),
+  ("none", "No Wrap", WrapMode::None),
+];
+
+fn parse_theme_preset(raw: &str) -> Option<ThemePreset> {
+  THEME_PRESET_OPTIONS
+    .iter()
+    .find(|(id, _, _)| *id == raw)
+    .map(|(_, _, v)| *v)
+}
+
+fn parse_chrome_style(raw: &str) -> Option<ChromeStyle> {
+  CHROME_STYLE_OPTIONS
+    .iter()
+    .find(|(id, _, _)| *id == raw)
+    .map(|(_, _, v)| *v)
+}
+
+fn parse_shadow_style(raw: &str) -> Option<ShadowStyle> {
+  SHADOW_STYLE_OPTIONS
+    .iter()
+    .find(|(id, _, _)| *id == raw)
+    .map(|(_, _, v)| *v)
+}
+
+fn parse_canvas_preset(raw: &str) -> Option<CanvasPreset> {
+  CANVAS_PRESET_OPTIONS
+    .iter()
+    .find(|(id, _, _)| *id == raw)
+    .map(|(_, _, v)| *v)
+}
+
+fn parse_wrap_mode(raw: &str) -> Option<WrapMode> {
+  WRAP_MODE_OPTIONS
+    .iter()
+    .find(|(id, _, _)| *id == raw)
+    .map(|(_, _, v)| *v)
+}
+
 fn nudge_callout(
   ws: &mut StudioWorkspace,
   kind: CalloutEntityKind,
@@ -1464,6 +1902,9 @@ mod tests {
       assert!(html.contains(r#"data-testid="studio-center-panel""#));
       assert!(html.contains(r#"data-testid="studio-right-panel""#));
       assert!(html.contains(r#"data-testid="studio-viewport-toolbar""#));
+      assert!(html.contains(r#"data-testid="studio-copy-png-btn""#));
+      assert!(html.contains(r#"data-testid="studio-theme-inspector""#));
+      assert!(html.contains(r#"data-testid="studio-canvas-inspector""#));
       assert!(html.contains(r#"data-testid="studio-svg-preview""#));
       assert!(html.contains(r#"data-studio-overlays="true""#));
       assert!(html.contains("<svg "));

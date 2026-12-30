@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use codecard_core::render::RenderedPixmap;
 use codecard_core::render::export::render_svg_to_pixmap;
 use codecard_core::text::FontBundle;
 use codecard_studio::{BuiltInSample, StudioApp, StudioLaunchConfig};
@@ -45,10 +46,95 @@ fn main() {
 }
 
 fn desktop_root() -> Element {
+  #[cfg(target_os = "macos")]
+  use_hook(|| {
+    if let Ok(pixmap) = render_svg_to_pixmap(APP_ICON_SVG, &FontBundle::empty(), 1.0) {
+      apply_macos_dock_icon(&pixmap);
+    }
+  });
+
   let config = try_use_context::<StudioLaunchConfig>().unwrap_or_default();
   rsx! {
     StudioApp { config }
   }
+}
+
+/// Builds a macOS `NSImage` directly from straight RGBA pixels via `NSBitmapImageRep`,
+/// bypassing `NSImage::initWithData` / `ImageIO` / `libTIFF` `SIGBUS` hazards.
+#[cfg(target_os = "macos")]
+fn build_macos_nsimage_from_pixmap(
+  pixmap: &RenderedPixmap,
+) -> Option<objc2::rc::Retained<objc2_app_kit::NSImage>> {
+  use objc2::AnyThread;
+  use objc2_app_kit::{NSBitmapFormat, NSBitmapImageRep, NSCalibratedRGBColorSpace, NSImage};
+  use objc2_foundation::NSSize;
+
+  let straight = pixmap.to_straight_rgba();
+  let width = isize::try_from(pixmap.width).ok()?;
+  let height = isize::try_from(pixmap.height).ok()?;
+  let expected_len = usize::try_from(pixmap.width)
+    .ok()?
+    .checked_mul(usize::try_from(pixmap.height).ok()?)?
+    .checked_mul(4)?;
+  if width <= 0 || height <= 0 || straight.len() != expected_len {
+    return None;
+  }
+  let bytes_per_row = width.checked_mul(4)?;
+
+  // SAFETY: Passing null `planes` lets AppKit allocate and own the bitmap backing store.
+  let rep = unsafe {
+    NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bitmapFormat_bytesPerRow_bitsPerPixel(
+      NSBitmapImageRep::alloc(),
+      std::ptr::null_mut(),
+      width,
+      height,
+      8,
+      4,
+      true,
+      false,
+      NSCalibratedRGBColorSpace,
+      NSBitmapFormat::AlphaNonpremultiplied,
+      bytes_per_row,
+      32,
+    )
+  }?;
+
+  let dst = rep.bitmapData();
+  if dst.is_null() {
+    return None;
+  }
+  // SAFETY: `dst` points to AppKit's freshly allocated buffer of exact length `expected_len`.
+  unsafe {
+    std::ptr::copy_nonoverlapping(straight.as_ptr(), dst, expected_len);
+  }
+
+  let ns_image = NSImage::initWithSize(
+    NSImage::alloc(),
+    NSSize::new(f64::from(pixmap.width), f64::from(pixmap.height)),
+  );
+  ns_image.addRepresentation(&rep);
+  Some(ns_image)
+}
+
+#[cfg(target_os = "macos")]
+fn apply_macos_dock_icon(pixmap: &RenderedPixmap) {
+  use objc2::MainThreadMarker;
+  use objc2::rc::autoreleasepool;
+  use objc2_app_kit::NSApplication;
+
+  autoreleasepool(|_| {
+    let Some(mtm) = MainThreadMarker::new() else {
+      return;
+    };
+    let Some(image) = build_macos_nsimage_from_pixmap(pixmap) else {
+      return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    // SAFETY: Running on the macOS main thread with a valid retained `NSImage`.
+    unsafe {
+      app.setApplicationIconImage(Some(&image));
+    }
+  });
 }
 
 fn parse_launch_config(args: impl Iterator<Item = String>) -> StudioLaunchConfig {
@@ -108,5 +194,16 @@ mod tests {
     let pix = render_svg_to_pixmap(APP_ICON_SVG, &FontBundle::empty(), 1.0).expect("rasterize");
     assert_eq!((pix.width, pix.height), (256, 256));
     assert!(Icon::from_rgba(pix.to_straight_rgba(), pix.width, pix.height).is_ok());
+  }
+
+  #[cfg(target_os = "macos")]
+  #[test]
+  fn macos_dock_nsimage_builds_without_imageio() {
+    use objc2::rc::autoreleasepool;
+
+    let pix = render_svg_to_pixmap(APP_ICON_SVG, &FontBundle::empty(), 0.25).expect("rasterize");
+    autoreleasepool(|_| {
+      assert!(build_macos_nsimage_from_pixmap(&pix).is_some());
+    });
   }
 }

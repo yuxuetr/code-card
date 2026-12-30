@@ -5,6 +5,8 @@
 //! in the `overrides` layer and running filesystem hot-reload purely event-driven.
 
 pub mod app;
+pub mod clipboard;
+pub mod export;
 pub mod fonts;
 pub mod highlight;
 pub mod state;
@@ -12,5 +14,6 @@ pub mod viewport;
 pub mod watcher;
 
 pub use app::{StudioApp, StudioLaunchConfig};
+pub use export::StudioExportFormat;
 pub use state::{BuiltInSample, HistoryStack, NoticeLevel, ReloadOutcome, StudioWorkspace};
 pub use viewport::{CalloutEntityKind, ViewportCamera, ViewportCommand, ViewportEvent};

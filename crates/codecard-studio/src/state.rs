@@ -14,12 +14,13 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use codecard_core::animate::{CompiledStoryboard, Storyboard, build_storyboard};
-use codecard_core::diagnostics::ValidationReport;
+use codecard_core::diagnostics::{Diagnostic, ValidationReport};
 use codecard_core::ir::{
-  AnnotationOverride, AnnotationPlacement, Card, Document, OffsetOverride, Overrides,
-  ViewportOverride,
+  AnnotationOverride, AnnotationPlacement, CanvasPreset, Card, ChromeStyle, Document,
+  OffsetOverride, Overrides, ShadowStyle, ThemePreset, ViewportOverride, WrapMode,
 };
 use codecard_core::lint::{FixResult, fix_document, validate_document};
+use codecard_core::render::export::{RenderedPixmap, render_svg_to_pixmap_with_fontdb};
 use codecard_core::render::{SvgTarget, render_document_step_svg};
 use codecard_core::text::{TextEngine, TextRenderMode};
 use codecard_core::{IrFormat, detect_ir_format};
@@ -312,6 +313,125 @@ impl StudioWorkspace {
   /// Returns a mutable reference to the shared [`TextEngine`] for export tasks.
   pub fn text_engine_mut(&mut self) -> &mut TextEngine {
     &mut self.text_engine
+  }
+
+  /// Rasterizes the active card (or active sequence step / scrubbed frame) at `scale`
+  /// using `UsvgExact` precision for PNG clipboard copy and raster export.
+  pub fn render_current_pixmap(&mut self, scale: f32) -> Result<RenderedPixmap, String> {
+    let svg = if let Some(ref compiled) = self.compiled_storyboard {
+      compiled.render_svg_at(
+        self.preview_time_ms,
+        TextRenderMode::UsvgExact,
+        SvgTarget::Raster,
+      )
+    } else if let Some(ref sb) = self.storyboard {
+      sb.render_step_svg(
+        self.active_step,
+        TextRenderMode::UsvgExact,
+        SvgTarget::Raster,
+      )
+      .map_err(|e| e.to_string())?
+    } else {
+      render_document_step_svg(&self.doc, 0, &mut self.text_engine, SvgTarget::Raster)
+        .map_err(|e| e.to_string())?
+    };
+    let fontdb = self.text_engine.usvg_fontdb();
+    render_svg_to_pixmap_with_fontdb(&svg, fontdb, scale).map_err(|e| e.to_string())
+  }
+
+  /// Renders the active card / sequence step to lossless PNG bytes at `scale`.
+  pub fn render_current_png_bytes(&mut self, scale: f32) -> Result<Vec<u8>, String> {
+    self
+      .render_current_pixmap(scale)?
+      .encode_png()
+      .map_err(|e| e.to_string())
+  }
+
+  /// Locates a best-effort 1-based line number in `raw_source` for any lint or schema
+  /// [`Diagnostic`], falling back from explicit `diag.line` to matching `diag.path` keys.
+  #[must_use]
+  pub fn locate_diagnostic_line(&self, diag: &Diagnostic) -> Option<usize> {
+    if let Some(line) = diag.line {
+      return Some(line);
+    }
+    let path = diag.path.as_deref()?;
+    let segments: Vec<&str> = path
+      .split('.')
+      .filter(|s| !s.is_empty())
+      .map(|s| s.split('[').next().unwrap_or(s))
+      .collect();
+    let needle = segments.last().copied()?;
+    if needle.is_empty() {
+      return None;
+    }
+    let yaml_key = format!("{needle}:");
+    let json_key = format!("\"{needle}\"");
+    for (idx, line) in self.raw_source.lines().enumerate() {
+      let trimmed = line.trim_start();
+      if trimmed.starts_with(&yaml_key)
+        || trimmed.contains(&json_key)
+        || trimmed.contains(&format!("- {yaml_key}"))
+      {
+        return Some(idx + 1);
+      }
+    }
+    None
+  }
+
+  /// Updates `theme.preset` with atomic Undo/Redo support.
+  pub fn set_theme_preset(&mut self, preset: ThemePreset) -> Result<(), String> {
+    self.mutate_document(&format!("Theme {preset:?}"), |doc| {
+      doc.theme.preset = preset;
+    })
+  }
+
+  /// Updates `theme.chrome` with atomic Undo/Redo support.
+  pub fn set_chrome_style(&mut self, chrome: ChromeStyle) -> Result<(), String> {
+    self.mutate_document(&format!("Chrome {chrome:?}"), |doc| {
+      doc.theme.chrome = chrome;
+    })
+  }
+
+  /// Updates `theme.shadow` with atomic Undo/Redo support.
+  pub fn set_shadow_style(&mut self, shadow: ShadowStyle) -> Result<(), String> {
+    self.mutate_document(&format!("Shadow {shadow:?}"), |doc| {
+      doc.theme.shadow = shadow;
+    })
+  }
+
+  /// Updates `canvas.preset` with atomic Undo/Redo support.
+  pub fn set_canvas_preset(&mut self, preset: CanvasPreset) -> Result<(), String> {
+    self.mutate_document(&format!("Canvas {preset:?}"), |doc| {
+      doc.canvas.preset = preset;
+    })
+  }
+
+  /// Updates `canvas.wrap` with atomic Undo/Redo support.
+  pub fn set_wrap_mode(&mut self, wrap: WrapMode) -> Result<(), String> {
+    self.mutate_document(&format!("Wrap {wrap:?}"), |doc| {
+      doc.canvas.wrap = wrap;
+    })
+  }
+
+  /// Toggles `canvas.transparent` with atomic Undo/Redo support.
+  pub fn set_transparent(&mut self, transparent: bool) -> Result<(), String> {
+    self.mutate_document("Toggle transparent background", |doc| {
+      doc.canvas.transparent = transparent;
+    })
+  }
+
+  /// Toggles `theme.line_numbers` with atomic Undo/Redo support.
+  pub fn set_line_numbers(&mut self, enabled: bool) -> Result<(), String> {
+    self.mutate_document("Toggle line numbers", |doc| {
+      doc.theme.line_numbers = enabled;
+    })
+  }
+
+  /// Toggles `theme.ligatures` with atomic Undo/Redo support.
+  pub fn set_ligatures(&mut self, enabled: bool) -> Result<(), String> {
+    self.mutate_document("Toggle ligatures", |doc| {
+      doc.theme.ligatures = enabled;
+    })
   }
 
   /// Applies edited YAML/JSON text from the Studio editor.
@@ -1025,5 +1145,33 @@ mod tests {
     let redone = ws.redo().expect("redo");
     assert!(redone.is_some());
     assert_eq!(ws.doc.overrides.annotations["snapshot_copy"].dx, 12.0);
+  }
+
+  #[test]
+  fn inspector_theme_and_canvas_mutators_support_undo_and_diagnostic_line_lookup() {
+    let mut ws = StudioWorkspace::from_sample(BuiltInSample::PptSingle).expect("load");
+    ws.set_theme_preset(ThemePreset::AcademicPrint)
+      .expect("switch theme");
+    assert_eq!(ws.doc.theme.preset, ThemePreset::AcademicPrint);
+    ws.set_canvas_preset(CanvasPreset::A4Print)
+      .expect("switch canvas");
+    assert_eq!(ws.doc.canvas.preset, CanvasPreset::A4Print);
+
+    let diag = Diagnostic::warning(
+      codecard_core::diagnostics::DiagnosticCode::ExcessiveDensity,
+      Some("canvas.preset".to_owned()),
+      "dense".to_owned(),
+      None::<String>,
+    );
+    let line = ws.locate_diagnostic_line(&diag);
+    assert!(
+      line.is_some(),
+      "expected diagnostic path lookup to find preset line in YAML"
+    );
+
+    ws.undo().expect("undo canvas");
+    assert_eq!(ws.doc.canvas.preset, CanvasPreset::Ppt16x9);
+    ws.undo().expect("undo theme");
+    assert_eq!(ws.doc.theme.preset, ThemePreset::TokyoNight);
   }
 }

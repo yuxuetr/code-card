@@ -1,0 +1,368 @@
+//! One-click multi-format export pipeline for CodeCard Studio (`S3.3`).
+//!
+//! Supports pure-Rust zero-dependency exports for SVG, 2x/3x transparent PNG,
+//! 0-raster vector PDF, 16:9 native PPTX (progressive slides for `sequence`),
+//! transparent PNG video frame sequences, and optional `ffmpeg` Alpha video pipes.
+
+use std::io::Write as _;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use codecard_core::animate::{
+  CompiledStoryboard, DEFAULT_FRAME_BATCH_SIZE, build_storyboard, export_png_sequence,
+  stream_straight_rgba_frames, video_frame_dimensions,
+};
+use codecard_core::export::pptx::export_document_pptx;
+use codecard_core::render::render_document_pdf;
+use codecard_core::text::TextRenderMode;
+
+use crate::state::StudioWorkspace;
+
+/// Supported Studio one-click export formats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StudioExportFormat {
+  Svg,
+  Png2x,
+  Png3x,
+  VectorPdf,
+  Pptx,
+  VideoPngSeq,
+  VideoWebmAlpha,
+  VideoProresAlpha,
+}
+
+impl StudioExportFormat {
+  #[must_use]
+  pub const fn label(self) -> &'static str {
+    match self {
+      Self::Svg => "Pure SVG",
+      Self::Png2x => "Transparent PNG (2×)",
+      Self::Png3x => "300 DPI PNG (3×)",
+      Self::VectorPdf => "Vector PDF (0 Raster)",
+      Self::Pptx => "PowerPoint Deck (.pptx)",
+      Self::VideoPngSeq => "Video PNG Sequence (Zero-Dep)",
+      Self::VideoWebmAlpha => "WebM VP9 Alpha (.webm)",
+      Self::VideoProresAlpha => "ProRes 4444 Alpha (.mov)",
+    }
+  }
+
+  #[must_use]
+  pub const fn extension(self) -> &'static str {
+    match self {
+      Self::Svg => "svg",
+      Self::Png2x | Self::Png3x => "png",
+      Self::VectorPdf => "pdf",
+      Self::Pptx => "pptx",
+      Self::VideoPngSeq => "frames",
+      Self::VideoWebmAlpha => "webm",
+      Self::VideoProresAlpha => "mov",
+    }
+  }
+
+  #[must_use]
+  pub fn default_filename(self, slug: &str) -> String {
+    match self {
+      Self::VideoPngSeq => format!("{slug}-frames"),
+      _ => format!("{slug}.{}", self.extension()),
+    }
+  }
+}
+
+/// Returns `true` when `ffmpeg` is available on `PATH` for direct Alpha video encoding.
+#[must_use]
+pub fn ffmpeg_available() -> bool {
+  Command::new("ffmpeg")
+    .arg("-version")
+    .stdout(Stdio::null())
+    .stderr(Stdio::null())
+    .status()
+    .is_ok_and(|s| s.success())
+}
+
+/// Exports the active workspace document to `target` in `format`.
+pub fn export_workspace_to_path(
+  ws: &mut StudioWorkspace,
+  format: StudioExportFormat,
+  target: &Path,
+) -> Result<String, String> {
+  if let Some(ref err) = ws.parse_error {
+    return Err(format!("fix IR syntax error before exporting: {err}"));
+  }
+  match format {
+    StudioExportFormat::Svg => {
+      std::fs::write(target, ws.preview.svg.as_bytes())
+        .map_err(|e| format!("failed to write SVG {}: {e}", target.display()))?;
+      Ok(format!("Exported pure SVG to {}", target.display()))
+    }
+    StudioExportFormat::Png2x => {
+      let bytes = ws.render_current_png_bytes(2.0)?;
+      std::fs::write(target, &bytes)
+        .map_err(|e| format!("failed to write PNG {}: {e}", target.display()))?;
+      Ok(format!(
+        "Exported 2× transparent PNG ({} KB) to {}",
+        bytes.len() / 1024,
+        target.display()
+      ))
+    }
+    StudioExportFormat::Png3x => {
+      let bytes = ws.render_current_png_bytes(3.0)?;
+      std::fs::write(target, &bytes)
+        .map_err(|e| format!("failed to write 3× PNG {}: {e}", target.display()))?;
+      Ok(format!(
+        "Exported 300 DPI PNG ({} KB) to {}",
+        bytes.len() / 1024,
+        target.display()
+      ))
+    }
+    StudioExportFormat::VectorPdf => {
+      let doc = ws.doc.clone();
+      let bytes = render_document_pdf(&doc, ws.text_engine_mut()).map_err(|e| e.to_string())?;
+      std::fs::write(target, &bytes)
+        .map_err(|e| format!("failed to write PDF {}: {e}", target.display()))?;
+      Ok(format!(
+        "Exported pure-vector PDF ({} KB) to {}",
+        bytes.len() / 1024,
+        target.display()
+      ))
+    }
+    StudioExportFormat::Pptx => {
+      let doc = ws.doc.clone();
+      let bytes =
+        export_document_pptx(&doc, ws.text_engine_mut(), 3.0).map_err(|e| e.to_string())?;
+      std::fs::write(target, &bytes)
+        .map_err(|e| format!("failed to write PPTX {}: {e}", target.display()))?;
+      Ok(format!(
+        "Exported 16:9 PPTX deck ({} KB) to {}",
+        bytes.len() / 1024,
+        target.display()
+      ))
+    }
+    StudioExportFormat::VideoPngSeq => {
+      let compiled = compile_for_raster(ws)?;
+      let fontdb = ws.text_engine_mut().usvg_fontdb();
+      let stats = export_png_sequence(
+        &compiled,
+        fontdb,
+        None,
+        1.0,
+        DEFAULT_FRAME_BATCH_SIZE,
+        target,
+      )
+      .map_err(|e| e.to_string())?;
+      Ok(format!(
+        "Exported {} transparent PNG frames ({}×{}) to {}",
+        stats.total_frames,
+        stats.width,
+        stats.height,
+        target.display()
+      ))
+    }
+    StudioExportFormat::VideoWebmAlpha | StudioExportFormat::VideoProresAlpha => {
+      if !ffmpeg_available() {
+        return Err(
+          "ffmpeg not found on PATH; use 'Video PNG Sequence (Zero-Dep)' for zero-dependency alpha export."
+            .to_owned(),
+        );
+      }
+      let compiled = compile_for_raster(ws)?;
+      let fontdb = ws.text_engine_mut().usvg_fontdb();
+      let (w, h) = video_frame_dimensions(&compiled, 1.0, true);
+      let fps = compiled.storyboard.fps.max(1);
+      let size_arg = format!("{w}x{h}");
+      let fps_arg = fps.to_string();
+
+      let mut cmd = Command::new("ffmpeg");
+      cmd
+        .args([
+          "-y",
+          "-loglevel",
+          "error",
+          "-f",
+          "rawvideo",
+          "-pix_fmt",
+          "rgba",
+          "-s",
+          &size_arg,
+          "-r",
+          &fps_arg,
+          "-i",
+          "pipe:0",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+
+      match format {
+        StudioExportFormat::VideoWebmAlpha => {
+          cmd.args([
+            "-c:v",
+            "libvpx-vp9",
+            "-pix_fmt",
+            "yuva420p",
+            "-auto-alt-ref",
+            "0",
+            "-crf",
+            "24",
+            "-b:v",
+            "0",
+            "-deadline",
+            "realtime",
+            "-cpu-used",
+            "6",
+            "-row-mt",
+            "1",
+            "-tile-columns",
+            "2",
+            "-threads",
+            "0",
+            "-an",
+          ]);
+        }
+        StudioExportFormat::VideoProresAlpha => {
+          cmd.args([
+            "-c:v",
+            "prores_ks",
+            "-profile:v",
+            "4444",
+            "-vendor",
+            "apl0",
+            "-pix_fmt",
+            "yuva444p10le",
+            "-qscale:v",
+            "9",
+            "-threads",
+            "0",
+            "-an",
+          ]);
+        }
+        _ => unreachable!("only alpha video formats reach ffmpeg pipe"),
+      }
+      cmd.arg(target);
+
+      let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("failed to launch ffmpeg: {e}"))?;
+      let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| "ffmpeg stdin unavailable".to_owned())?;
+
+      struct PipeErr(String);
+      impl From<codecard_core::render::RenderError> for PipeErr {
+        fn from(err: codecard_core::render::RenderError) -> Self {
+          Self(err.to_string())
+        }
+      }
+
+      let stats = stream_straight_rgba_frames(
+        &compiled,
+        fontdb,
+        None,
+        1.0,
+        DEFAULT_FRAME_BATCH_SIZE,
+        true,
+        |_idx, rgba| {
+          stdin
+            .write_all(rgba)
+            .map_err(|e| PipeErr(format!("ffmpeg stdin pipe error: {e}")))
+        },
+      )
+      .map_err(|e| e.0)?;
+      drop(stdin);
+
+      let output = child
+        .wait_with_output()
+        .map_err(|e| format!("failed waiting on ffmpeg: {e}"))?;
+      if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("ffmpeg failed: {stderr}"));
+      }
+
+      Ok(format!(
+        "Exported {} ({} frames @ {}fps) to {}",
+        format.label(),
+        stats.total_frames,
+        fps,
+        target.display()
+      ))
+    }
+  }
+}
+
+fn compile_for_raster(ws: &mut StudioWorkspace) -> Result<CompiledStoryboard, String> {
+  let doc = ws.doc.clone();
+  let sb = build_storyboard(&doc, ws.text_engine_mut(), TextRenderMode::UsvgExact)
+    .map_err(|e| e.to_string())?;
+  Ok(CompiledStoryboard::compile(sb))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::state::BuiltInSample;
+
+  #[test]
+  fn exports_svg_png_vector_pdf_pptx_and_video_png_sequence() {
+    let dir = tempfile::tempdir().expect("tempdir");
+
+    let mut ws_ppt = StudioWorkspace::from_sample(BuiltInSample::PptSingle).expect("load ppt");
+
+    let svg_path = dir.path().join("card.svg");
+    export_workspace_to_path(&mut ws_ppt, StudioExportFormat::Svg, &svg_path).expect("export svg");
+    let svg_text = std::fs::read_to_string(&svg_path).expect("read svg");
+    assert!(svg_text.starts_with("<svg ") && !svg_text.contains("foreignObject"));
+
+    let png_path = dir.path().join("card.png");
+    export_workspace_to_path(&mut ws_ppt, StudioExportFormat::Png2x, &png_path)
+      .expect("export png");
+    let png_bytes = std::fs::read(&png_path).expect("read png");
+    assert!(png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+    let pdf_path = dir.path().join("card.pdf");
+    export_workspace_to_path(&mut ws_ppt, StudioExportFormat::VectorPdf, &pdf_path)
+      .expect("export pdf");
+    let pdf_bytes = std::fs::read(&pdf_path).expect("read pdf");
+    assert!(pdf_bytes.starts_with(b"%PDF-"));
+    assert!(
+      !pdf_bytes
+        .windows(b"/Subtype /Image".len())
+        .any(|w| w == b"/Subtype /Image"),
+      "Studio vector PDF must contain 0 raster XObjects"
+    );
+
+    let pptx_path = dir.path().join("card.pptx");
+    export_workspace_to_path(&mut ws_ppt, StudioExportFormat::Pptx, &pptx_path)
+      .expect("export pptx");
+    let pptx_bytes = std::fs::read(&pptx_path).expect("read pptx");
+    assert!(pptx_bytes.starts_with(b"PK\x03\x04"));
+
+    // Sequence PNG frame export with a short 2-step sequence.
+    let short_seq = r#"version: "0.1"
+meta:
+  slug: "short-seq"
+  title: "Short Seq"
+canvas:
+  preset: "auto"
+  transparent: true
+card:
+  kind: "sequence"
+  language: "rust"
+  fps: 6
+  steps:
+    - id: "s1"
+      duration_ms: 600
+      code: "let a = 1;"
+    - id: "s2"
+      duration_ms: 600
+      transition: "magic-move"
+      transition_ms: 200
+      code: "let a = 2;"
+"#;
+    let mut ws_seq =
+      StudioWorkspace::from_raw_source(short_seq.to_owned(), None).expect("parse short seq");
+    let frames_dir = dir.path().join("frames");
+    export_workspace_to_path(&mut ws_seq, StudioExportFormat::VideoPngSeq, &frames_dir)
+      .expect("export png seq");
+    assert!(frames_dir.join("00001.png").exists());
+  }
+}
