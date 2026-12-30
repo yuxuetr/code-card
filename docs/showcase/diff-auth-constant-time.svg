@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280.0 720.0" role="img" aria-label="修复签名校验的时序侧信道漏洞">
+  <title>修复签名校验的时序侧信道漏洞</title>
+  <desc>Rust Diff 代码卡片，展示移除 sig == expected 并新增 subtle::ConstantTimeEq</desc>
+  <defs>
+    <clipPath id="card-clip"><rect x="32.0" y="90.0" width="1216.0" height="503.1" rx="12.0" ry="12.0"/></clipPath>
+  </defs>
+  <g id="shadow">
+    <rect x="30.5" y="92.6" width="1219.0" height="505.2" rx="12.8" ry="12.8" fill="#010409" fill-opacity="0.160"/>
+    <rect x="28.0" y="97.8" width="1224.0" height="508.7" rx="14.0" ry="14.0" fill="#010409" fill-opacity="0.110"/>
+    <rect x="24.0" y="105.6" width="1232.0" height="514.3" rx="16.0" ry="16.0" fill="#010409" fill-opacity="0.060"/>
+  </g>
+  <rect x="32.0" y="90.0" width="1216.0" height="503.1" rx="12.0" ry="12.0" fill="#0d1117"/>
+  <g clip-path="url(#card-clip)">
+    <rect x="32.0" y="90.0" width="1216.0" height="40.0" fill="#161b22"/>
+    <line x1="32.0" y1="130.0" x2="1248.0" y2="130.0" stroke="#30363d" stroke-width="1"/>
+    <circle cx="52.0" cy="110.0" r="5.5" fill="#ff5f56"/>
+    <circle cx="70.0" cy="110.0" r="5.5" fill="#ffbd2e"/>
+    <circle cx="88.0" cy="110.0" r="5.5" fill="#27c93f"/>
+    <text x="604.80" y="114.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#f0f6fc" font-weight="700">src/auth.rs</tspan></text>
+    <rect x="1167.2" y="100.0" width="66.8" height="20.0" rx="5" fill="#0d1117" stroke="#30363d" stroke-width="0.9"/>
+    <text x="1175.18" y="114.00" font-size="11.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#8b949e" font-weight="700">rust · diff</tspan></text>
+    <rect x="32.0" y="130.0" width="1216.0" height="74.5" fill="#13181e"/>
+    <line x1="32.0" y1="204.5" x2="1248.0" y2="204.5" stroke="#30363d" stroke-width="1" stroke-opacity="0.7"/>
+    <text x="52.00" y="163.09" font-size="21.84" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#f0f6fc" font-weight="700">修复签名校验的时序侧信道漏洞</tspan></text>
+    <text x="52.00" y="185.81" font-size="16.38" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#8b949e">行内词级 Diff 对比：普通字节切片比较 → ConstantTimeEq</tspan></text>
+    <rect x="32.0" y="218.5" width="1216.0" height="32.0" fill="#143020"/>
+    <rect x="32.0" y="250.5" width="1216.0" height="32.0" fill="#143020"/>
+    <rect x="32.0" y="314.5" width="1216.0" height="32.0" fill="#3e181c"/>
+    <rect x="228.5" y="316.5" width="28.2" height="28.0" rx="3" fill="#7a282e"/>
+    <rect x="266.3" y="316.5" width="103.8" height="28.0" rx="3" fill="#7a282e"/>
+    <rect x="32.0" y="346.5" width="1216.0" height="32.0" fill="#143020"/>
+    <rect x="178.1" y="348.5" width="141.6" height="28.0" rx="3" fill="#235c36"/>
+    <rect x="354.5" y="348.5" width="217.2" height="28.0" rx="3" fill="#235c36"/>
+    <rect x="581.3" y="348.5" width="28.2" height="28.0" rx="3" fill="#235c36"/>
+    <rect x="619.1" y="348.5" width="234.0" height="28.0" rx="3" fill="#235c36"/>
+    <rect x="36.0" y="344.5" width="1208.0" height="36.0" rx="4" fill="#56d364" fill-opacity="0.140"/>
+    <rect x="36.0" y="344.5" width="4" height="36.0" rx="2" fill="#56d364"/>
+    <rect x="1212.0" y="351.5" width="22.0" height="22.0" rx="11.0" fill="#56d364"/>
+    <text x="1219.92" y="367.36" font-size="14.28" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f172a" font-weight="700">1</tspan></text>
+    <text x="118.4" y="242.1" text-anchor="end" font-family="JetBrains Mono" font-size="17.9" fill="#7d8590">1</text>
+    <text x="135.4" y="242.1" font-family="JetBrains Mono" font-size="19.3" font-weight="700" fill="#56d364">+</text>
+    <text x="154.40" y="242.07" font-size="21.00" xml:space="preserve"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#ff7b72" font-weight="700">use</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#e6edf3"> subtle</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#b1bac4">::</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#e6edf3">ConstantTimeEq</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#b1bac4">;</tspan></text>
+    <text x="118.4" y="274.1" text-anchor="end" font-family="JetBrains Mono" font-size="17.9" fill="#7d8590">2</text>
+    <text x="135.4" y="274.1" font-family="JetBrains Mono" font-size="19.3" font-weight="700" fill="#56d364">+</text>
+    <text x="78.2" y="306.1" text-anchor="end" font-family="JetBrains Mono" font-size="17.9" fill="#7d8590">1</text>
+    <text x="118.4" y="306.1" text-anchor="end" font-family="JetBrains Mono" font-size="17.9" fill="#7d8590">3</text>
+    <text x="154.40" y="306.07" font-size="21.00" xml:space="preserve"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#ff7b72" font-weight="700">pub</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#e6edf3"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#ff7b72" font-weight="700">fn</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#e6edf3"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#d2a8ff">verify</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#b1bac4">(</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#e6edf3">sig</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#b1bac4">:</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#e6edf3"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#79c0ff">&amp;</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#e6edf3">[</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#ffa657">u8</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#e6edf3">], expected</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#b1bac4">:</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#e6edf3"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#79c0ff">&amp;</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#e6edf3">[</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#ffa657">u8</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#e6edf3">]</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#b1bac4">)</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#e6edf3"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#b1bac4">-&gt;</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#e6edf3"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#ffa657">bool</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#e6edf3"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#b1bac4">{</tspan></text>
+    <text x="78.2" y="338.1" text-anchor="end" font-family="JetBrains Mono" font-size="17.9" fill="#7d8590">2</text>
+    <text x="135.4" y="338.1" font-family="JetBrains Mono" font-size="19.3" font-weight="700" fill="#ff7b72">-</text>
+    <text x="154.40" y="338.07" font-size="21.00" xml:space="preserve"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#e6edf3">  sig </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#79c0ff">==</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#e6edf3"> expected</tspan></text>
+    <text x="118.4" y="370.1" text-anchor="end" font-family="JetBrains Mono" font-size="17.9" fill="#7d8590">4</text>
+    <text x="135.4" y="370.1" font-family="JetBrains Mono" font-size="19.3" font-weight="700" fill="#56d364">+</text>
+    <text x="154.40" y="370.07" font-size="21.00" xml:space="preserve"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#e6edf3">  </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#ffa657">bool</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#b1bac4">::</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#e6edf3">from</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#b1bac4">(</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#e6edf3">sig</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#b1bac4">.</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#d2a8ff">ct_eq</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#b1bac4">(</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#e6edf3">expected</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#b1bac4">))</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#e6edf3"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#8b949e" font-style="italic">// 固定耗时，免疫时序攻击</tspan></text>
+    <line x1="368.6" y1="375.5" x2="431.6" y2="375.5" stroke="#58a6ff" stroke-width="2" stroke-linecap="round"/>
+    <g class="codecard-callout" data-entity-kind="annotation" data-entity-id="ct_eq_call" data-callout-placement="inline" data-base-x="368.6" data-base-y="382.5">
+      <path d="M 387.6 383.0 L 392.6 377.0 L 397.6 383.0 Z" fill="#58a6ff" fill-opacity="0.85"/>
+      <rect x="368.6" y="382.5" width="265.6" height="35.0" rx="6" fill="#1b2c41" stroke="#58a6ff" stroke-opacity="0.65" stroke-width="1.1"/>
+      <text x="380.60" y="402.55" font-size="15.96" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#6cb1ff">来自 subtle crate 的常量时间比较</tspan></text>
+    </g>
+    <g class="codecard-callout" data-entity-kind="focus-label" data-entity-id="1" data-callout-placement="inline" data-base-x="154.4" data-base-y="428.5">
+      <path d="M 173.4 429.0 L 178.4 423.0 L 183.4 429.0 Z" fill="#56d364" fill-opacity="0.85"/>
+      <rect x="154.4" y="428.5" width="385.2" height="35.0" rx="6" fill="#1a3425" stroke="#56d364" stroke-opacity="0.65" stroke-width="1.1"/>
+      <rect x="162.4" y="436.0" width="20.0" height="20.0" rx="10.0" fill="#56d364"/>
+      <text x="169.38" y="450.77" font-size="14.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f172a" font-weight="700">1</tspan></text>
+      <text x="192.40" y="448.55" font-size="15.96" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#6ad877">无论首字节是否匹配均遍历全部字节，恒定耗时</tspan></text>
+    </g>
+    <text x="78.2" y="495.1" text-anchor="end" font-family="JetBrains Mono" font-size="17.9" fill="#7d8590">3</text>
+    <text x="118.4" y="495.1" text-anchor="end" font-family="JetBrains Mono" font-size="17.9" fill="#7d8590">5</text>
+    <text x="154.40" y="495.07" font-size="21.00" xml:space="preserve"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#b1bac4">}</tspan></text>
+    <rect x="32.0" y="519.5" width="1216.0" height="73.6" fill="#090c11"/>
+    <line x1="32.0" y1="519.5" x2="1248.0" y2="519.5" stroke="#30363d" stroke-width="1"/>
+    <text x="50.00" y="547.38" font-size="17.64" xml:space="preserve"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#56d364" font-weight="700">$ </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#f0f6fc" font-weight="700">cargo test auth::constant_time</tspan></text>
+    <rect x="1170.3" y="529.5" width="63.7" height="20.0" rx="10" fill="#56d364"/>
+    <text x="1177.30" y="543.93" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f172a" font-weight="700">✓ exit 0</tspan></text>
+    <text x="50.00" y="573.38" font-size="17.64" xml:space="preserve"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#e6edf3">test auth::constant_time ... ok (✓ 0 timing leaks detected)</tspan></text>
+  </g>
+  <rect x="32.0" y="90.0" width="1216.0" height="503.1" rx="12.0" ry="12.0" fill="none" stroke="#30363d" stroke-width="1.2"/>
+  <g id="caption">
+    <text x="363.12" y="617.10" font-size="15.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#8b949e">图 2：将短路比较 sig == expected 替换为 subtle::ConstantTimeEq 恒定时间验证</tspan></text>
+  </g>
+</svg>

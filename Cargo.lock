@@ -566,7 +566,7 @@ dependencies = [
 
 [[package]]
 name = "codecard-cli"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "clap",
@@ -578,7 +578,7 @@ dependencies = [
 
 [[package]]
 name = "codecard-core"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "cosmic-text",
  "crc32fast",
@@ -599,7 +599,7 @@ dependencies = [
 
 [[package]]
 name = "codecard-studio"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "arboard",
  "codecard-core",

@@ -1,65 +1,133 @@
-# CodeCard
+# CodeCard (`v0.4.0`)
 
 **AI-Native Declarative Code Card & Code Animation Engine (Pure Rust)**
 
 > 解决 AI 生成技术 PPT、技术 PDF 与技术视频时，代码卡片“不生成、画错字、乱换行、缺字体、静动态割裂”的工程痛点。
 
+---
+
 ## 核心理念
 
 不要让概率型图像/视频大模型去“画”代码像素。**CodeCard** 采用“**AI 产出声明式语义 IR，纯 Rust 引擎做 100% 确定性渲染与注入**”的架构：
 
-- **统一声明式 IR（`.codecard.yaml` / `.codecard.json` / `.codecard`）**：支持单卡（`single`）、对比卡（`split`）、差异卡（`diff`）与多步分镜演进（`sequence`），内置代码子串**语义锚点（Semantic Anchor）**避免 AI 数错行号，内置单行/多行/多组非连续重点行着重提示（`spotlight` / `band` / `box` / `popout` + `context_lines` 自动折叠 + Token 标注）。
-- **零 `<foreignObject>` 纯 Rust 像素级渲染**：`syntect (regex-fancy)` + `two-face`（199 种语法 + ANSI 终端解析）+ `cosmic-text` 精确中英混排测量 + 内置 SIL OFL 1.1 字体（`JetBrains Mono` + `Inter` + `Noto Sans SC`，并支持 `--font-dir` 外挂 `Maple Mono CN`），零外部动态库依赖，稳定输出：
-  - **SVG / 高清透明 PNG**（`resvg`）
-  - **0 光栅图纯矢量 PDF**（`svg2pdf`，自动降级阴影为纯矢量多层软影）
-  - **独立 16:9 PPTX 幻灯片 & 已有 `.pptx` 占位框原位注入**（`codecard pptx scan` / `inject`，`sequence` 分镜自动“一步一页”跨步零抖动对齐）
-  - **AI 视频辅助透明通道代码动画**（Token 级 Magic Move + 聚光灯滑移 + 16:9/9:16 矢量推镜头相机 + UTF-8 打字机 + SRT/TTS 词级时间戳绑定 + `rayon` 分批并行出帧 + ProRes 4444 / WebM VP9 Alpha / 零依赖 PNG 序列 + `codecard video composite` 无黑边叠底）
-- **AI 自愈闭环**：单文件 CLI（零外部动态库）+ stdio MCP Server（7 项工具，支持 `include_png_preview` / `include_keyframe_preview` 多模态视觉自检）+ 开源 AI Agent Skill（[skills/codecard/](skills/codecard/)），内置 13 项确定性可读性与视觉质检门禁与无损 `--fix`。
+- **统一声明式 IR（`.codecard.yaml` / `.codecard.json` / `.codecard`）**：一份真相源覆盖单卡（`single`）、对比卡（`split`）、差异卡（`diff`）与多步分镜演进（`sequence`）；内置代码子串**语义锚点**防 AI 数错行，内置单行/多行/多组非连续重点行着重提示（`spotlight` / `band` / `box` / `popout` + `context_lines` 自动折叠 + Token 标注）。
+- **零 `<foreignObject>` 纯 Rust 像素级渲染**：`syntect (regex-fancy)` + `two-face`（199 门语法 + ANSI 终端解析）+ `cosmic-text 0.19` + 内置 7 份 SIL OFL 1.1 字体（`JetBrains Mono` + `Inter` + `Noto Sans SC`，支持 `--font-dir` 外挂 `Maple Mono CN`），零 C 工具链依赖、零外部动态库依赖，精准输出：
+  - **SVG / 高清透明 PNG**（`resvg 0.45`）
+  - **0 光栅纯矢量 PDF & 已有 PDF 留白坐标无损矢量叠图**（`svg2pdf 0.13` + `lopdf 0.34`，标准 PDF Form XObject）
+  - **16:9 原生 PPTX 幻灯片 & 已有 `.pptx` 占位框原位注入**（`codecard pptx scan` / `inject`，`sequence` 自动一步一页跨步零抖动对齐）
+  - **AI 视频辅助透明通道代码动画**（Token 级 Magic Move + 聚光灯滑移 + 16:9/9:16 矢量推镜头相机 + UTF-8 打字机 + SRT/TTS 时间戳绑定 + `rayon` 并行出帧 + ProRes 4444 / WebM VP9 Alpha / 零依赖 PNG 序列 + `codecard video composite`）
+- **AI 自愈闭环 + 真实源码直取**：单文件 CLI + 8 工具 stdio MCP Server（支持 `include_png_preview` / `include_keyframe_preview` 多模态自检 + `codecard_from_file` 真实文件/Git 提取）+ 开源 AI Agent Skill（[skills/codecard/](skills/codecard/)）+ 13 项确定性红→绿门禁与无损 `--fix`。
+- **完整生态出口**：Dioxus 0.7 + `dioxus-shadcn` 原生桌面工作台（`codecard-studio`，60fps 零逐帧 IPC、空闲 CPU `0.0%`、macOS 纯 PNG 剪贴板）、`codecard md --write/--check` Markdown/Slidev/Marp 增量管线，以及 `3.70 MiB` 零 `'unsafe-eval'` 浏览器 WASM Playground。
 
-## 快速开始 (`v0.3.0`)
+---
+
+## 展示集（纯矢量零 `<foreignObject>` SVG 实机直出）
+
+| PPT 16:9 多组重点行 Spotlight + 终端坞 | PDF 印刷亮色双栏对比（0 光栅矢量） |
+| :---: | :---: |
+| ![PPT Tokio Mutex](docs/showcase/ppt-tokio-mutex.svg) | ![PDF Split Comparison](docs/showcase/pdf-lock-comparison.svg) |
+
+| 词级 LCS Diff 差异卡 | 多步分镜演进 Step 2（同源生成 PPTX 与 1080p Alpha 视频） |
+| :---: | :---: |
+| ![Diff Auth Constant-Time](docs/showcase/diff-auth-constant-time.svg) | ![Video Sequence Step 2](docs/showcase/auth-refactor-video-step-02.svg) |
+
+> 本地一键复现全部 SVG + 300 DPI `.pptx` + 0 光栅矢量 `.pdf` + 1080p WebM VP9 Alpha `.webm` 展示包与 `SHA256SUMS`：
+> ```bash
+> ./scripts/build-showcase.sh
+> ```
+
+---
+
+## 安装方式
+
+### 1. 一键脚本安装（macOS / Linux，强制校验 `SHA256SUMS`）
+```sh
+curl -fsSL https://raw.githubusercontent.com/codecard-dev/codecard/main/scripts/install.sh | sh
+```
+
+### 2. Homebrew（Formula 见 [packaging/homebrew/codecard.rb](packaging/homebrew/codecard.rb)）
+```bash
+brew install --formula packaging/homebrew/codecard.rb
+```
+
+### 3. `cargo-binstall` / 源码编译（Rust 1.89+，零 C 工具链）
+```bash
+# 预编译二进制极速安装
+cargo binstall codecard-cli
+
+# 或从源码构建单文件 CLI 与可选桌面 Studio
+cargo build --release -p codecard-cli
+cargo build --release -p codecard-studio
+```
+
+---
+
+## 全流程快速开始
 
 ```bash
-# 从源码编译单文件 CLI（Rust 1.89+，零 C 工具链依赖）
-cargo build --release -p codecard-cli
+# 1. 从真实源码或 Git 提交历史直接提取 IR（杜绝 AI 手抄误差）
+codecard from-file src/worker.rs --lines 18..=28 --focus "guard.snapshot()" -o card.codecard.yaml
+codecard from-file src/auth.rs --git HEAD~1..HEAD -o diff.codecard.yaml
+codecard from-file src/auth.rs --git HEAD~3..HEAD --sequence --preset video-16x9 -o history.codecard.yaml
 
-# 1. 生成零告警起始模板（single | split | diff | sequence）
+# 2. 或生成零告警起始模板（single | split | diff | sequence）
 codecard init single --slug tokio-mutex --preset ppt-16x9 -o card.codecard.yaml
 
-# 2. 严格运行 13 项确定性门禁（可加 --fix 自动修复，或 --srt / --tts-json 校验分镜卡点）
+# 3. 严格校验 13 项确定性可读性门禁（支持 --fix 无损自愈与 --srt / --tts-json 卡点校验）
 codecard validate card.codecard.yaml --strict --json
 
-# 3. 一次导出 SVG / 2x 透明 PNG / 零光栅矢量 PDF / 16:9 PPTX（多步分镜可加 --all-steps）
+# 4. 一键导出 SVG / 2× 透明 PNG / 0 光栅矢量 PDF / 16:9 PPTX（sequence 支持 --all-steps）
 codecard render card.codecard.yaml --format svg,png,pdf,pptx --scale 2.0 -o ./out --strict
 
-# 4. 扫描并向已有 .pptx 模板原位注入 300 DPI 代码卡片
+# 5. 扫描并向已有 .pptx 模板原位注入 300 DPI 代码卡片
 codecard pptx scan deck.pptx --json
 codecard pptx inject deck.pptx card.codecard.yaml -o deck-filled.pptx --scale 3.0
 
-# 5. 渲染 1080p 透明通道代码动画（支持 webm-alpha | prores-alpha | mp4 | gif | png-seq）
+# 6. 已有 PDF 指定页码与留白坐标无损矢量叠图（0 光栅 Form XObject）
+codecard pdf info report.pdf
+codecard pdf overlay report.pdf card.codecard.yaml --page 1 --x 48 --y 100 --width 499 -o report-with-code.pdf
+
+# 7. 渲染 1080p 透明通道代码动画并无黑边叠合到底层口播/录屏视频
 codecard video render fixtures/video-auth-refactor.codecard.json --format webm-alpha -o code.webm --strict
 codecard video render fixtures/video-auth-refactor.codecard.json --format prores-alpha -o code.mov --strict
-
-# 6. 将透明代码动画无黑边叠合到底层口播/录屏视频（保留原音轨）
 codecard video composite --base speaker.mp4 --overlay code.webm --position center -o final.mp4
-
-# 7. 启动零依赖 stdio MCP Server（供 AI Agent 调用 7 项工具）
-codecard mcp
 
 # 8. Markdown / Slidev / Marp 围栏 codecard 增量渲染与 CI 新鲜度门禁
 codecard md docs/ --write --strict
 codecard md docs/ --check --strict
 
-# 9. 启动可选原生桌面预览与精修工作台（Dioxus 0.7 + dioxus-shadcn，空闲 CPU 0.0%）
-cargo run --release -p codecard-studio -- fixtures/ppt-tokio-mutex.codecard.yaml
+# 9. 启动 8 工具 stdio MCP Server（供 AI Agent 自主调用）
+codecard mcp
 
-# 10. 构建零 'unsafe-eval'、3.70 MiB 浏览器 WASM Playground
+# 10. 启动原生桌面预览与精修工作台（Dioxus 0.7 + dioxus-shadcn，空闲 CPU 0.0%）
+codecard-studio fixtures/ppt-tokio-mutex.codecard.yaml
+
+# 11. 构建零 'unsafe-eval'、3.70 MiB 浏览器 WASM Playground
 ./examples/wasm-playground/build.sh
 ```
 
-## 当前状态
+---
 
-- **Stage 0、Stage 1 (`v0.1.0`)、Stage 2 (`v0.2.0`) 与 Stage 3 (`v0.3.0`) 已全部交付并合入 `main`**（`25/28` 任务完成）：核心引擎、13 项红→绿门禁、SVG/PNG/PDF/PPTX 导出与原位注入、`sequence` 跨步对齐分镜、Token 级 Magic Move、矢量推镜头/聚光灯滑移/打字机动效、SRT/TTS 时间戳绑定、`rayon` 并行透明通道视频管道与叠底合成、单文件 CLI、7 工具 stdio MCP Server、开源 AI Agent Skill、Dioxus 0.7 原生桌面 `codecard-studio`（60fps 零逐帧 IPC、空闲 CPU `0.0%`、macOS 纯 PNG 剪贴板）、`codecard md --write/--check` 管线与 `3.70 MiB` 零 `'unsafe-eval'` WASM Playground 均已通过实机验收。
-- **下一阶段（Stage 4 `v0.4+`）**：`codecard from-file` / `--git <range>` 真实代码库提取、已有 PDF 留白坐标纯 Rust 矢量叠图与多平台自动化 Release 分发。
+## 实测性能与质量基线
+
+| 指标 | 实测结果 | 门禁要求 |
+| :--- | :---: | :---: |
+| 单文件 `codecard` CLI 体积 & 外部库 | `16 MB` / 0 第三方动态库 / 0 `onig` | 零外部动态库 |
+| 静态卡片渲染耗时（SVG / 0 光栅 PDF / 2× PNG） | `0.5–8.5 ms` / `4.7–17.8 ms` / `42.9 ms` | `< 50 ms` |
+| 10s @ 30fps 1080p 300 帧渲染（PNG 序列 / WebM VP9 Alpha / ProRes 4444） | `0.26 s` / `2.21 s` / `4.01 s` | `< 5.0 s` |
+| `codecard_core.wasm` 浏览器引擎（199 语法） | `3.70 MiB` / 0 `'unsafe-eval'` | `< 4.0 MiB` |
+| Release `codecard-studio` 带活跃文件监听空闲功耗 | `0.0%` CPU / 0 `backdrop-filter` / 0 逐帧 IPC | `0.0%` CPU |
+| 已有 PDF 矢量叠图光栅数 | `0` `/Subtype /Image`（纯 `/Subtype /Form`） | `0` 光栅图 |
+
+---
+
+## 里程碑进度（`28/28` 全部达成）
+
+- **Stage 0**（技术选型 Spike、IR v0.1 规格与 Workspace 脚手架）✅
+- **Stage 1 `v0.1`**（Pure-Rust 核心引擎、13 项红→绿门禁、SVG/PNG/PDF/PPTX 导出与占位注入、CLI/MCP 与 AI Skill）✅
+- **Stage 2 `v0.2`**（`sequence` 分镜对齐、Token 级 Magic Move、矢量推镜头/打字机/聚光灯动效、SRT/TTS 绑定、`rayon` 并行透明视频与叠底合成）✅
+- **Stage 3 `v0.3`**（Dioxus 0.7 + `dioxus-shadcn` 桌面 Studio、60fps JS 视口零逐帧 IPC、macOS 纯 PNG 剪贴板、`codecard md` 管线与 `3.70 MiB` WASM Playground）✅
+- **Stage 4 `v0.4`**（`codecard from-file` / `--git <range>` 真实代码与 Git 历史提取、已有 PDF 留白纯矢量 Form XObject 叠图、多平台 Release 分发与开源首发材料）✅
 
 ## 文档与资源索引
 
@@ -69,6 +137,8 @@ cargo run --release -p codecard-studio -- fixtures/ppt-tokio-mutex.codecard.yaml
 - 系统架构与阶段规划：[docs/architecture-and-phases.md](docs/architecture-and-phases.md)
 - 开源 AI Agent Skill 与自动校验 Hook：[skills/codecard/SKILL.md](skills/codecard/SKILL.md)
 - 黄金样例集：[fixtures/](fixtures/)
+- 桌面 Studio 使用指南：[crates/codecard-studio/README.md](crates/codecard-studio/README.md)
+- 浏览器 WASM Playground：[examples/wasm-playground/](examples/wasm-playground/)
 - `dioxus-ui` 上游反哺台账：[docs/DIOXUS_UI_FEEDBACK.md](docs/DIOXUS_UI_FEEDBACK.md)
 - 任务进度看板：[TODOs.md](TODOs.md)
 
