@@ -19,7 +19,7 @@
 
 ## Stage 1: Pure-Rust 核心引擎 + PPT/PDF + CLI/MCP + AI Skill (v0.1)
 
-- [ ] **S1.1**: 实现 `codecard-core::ir` 强类型模型、YAML/JSON 无损编解码与 `schemars` Schema 导出 — 含精确 `line`/`column` + `Did you mean` 错误恢复、`overrides` 合并与孤立项检测，落地 `fixtures/` 4 份黄金样例往返测试
+- [x] **S1.1** *(DONE)*: 实现 `codecard-core::ir` 强类型模型、YAML/JSON 无损编解码与 `schemars` Schema 导出 — 含精确 `line`/`column` + `Did you mean` 错误恢复、`overrides` 合并与孤立项检测，落地 `fixtures/` 4 份黄金样例往返测试（落地 `diagnostics.rs`、`ir/mod.rs`、`ir/syntax.rs`，4 份黄金样例 YAML↔JSON 无损 `PartialEq` 往返通过，14/14 单测、`clippy -D warnings` 与双 `wasm32` 全绿）
 - [ ] **S1.2**: 实现 `codecard-core::{highlight, text, theme}` 高亮、字体与主题引擎 — 接入 `syntect (regex-fancy)` + `two-face` 150+ 语言与 ANSI 终端解析、内置 SIL OFL 1.1 字体、`BrowserClean`/`UsvgExact` 双模式排版，落地 5 套 WCAG-AA 暗/亮/印刷主题
 - [ ] **S1.3**: 实现语义锚点解析器、自适应可读性布局与标注气泡引擎 (`anchor` + `layout`) — 支持行号与 `match`/`range` 内容锚定、画布预设与可读字号缩放、长行折行与折叠、重点单行/多行着重提示、行内词级 Diff、`split` 双栏、终端输出坞与无碰撞标注气泡
   - 完整落地单行、连续多行、非连续多组重点行与行内 Token 强调：支持 `spotlight`（压暗非重点行 + 左竖条 + 色带）、`band`、`box`、`popout`（微放大浮出特写）、`context_lines` 上下文自动折叠及内联编号徽标 `①`/`②` 与提示标签无碰撞排布

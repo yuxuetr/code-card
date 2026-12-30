@@ -1,0 +1,1352 @@
+//! Strongly typed declarative Intermediate Representation (`IR v0.1`).
+//!
+//! Provides lossless YAML (`.codecard.yaml`) and JSON (`.codecard.json`) round-trip
+//! codecs, strict unknown-field rejection with `line`/`column` + `Did you mean` error
+//! diagnostics, `overrides` merging and orphan detection, and JSON Schema export.
+
+pub mod syntax;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+#[cfg(feature = "schema")]
+use schemars::{JsonSchema, Schema, schema_for};
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::diagnostics::{Diagnostic, DiagnosticCode, ValidationReport};
+use crate::{IR_VERSION, IrFormat, detect_ir_format, is_supported_ir_version};
+
+pub use syntax::{
+  damerau_levenshtein, extract_location_from_message, suggest_closest, syntax_error_diagnostic,
+  syntax_error_report,
+};
+
+/// Errors produced while parsing or serializing CodeCard IR documents.
+#[derive(Debug, Error)]
+pub enum IrError {
+  #[error("YAML parse error: {0}")]
+  YamlParse(String),
+  #[error("YAML serialize error: {0}")]
+  YamlSerialize(String),
+  #[error("JSON parse error: {0}")]
+  JsonParse(#[from] serde_json::Error),
+  #[error("Unsupported IR version '{0}'; expected '{IR_VERSION}'")]
+  UnsupportedVersion(String),
+}
+
+/// Top-level declarative CodeCard document (`docs/ir-spec-v0.1.md`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Document {
+  /// IR schema version. Canonical value is `"0.1"`.
+  pub version: String,
+  /// Document metadata, export slug, and accessibility fields.
+  pub meta: Meta,
+  /// Canvas preset, dimensions, readability floor, and wrapping policy.
+  #[serde(default)]
+  pub canvas: CanvasConfig,
+  /// Visual theme preset, chrome frame, shadow mode, and token overrides.
+  #[serde(default)]
+  pub theme: ThemeConfig,
+  /// Semantic card payload discriminated by `kind`.
+  pub card: Card,
+  /// Optional manual/Studio layout tweaks isolated from semantic card content.
+  #[serde(default, skip_serializing_if = "Overrides::is_empty")]
+  pub overrides: Overrides,
+}
+
+impl Document {
+  /// Parses a document from YAML (`.codecard.yaml` or `.codecard`).
+  pub fn from_yaml(input: &str) -> Result<Self, IrError> {
+    let doc: Self = serde_saphyr::from_str(input).map_err(|err| {
+      let rendered = err.to_string();
+      if let Some(loc) = err.location()
+        && loc.line() > 0
+        && extract_location_from_message(&rendered).0.is_none()
+      {
+        IrError::YamlParse(format!(
+          "{rendered} at line {}, column {}",
+          loc.line(),
+          loc.column().max(1)
+        ))
+      } else {
+        IrError::YamlParse(rendered)
+      }
+    })?;
+    doc.check_version()?;
+    Ok(doc)
+  }
+
+  /// Parses a document from JSON (`.codecard.json`).
+  pub fn from_json(input: &str) -> Result<Self, IrError> {
+    let doc: Self = serde_json::from_str(input)?;
+    doc.check_version()?;
+    Ok(doc)
+  }
+
+  /// Auto-detects JSON vs YAML input and parses a `Document`.
+  pub fn parse(input: &str) -> Result<Self, IrError> {
+    match detect_ir_format(input) {
+      IrFormat::Json => Self::from_json(input),
+      IrFormat::Yaml => Self::from_yaml(input),
+    }
+  }
+
+  /// Parses `input` and converts any parse/version error into a structured [`ValidationReport`].
+  pub fn parse_with_diagnostics(input: &str) -> Result<Self, ValidationReport> {
+    Self::parse(input).map_err(|err| syntax_error_report(input, &err))
+  }
+
+  /// Serializes this document to canonical YAML.
+  pub fn to_yaml(&self) -> Result<String, IrError> {
+    serde_saphyr::to_string(self).map_err(|err| IrError::YamlSerialize(err.to_string()))
+  }
+
+  /// Serializes this document to pretty-printed JSON.
+  pub fn to_json_pretty(&self) -> Result<String, IrError> {
+    Ok(serde_json::to_string_pretty(self)?)
+  }
+
+  /// Serializes this document to compact single-line JSON.
+  pub fn to_json_compact(&self) -> Result<String, IrError> {
+    Ok(serde_json::to_string(self)?)
+  }
+
+  /// Returns the JSON Schema for [`Document`] (`IR v0.1`).
+  #[cfg(feature = "schema")]
+  #[must_use]
+  pub fn json_schema() -> Schema {
+    schema_for!(Document)
+  }
+
+  /// Returns the pretty-printed JSON Schema string for [`Document`].
+  #[cfg(feature = "schema")]
+  pub fn json_schema_pretty() -> Result<String, IrError> {
+    Ok(serde_json::to_string_pretty(&Self::json_schema())?)
+  }
+
+  /// Returns explicit `meta.alt` or synthesizes an accessible description.
+  #[must_use]
+  pub fn effective_alt(&self) -> String {
+    if let Some(alt) = self.meta.alt.as_deref().filter(|s| !s.trim().is_empty()) {
+      return alt.to_string();
+    }
+    match &self.card {
+      Card::Single(c) => format!("{} ({} code card)", self.meta.title, c.language),
+      Card::Split(c) => format!(
+        "{} (split comparison: {} vs {})",
+        self.meta.title, c.left.label, c.right.label
+      ),
+      Card::Diff(c) => format!("{} ({} code diff)", self.meta.title, c.language),
+      Card::Sequence(c) => format!(
+        "{} ({}-step {} code sequence)",
+        self.meta.title,
+        c.steps.len(),
+        c.language
+      ),
+    }
+  }
+
+  /// Resolves active `overrides` against current annotation IDs and focus label keys,
+  /// returning active overrides plus `ORPHAN_OVERRIDE` warnings for stale entries.
+  #[must_use]
+  pub fn resolve_overrides(&self) -> ResolvedOverrides {
+    let valid_annotations = self.card.annotation_ids();
+    let valid_focus_keys = self.card.focus_label_keys();
+
+    let mut annotations = BTreeMap::new();
+    let mut focus_labels = BTreeMap::new();
+    let mut warnings = Vec::new();
+
+    for (key, ov) in &self.overrides.annotations {
+      if valid_annotations.contains(key) {
+        annotations.insert(key.clone(), ov.clone());
+      } else {
+        warnings.push(
+          Diagnostic::warning(
+            DiagnosticCode::OrphanOverride,
+            Some(format!("overrides.annotations.{key}")),
+            format!("Override targets annotation '{key}', which does not exist in `card`"),
+            Some("Run `codecard validate --fix` to remove stale override entries."),
+          )
+          .with_fixable(true),
+        );
+      }
+    }
+
+    for (key, ov) in &self.overrides.focus_labels {
+      if valid_focus_keys.contains(key) {
+        focus_labels.insert(key.clone(), ov.clone());
+      } else {
+        warnings.push(
+          Diagnostic::warning(
+            DiagnosticCode::OrphanOverride,
+            Some(format!("overrides.focus_labels.{key}")),
+            format!("Override targets focus label '{key}', which does not exist in `card`"),
+            Some("Run `codecard validate --fix` to remove stale override entries."),
+          )
+          .with_fixable(true),
+        );
+      }
+    }
+
+    ResolvedOverrides {
+      annotations,
+      focus_labels,
+      viewport: self.overrides.viewport.clone(),
+      warnings,
+    }
+  }
+
+  /// Merges incoming `overrides` into `self.overrides`, preserving unrelated entries,
+  /// and returns any resulting `ORPHAN_OVERRIDE` warnings.
+  pub fn merge_overrides(&mut self, incoming: Overrides) -> Vec<Diagnostic> {
+    for (id, ov) in incoming.annotations {
+      let entry = self.overrides.annotations.entry(id).or_default();
+      entry.dx += ov.dx;
+      entry.dy += ov.dy;
+      if ov.placement.is_some() {
+        entry.placement = ov.placement;
+      }
+    }
+    for (key, ov) in incoming.focus_labels {
+      let entry = self.overrides.focus_labels.entry(key).or_default();
+      entry.dx += ov.dx;
+      entry.dy += ov.dy;
+    }
+    if incoming.viewport.is_some() {
+      self.overrides.viewport = incoming.viewport;
+    }
+    self.resolve_overrides().warnings
+  }
+
+  /// Removes stale entries from `overrides.annotations` and `overrides.focus_labels`,
+  /// returning the removed dotted override paths.
+  pub fn prune_orphan_overrides(&mut self) -> Vec<String> {
+    let valid_annotations = self.card.annotation_ids();
+    let valid_focus_keys = self.card.focus_label_keys();
+    let mut removed = Vec::new();
+
+    self.overrides.annotations.retain(|key, _| {
+      let keep = valid_annotations.contains(key);
+      if !keep {
+        removed.push(format!("overrides.annotations.{key}"));
+      }
+      keep
+    });
+    self.overrides.focus_labels.retain(|key, _| {
+      let keep = valid_focus_keys.contains(key);
+      if !keep {
+        removed.push(format!("overrides.focus_labels.{key}"));
+      }
+      keep
+    });
+
+    removed
+  }
+
+  fn check_version(&self) -> Result<(), IrError> {
+    if is_supported_ir_version(&self.version) {
+      Ok(())
+    } else {
+      Err(IrError::UnsupportedVersion(self.version.clone()))
+    }
+  }
+}
+
+/// Document metadata, export filename slug, accessibility description, and forbidden terms.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Meta {
+  #[serde(default = "default_slug")]
+  pub slug: String,
+  pub title: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub subtitle: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub caption: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub alt: Option<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub forbidden: Vec<String>,
+}
+
+/// Target canvas size presets for PPT, PDF, video, and documentation deliverables.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub enum CanvasPreset {
+  #[default]
+  #[serde(rename = "auto")]
+  Auto,
+  #[serde(rename = "ppt-16x9")]
+  Ppt16x9,
+  #[serde(rename = "ppt-half")]
+  PptHalf,
+  #[serde(rename = "video-16x9")]
+  Video16x9,
+  #[serde(rename = "video-9x16")]
+  Video9x16,
+  #[serde(rename = "square")]
+  Square,
+  #[serde(rename = "a4-print")]
+  A4Print,
+}
+
+impl CanvasPreset {
+  /// Default logical `(width, height)` in px (`None` means content-driven auto sizing).
+  #[must_use]
+  pub const fn default_dimensions(self) -> (Option<u32>, Option<u32>) {
+    match self {
+      Self::Auto => (None, None),
+      Self::Ppt16x9 => (Some(1280), Some(720)),
+      Self::PptHalf => (Some(640), Some(720)),
+      Self::Video16x9 => (Some(1920), Some(1080)),
+      Self::Video9x16 => (Some(1080), Some(1920)),
+      Self::Square => (Some(1080), Some(1080)),
+      Self::A4Print => (Some(794), None),
+    }
+  }
+
+  /// Recommended minimum readable font size (px) when `canvas.min_font_size` is omitted.
+  #[must_use]
+  pub const fn recommended_min_font_size(self) -> f32 {
+    match self {
+      Self::Auto => 14.0,
+      Self::Ppt16x9 => 16.0,
+      Self::PptHalf => 15.0,
+      Self::Video16x9 => 20.0,
+      Self::Video9x16 => 22.0,
+      Self::Square => 18.0,
+      Self::A4Print => 11.5,
+    }
+  }
+
+  /// Recommended visible code line cap before emitting `EXCESSIVE_DENSITY` warning.
+  #[must_use]
+  pub const fn recommended_max_lines(self) -> Option<usize> {
+    match self {
+      Self::Ppt16x9 | Self::PptHalf => Some(22),
+      Self::Video16x9 => Some(20),
+      Self::Video9x16 => Some(18),
+      Self::Square => Some(24),
+      Self::Auto | Self::A4Print => None,
+    }
+  }
+}
+
+/// Long-line wrapping policy.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum WrapMode {
+  None,
+  #[default]
+  Auto,
+  Hard,
+}
+
+/// Canvas geometry, transparency, font readability floor, and wrapping settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CanvasConfig {
+  #[serde(default)]
+  pub preset: CanvasPreset,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub width: Option<u32>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub height: Option<u32>,
+  #[serde(default = "default_padding")]
+  pub padding: u32,
+  #[serde(default = "default_true")]
+  pub transparent: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub font_size: Option<f32>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub min_font_size: Option<f32>,
+  #[serde(default)]
+  pub wrap: WrapMode,
+  #[serde(default = "default_tab_size")]
+  pub tab_size: u8,
+}
+
+impl Default for CanvasConfig {
+  fn default() -> Self {
+    Self {
+      preset: CanvasPreset::Auto,
+      width: None,
+      height: None,
+      padding: default_padding(),
+      transparent: true,
+      font_size: None,
+      min_font_size: None,
+      wrap: WrapMode::Auto,
+      tab_size: default_tab_size(),
+    }
+  }
+}
+
+impl CanvasConfig {
+  /// Returns the active minimum readable font size floor (explicit override or preset default).
+  #[must_use]
+  pub fn effective_min_font_size(&self) -> f32 {
+    self
+      .min_font_size
+      .unwrap_or_else(|| self.preset.recommended_min_font_size())
+  }
+}
+
+/// Built-in WCAG-AA color theme presets.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum ThemePreset {
+  #[default]
+  TokyoNight,
+  CatppuccinMocha,
+  GithubDark,
+  GithubLight,
+  AcademicPrint,
+}
+
+impl ThemePreset {
+  /// Returns `true` for light/print themes that require higher dimmed-line opacity floors.
+  #[must_use]
+  pub const fn is_light(self) -> bool {
+    matches!(self, Self::GithubLight | Self::AcademicPrint)
+  }
+
+  /// Default dimmed-line opacity when `focus.dim_opacity` is omitted.
+  #[must_use]
+  pub const fn default_dim_opacity(self) -> f32 {
+    match self {
+      Self::TokyoNight => 0.38,
+      Self::CatppuccinMocha | Self::GithubDark => 0.40,
+      Self::GithubLight => 0.58,
+      Self::AcademicPrint => 0.62,
+    }
+  }
+}
+
+/// Window header chrome style around the code card.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum ChromeStyle {
+  #[default]
+  Macos,
+  Minimal,
+  Terminal,
+  None,
+}
+
+/// Card elevation shadow strategy (`layered` is pure-vector PDF-safe default).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum ShadowStyle {
+  #[default]
+  Layered,
+  Blur,
+  None,
+}
+
+/// Theme configuration and whitelisted color token overrides.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ThemeConfig {
+  #[serde(default)]
+  pub preset: ThemePreset,
+  #[serde(default)]
+  pub chrome: ChromeStyle,
+  #[serde(default)]
+  pub shadow: ShadowStyle,
+  #[serde(default = "default_true")]
+  pub line_numbers: bool,
+  #[serde(default = "default_true")]
+  pub ligatures: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub font_family: Option<String>,
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+  pub tokens: BTreeMap<String, String>,
+}
+
+impl Default for ThemeConfig {
+  fn default() -> Self {
+    Self {
+      preset: ThemePreset::TokyoNight,
+      chrome: ChromeStyle::Macos,
+      shadow: ShadowStyle::Layered,
+      line_numbers: true,
+      ligatures: true,
+      font_family: None,
+      tokens: BTreeMap::new(),
+    }
+  }
+}
+
+/// Semantic accent tone shared across focus bands, badges, split headers, and annotations.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum Tone {
+  #[default]
+  Accent,
+  Info,
+  Warning,
+  Danger,
+  Success,
+}
+
+/// Semantic content range anchor (`start_match` to `end_match`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AnchorRange {
+  pub start_match: String,
+  pub end_match: String,
+  #[serde(
+    default = "default_occurrence",
+    skip_serializing_if = "is_default_occurrence"
+  )]
+  pub start_occurrence: usize,
+  #[serde(
+    default = "default_occurrence",
+    skip_serializing_if = "is_default_occurrence"
+  )]
+  pub end_occurrence: usize,
+}
+
+/// Line-number or content-substring anchor that eliminates AI line-counting drift.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(untagged, deny_unknown_fields)]
+pub enum Anchor {
+  /// Single 1-based display line number (offset by `line_start`).
+  Line { line: u32 },
+  /// Inclusive `[start, end]` 1-based display line interval.
+  Lines { lines: [u32; 2] },
+  /// Content substring match (`occurrence` is 1-based, defaults to `1`).
+  Match {
+    #[serde(rename = "match")]
+    pattern: String,
+    #[serde(
+      default = "default_occurrence",
+      skip_serializing_if = "is_default_occurrence"
+    )]
+    occurrence: usize,
+  },
+  /// Content range spanning from `start_match` line to `end_match` line.
+  Range { range: AnchorRange },
+}
+
+/// Visual emphasis mode for highlighted single/multi/disjoint code lines.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum FocusMode {
+  #[default]
+  Spotlight,
+  Band,
+  Box,
+  Popout,
+}
+
+/// One emphasized line or line-group inside a [`FocusSpec`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct FocusItem {
+  pub target: Anchor,
+  #[serde(default)]
+  pub tone: Tone,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub badge: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub label: Option<String>,
+}
+
+/// Line-level emphasis specification supporting single, contiguous, and disjoint groups.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct FocusSpec {
+  #[serde(default)]
+  pub mode: FocusMode,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub dim_opacity: Option<f32>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub context_lines: Option<u16>,
+  pub items: Vec<FocusItem>,
+}
+
+/// Manual line-level diff marker kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum DiffMarkKind {
+  Added,
+  Removed,
+  Modified,
+}
+
+/// Explicit line-level diff marker attached to a `single`, `split`, or `sequence` step.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct DiffMark {
+  pub target: Anchor,
+  pub kind: DiffMarkKind,
+}
+
+/// Explicit collapsed line block with optional custom summary label.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct FoldRange {
+  pub target: Anchor,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub label: Option<String>,
+}
+
+/// Placement policy for inline token annotations.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum AnnotationPlacement {
+  #[default]
+  Auto,
+  Below,
+  Right,
+}
+
+/// Inline token-level annotation callout.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Annotation {
+  pub id: String,
+  pub target: Anchor,
+  #[serde(default)]
+  pub tone: Tone,
+  pub label: String,
+  #[serde(default)]
+  pub placement: AnnotationPlacement,
+}
+
+/// Optional bottom terminal output dock attached to a card or sequence step.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct TerminalDock {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub command: Option<String>,
+  pub output: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub exit_code: Option<i32>,
+  #[serde(default = "default_true")]
+  pub ansi: bool,
+}
+
+/// Semantic card payload discriminated by `kind`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Card {
+  Single(SingleCard),
+  Split(Box<SplitCard>),
+  Diff(DiffCard),
+  Sequence(SequenceCard),
+}
+
+impl Card {
+  /// Returns the canonical snake_case card kind name.
+  #[must_use]
+  pub const fn kind_str(&self) -> &'static str {
+    match self {
+      Self::Single(_) => "single",
+      Self::Split(_) => "split",
+      Self::Diff(_) => "diff",
+      Self::Sequence(_) => "sequence",
+    }
+  }
+
+  /// Collects all valid annotation IDs across this card.
+  #[must_use]
+  pub fn annotation_ids(&self) -> BTreeSet<String> {
+    let mut ids = BTreeSet::new();
+    match self {
+      Self::Single(c) => {
+        for ann in &c.annotations {
+          ids.insert(ann.id.clone());
+        }
+      }
+      Self::Split(c) => {
+        for ann in &c.left.annotations {
+          ids.insert(ann.id.clone());
+        }
+        for ann in &c.right.annotations {
+          ids.insert(ann.id.clone());
+        }
+      }
+      Self::Diff(c) => {
+        for ann in &c.annotations {
+          ids.insert(ann.id.clone());
+        }
+      }
+      Self::Sequence(c) => {
+        for step in &c.steps {
+          for ann in &step.annotations {
+            ids.insert(ann.id.clone());
+          }
+        }
+      }
+    }
+    ids
+  }
+
+  /// Collects all valid `overrides.focus_labels` keys across this card.
+  ///
+  /// Accepts each focus item's `badge` (if present), `"item:<index>"`, and scoped
+  /// keys (`"left:<key>"` / `"right:<key>"` for split; `"<step_id>:<key>"` for sequence).
+  #[must_use]
+  pub fn focus_label_keys(&self) -> BTreeSet<String> {
+    let mut keys = BTreeSet::new();
+    match self {
+      Self::Single(c) => collect_focus_keys(c.focus.as_ref(), None, &mut keys),
+      Self::Split(c) => {
+        collect_focus_keys(c.left.focus.as_ref(), Some("left"), &mut keys);
+        collect_focus_keys(c.right.focus.as_ref(), Some("right"), &mut keys);
+      }
+      Self::Diff(c) => collect_focus_keys(c.focus.as_ref(), None, &mut keys),
+      Self::Sequence(c) => {
+        for step in &c.steps {
+          collect_focus_keys(step.focus.as_ref(), Some(&step.id), &mut keys);
+        }
+      }
+    }
+    keys
+  }
+}
+
+fn collect_focus_keys(focus: Option<&FocusSpec>, scope: Option<&str>, out: &mut BTreeSet<String>) {
+  let Some(spec) = focus else {
+    return;
+  };
+  for (idx, item) in spec.items.iter().enumerate() {
+    let index_key = format!("item:{idx}");
+    out.insert(index_key.clone());
+    if let Some(prefix) = scope {
+      out.insert(format!("{prefix}:{index_key}"));
+    }
+    if let Some(badge) = item.badge.as_deref().filter(|b| !b.is_empty()) {
+      out.insert(badge.to_string());
+      if let Some(prefix) = scope {
+        out.insert(format!("{prefix}:{badge}"));
+      }
+    }
+  }
+}
+
+/// Single code card (`kind: "single"`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SingleCard {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub filename: Option<String>,
+  pub language: String,
+  #[serde(default = "default_line_start")]
+  pub line_start: u32,
+  pub code: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub focus: Option<FocusSpec>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub diff: Vec<DiffMark>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub fold: Vec<FoldRange>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub annotations: Vec<Annotation>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub terminal: Option<TerminalDock>,
+}
+
+/// Direction of a two-pane `split` card.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum SplitLayout {
+  #[default]
+  Horizontal,
+  Vertical,
+}
+
+/// One pane inside a [`SplitCard`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CodePane {
+  pub label: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub tone: Option<Tone>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub filename: Option<String>,
+  pub language: String,
+  #[serde(default = "default_line_start")]
+  pub line_start: u32,
+  pub code: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub focus: Option<FocusSpec>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub diff: Vec<DiffMark>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub fold: Vec<FoldRange>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub annotations: Vec<Annotation>,
+}
+
+/// Two-pane comparison card (`kind: "split"`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SplitCard {
+  #[serde(default)]
+  pub layout: SplitLayout,
+  #[serde(default = "default_split_ratio")]
+  pub ratio: f32,
+  pub left: CodePane,
+  pub right: CodePane,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub terminal: Option<TerminalDock>,
+}
+
+/// Visual presentation of a semantic diff card.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum DiffView {
+  Unified,
+  #[default]
+  WordInline,
+}
+
+/// Semantic Myers line + intraline word diff card (`kind: "diff"`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct DiffCard {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub filename: Option<String>,
+  pub language: String,
+  #[serde(default = "default_line_start")]
+  pub line_start: u32,
+  #[serde(default)]
+  pub view: DiffView,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub before: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub after: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub patch: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub focus: Option<FocusSpec>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub annotations: Vec<Annotation>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub terminal: Option<TerminalDock>,
+}
+
+/// Transition animation kind between two sequence steps.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum TransitionKind {
+  #[default]
+  MagicMove,
+  Fade,
+  Typewriter,
+  Cut,
+}
+
+/// Camera framing behavior during a sequence step.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum CameraMode {
+  #[default]
+  Fit,
+  FocusZoom,
+}
+
+/// Optional camera directive for a sequence step.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CameraSpec {
+  #[serde(default)]
+  pub mode: CameraMode,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub zoom: Option<f32>,
+}
+
+/// One narrative step in a multi-step [`SequenceCard`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SequenceStep {
+  pub id: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub title: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub at: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub duration_ms: Option<u32>,
+  #[serde(default)]
+  pub transition: TransitionKind,
+  #[serde(default = "default_transition_ms")]
+  pub transition_ms: u32,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub camera: Option<CameraSpec>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub code: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub filename: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub focus: Option<FocusSpec>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub diff: Vec<DiffMark>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub fold: Vec<FoldRange>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub annotations: Vec<Annotation>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub terminal: Option<TerminalDock>,
+}
+
+/// Multi-step storyboard card powering progressive PPTX slides and transparent videos.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SequenceCard {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub filename: Option<String>,
+  pub language: String,
+  #[serde(default = "default_line_start")]
+  pub line_start: u32,
+  #[serde(default = "default_fps")]
+  pub fps: u16,
+  pub steps: Vec<SequenceStep>,
+}
+
+impl SequenceCard {
+  /// Resolves the effective code string for `step_index`, inheriting from the nearest
+  /// preceding step when `step.code` is `None`.
+  #[must_use]
+  pub fn resolved_code(&self, step_index: usize) -> Option<&str> {
+    if step_index >= self.steps.len() {
+      return None;
+    }
+    for idx in (0..=step_index).rev() {
+      if let Some(code) = self.steps[idx].code.as_deref() {
+        return Some(code);
+      }
+    }
+    None
+  }
+
+  /// Resolves the effective filename for `step_index`, falling back to `self.filename`.
+  #[must_use]
+  pub fn resolved_filename(&self, step_index: usize) -> Option<&str> {
+    if step_index >= self.steps.len() {
+      return None;
+    }
+    for idx in (0..=step_index).rev() {
+      if let Some(name) = self.steps[idx].filename.as_deref() {
+        return Some(name);
+      }
+    }
+    self.filename.as_deref()
+  }
+}
+
+/// Relative offset override for a focus label.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct OffsetOverride {
+  #[serde(default)]
+  pub dx: f32,
+  #[serde(default)]
+  pub dy: f32,
+}
+
+/// Relative offset and optional placement override for an inline annotation callout.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AnnotationOverride {
+  #[serde(default)]
+  pub dx: f32,
+  #[serde(default)]
+  pub dy: f32,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub placement: Option<AnnotationPlacement>,
+}
+
+/// Desktop Studio viewport state (ignored during CLI/MCP export).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ViewportOverride {
+  #[serde(default = "default_zoom")]
+  pub zoom: f32,
+  #[serde(default)]
+  pub pan_x: f32,
+  #[serde(default)]
+  pub pan_y: f32,
+}
+
+impl Default for ViewportOverride {
+  fn default() -> Self {
+    Self {
+      zoom: default_zoom(),
+      pan_x: 0.0,
+      pan_y: 0.0,
+    }
+  }
+}
+
+/// Optional manual adjustment layer decoupled from semantic card declarations.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Overrides {
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+  pub annotations: BTreeMap<String, AnnotationOverride>,
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+  pub focus_labels: BTreeMap<String, OffsetOverride>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub viewport: Option<ViewportOverride>,
+}
+
+impl Overrides {
+  /// Returns `true` when no annotation, focus-label, or viewport overrides are present.
+  #[must_use]
+  pub fn is_empty(&self) -> bool {
+    self.annotations.is_empty() && self.focus_labels.is_empty() && self.viewport.is_none()
+  }
+}
+
+/// Active overrides resolved against the current `card`, plus `ORPHAN_OVERRIDE` warnings.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedOverrides {
+  pub annotations: BTreeMap<String, AnnotationOverride>,
+  pub focus_labels: BTreeMap<String, OffsetOverride>,
+  pub viewport: Option<ViewportOverride>,
+  pub warnings: Vec<Diagnostic>,
+}
+
+fn default_slug() -> String {
+  "code-card".to_string()
+}
+
+const fn default_padding() -> u32 {
+  32
+}
+
+const fn default_true() -> bool {
+  true
+}
+
+const fn default_tab_size() -> u8 {
+  2
+}
+
+const fn default_occurrence() -> usize {
+  1
+}
+
+const fn is_default_occurrence(value: &usize) -> bool {
+  *value == 1
+}
+
+const fn default_line_start() -> u32 {
+  1
+}
+
+const fn default_split_ratio() -> f32 {
+  0.5
+}
+
+const fn default_transition_ms() -> u32 {
+  650
+}
+
+const fn default_fps() -> u16 {
+  30
+}
+
+const fn default_zoom() -> f32 {
+  1.0
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::diagnostics::DiagnosticSeverity;
+
+  const FIXTURE_PPT: &str = include_str!("../../../../fixtures/ppt-tokio-mutex.codecard.yaml");
+  const FIXTURE_PDF: &str = include_str!("../../../../fixtures/pdf-lock-comparison.codecard.yaml");
+  const FIXTURE_DIFF: &str =
+    include_str!("../../../../fixtures/diff-auth-constant-time.codecard.yaml");
+  const FIXTURE_VIDEO: &str =
+    include_str!("../../../../fixtures/video-auth-refactor.codecard.json");
+
+  #[test]
+  fn all_four_golden_fixtures_round_trip_losslessly_across_yaml_and_json() {
+    let cases = [
+      ("ppt", FIXTURE_PPT, "single"),
+      ("pdf", FIXTURE_PDF, "split"),
+      ("diff", FIXTURE_DIFF, "diff"),
+      ("video", FIXTURE_VIDEO, "sequence"),
+    ];
+
+    for (name, raw, expected_kind) in cases {
+      let doc = Document::parse(raw).unwrap_or_else(|e| panic!("failed to parse {name}: {e}"));
+      assert_eq!(doc.version, IR_VERSION);
+      assert_eq!(doc.card.kind_str(), expected_kind);
+
+      let json = doc
+        .to_json_pretty()
+        .unwrap_or_else(|e| panic!("json serialize failed for {name}: {e}"));
+      let from_json = Document::from_json(&json)
+        .unwrap_or_else(|e| panic!("json reparse failed for {name}: {e}"));
+      assert_eq!(from_json, doc, "{name} JSON round-trip mismatch");
+
+      let yaml = doc
+        .to_yaml()
+        .unwrap_or_else(|e| panic!("yaml serialize failed for {name}: {e}"));
+      let from_yaml = Document::from_yaml(&yaml)
+        .unwrap_or_else(|e| panic!("yaml reparse failed for {name}: {e}"));
+      assert_eq!(from_yaml, doc, "{name} YAML round-trip mismatch");
+    }
+  }
+
+  #[test]
+  fn sequence_fixture_inherits_code_when_step_omits_code() {
+    let doc = Document::parse(FIXTURE_VIDEO).expect("parse video fixture");
+    let Card::Sequence(seq) = &doc.card else {
+      panic!("expected sequence card");
+    };
+    assert_eq!(seq.steps.len(), 3);
+    assert!(seq.steps[2].code.is_none());
+    let step2_code = seq.resolved_code(2).expect("step 2 inherits step 1 code");
+    assert!(step2_code.contains("ConstantTimeEq"));
+    assert_eq!(seq.resolved_filename(2), Some("src/auth.rs"));
+  }
+
+  #[test]
+  fn unknown_field_in_yaml_reports_line_column_and_did_you_mean() {
+    let bad_yaml = r#"version: "0.1"
+meta:
+  title: "Test"
+card:
+  kind: "single"
+  lang: "rust"
+  code: "fn main() {}"
+"#;
+    let report = Document::parse_with_diagnostics(bad_yaml).expect_err("must reject unknown field");
+    assert!(!report.ok);
+    assert_eq!(report.error_count, 1);
+    let diag = &report.diagnostics[0];
+    assert_eq!(diag.code, DiagnosticCode::IrSchemaError);
+    assert_eq!(diag.severity, DiagnosticSeverity::Error);
+    assert!(
+      diag.line.is_some(),
+      "expected 1-based line number: {diag:?}"
+    );
+    let suggestion = diag.suggestion.as_deref().unwrap_or("");
+    assert!(
+      suggestion.contains("Did you mean \"language\""),
+      "expected Did you mean 'language', got: {suggestion}"
+    );
+  }
+
+  #[test]
+  fn unknown_field_in_json_reports_line_column_and_typo_suggestion() {
+    let bad_json = r#"{
+  "version": "0.1",
+  "meta": { "title": "Typo" },
+  "theme": { "presst": "tokyo-night" },
+  "card": { "kind": "single", "language": "rust", "code": "fn a() {}" }
+}"#;
+    let report = Document::parse_with_diagnostics(bad_json).expect_err("must reject typo");
+    let diag = &report.diagnostics[0];
+    assert_eq!(diag.code, DiagnosticCode::IrSchemaError);
+    assert_eq!(diag.line, Some(4));
+    assert!(diag.column.is_some());
+    assert!(
+      diag
+        .suggestion
+        .as_deref()
+        .unwrap_or("")
+        .contains("Did you mean \"preset\""),
+      "got {:?}",
+      diag.suggestion
+    );
+  }
+
+  #[test]
+  fn invalid_anchor_reports_helpful_four_form_suggestion() {
+    let bad = r#"version: "0.1"
+meta:
+  title: "Bad Anchor"
+card:
+  kind: "single"
+  language: "rust"
+  code: "fn main() {}"
+  focus:
+    items:
+      - target:
+          line_num: 1
+"#;
+    let report = Document::parse_with_diagnostics(bad).expect_err("must reject bad anchor");
+    let suggestion = report.diagnostics[0].suggestion.as_deref().unwrap_or("");
+    assert!(
+      suggestion.contains("start_match"),
+      "expected Anchor guidance, got: {suggestion}"
+    );
+  }
+
+  #[test]
+  fn unsupported_version_returns_ir_schema_error() {
+    let bad = r#"version: "9.9"
+meta:
+  title: "Future"
+card:
+  kind: "single"
+  language: "rust"
+  code: "fn main() {}"
+"#;
+    let report = Document::parse_with_diagnostics(bad).expect_err("must reject version 9.9");
+    assert_eq!(report.diagnostics[0].code, DiagnosticCode::IrSchemaError);
+    assert_eq!(report.diagnostics[0].path.as_deref(), Some("version"));
+  }
+
+  #[test]
+  fn overrides_merge_detect_orphans_and_prune_safely() {
+    let mut doc = Document::parse(FIXTURE_PPT).expect("parse ppt fixture");
+    let mut incoming = Overrides::default();
+    incoming.annotations.insert(
+      "snapshot_copy".to_string(),
+      AnnotationOverride {
+        dx: 10.0,
+        dy: -4.0,
+        placement: Some(AnnotationPlacement::Right),
+      },
+    );
+    incoming.annotations.insert(
+      "deleted_ann".to_string(),
+      AnnotationOverride {
+        dx: 2.0,
+        dy: 3.0,
+        placement: None,
+      },
+    );
+    incoming
+      .focus_labels
+      .insert("1".to_string(), OffsetOverride { dx: 0.0, dy: 6.0 });
+    incoming.focus_labels.insert(
+      "ghost_badge".to_string(),
+      OffsetOverride { dx: 1.0, dy: 1.0 },
+    );
+
+    let warnings = doc.merge_overrides(incoming);
+    assert_eq!(warnings.len(), 2);
+    assert!(
+      warnings
+        .iter()
+        .all(|w| w.code == DiagnosticCode::OrphanOverride && w.fixable)
+    );
+
+    // Merging a second delta accumulates offsets on valid keys without clobbering.
+    let mut delta = Overrides::default();
+    delta.annotations.insert(
+      "snapshot_copy".to_string(),
+      AnnotationOverride {
+        dx: 5.0,
+        dy: 1.0,
+        placement: None,
+      },
+    );
+    let _ = doc.merge_overrides(delta);
+    let active = doc.resolve_overrides();
+    let ann = active
+      .annotations
+      .get("snapshot_copy")
+      .expect("active annotation");
+    assert_eq!(ann.dx, 15.0);
+    assert_eq!(ann.dy, -3.0);
+    assert_eq!(ann.placement, Some(AnnotationPlacement::Right));
+    assert!(active.focus_labels.contains_key("1"));
+
+    // Pruning deletes only stale entries and preserves valid ones.
+    let removed = doc.prune_orphan_overrides();
+    assert_eq!(
+      removed,
+      vec![
+        "overrides.annotations.deleted_ann".to_string(),
+        "overrides.focus_labels.ghost_badge".to_string()
+      ]
+    );
+    assert!(doc.resolve_overrides().warnings.is_empty());
+    assert!(doc.overrides.annotations.contains_key("snapshot_copy"));
+    assert!(doc.overrides.focus_labels.contains_key("1"));
+  }
+
+  #[test]
+  fn invalid_enum_variant_suggests_closest_option() {
+    let bad = r#"version: "0.1"
+meta:
+  title: "Mode typo"
+card:
+  kind: "single"
+  language: "rust"
+  code: "fn main() {}"
+  focus:
+    mode: "spotligh"
+    items:
+      - target: { line: 1 }
+"#;
+    let report = Document::parse_with_diagnostics(bad).expect_err("must reject bad focus mode");
+    let diag = &report.diagnostics[0];
+    assert_eq!(diag.code, DiagnosticCode::IrSchemaError);
+    assert!(
+      diag
+        .suggestion
+        .as_deref()
+        .unwrap_or("")
+        .contains("Did you mean \"spotlight\""),
+      "got: {:?}",
+      diag.suggestion
+    );
+  }
+
+  #[cfg(feature = "schema")]
+  #[test]
+  fn document_json_schema_exports_cleanly() {
+    let schema_json = Document::json_schema_pretty().expect("generate IR schema");
+    let parsed: serde_json::Value = serde_json::from_str(&schema_json).expect("valid JSON schema");
+    assert!(parsed["properties"]["version"].is_object());
+    assert!(parsed["properties"]["meta"].is_object());
+    assert!(parsed["properties"]["canvas"].is_object());
+    assert!(parsed["properties"]["theme"].is_object());
+    assert!(parsed["properties"]["card"].is_object());
+    assert!(schema_json.contains("ppt-16x9"));
+    assert!(schema_json.contains("video-16x9"));
+    assert!(schema_json.contains("a4-print"));
+  }
+}
