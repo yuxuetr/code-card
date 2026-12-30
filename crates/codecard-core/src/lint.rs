@@ -1,0 +1,1384 @@
+//! Deterministic readability, semantic, accessibility, and visual quality gates (`lint`)
+//! plus safe, lossless `--fix` auto-remediation.
+//!
+//! Covers all 13 standard diagnostic codes defined in `docs/ir-spec-v0.1.md`, with
+//! red -> green reverse-verification tests for every single rule.
+
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+
+use crate::diagnostics::{Diagnostic, DiagnosticCode, ValidationReport};
+use crate::highlight::{is_supported_language, suggest_language};
+use crate::ir::{AnnotationPlacement, Card, Document, FocusSpec, TerminalDock, Tone, WrapMode};
+use crate::layout::{CardLayout, build_diff_rows, layout_document_step};
+use crate::text::{TextEngine, TextRenderMode};
+use crate::theme::ResolvedTheme;
+
+/// Description of one safe, lossless mutation performed by [`fix_document`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FixAction {
+  pub code: DiagnosticCode,
+  pub path: String,
+  pub description: String,
+}
+
+/// Output of [`fix_document`]: applied actions and post-fix [`ValidationReport`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FixResult {
+  pub actions: Vec<FixAction>,
+  pub report: ValidationReport,
+}
+
+/// Parses a timeline timestamp (`"MM:SS.mmm"` or `"HH:MM:SS.mmm"` or `"MM:SS"`) into milliseconds.
+#[must_use]
+pub fn parse_timestamp_ms(raw: &str) -> Option<u64> {
+  let trimmed = raw.trim();
+  if trimmed.is_empty() {
+    return None;
+  }
+  let parts: Vec<&str> = trimmed.split(':').collect();
+  let (hours, minutes, sec_part) = match parts.as_slice() {
+    [m, s] => (0u64, m.parse::<u64>().ok()?, *s),
+    [h, m, s] => (h.parse::<u64>().ok()?, m.parse::<u64>().ok()?, *s),
+    _ => return None,
+  };
+  if minutes >= 60 {
+    return None;
+  }
+  let (secs, millis) = match sec_part
+    .split_once('.')
+    .or_else(|| sec_part.split_once(','))
+  {
+    Some((s, ms)) => {
+      if ms.is_empty() || ms.len() > 3 || !ms.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+      }
+      let secs_val = s.parse::<u64>().ok()?;
+      let mut padded = ms.to_string();
+      while padded.len() < 3 {
+        padded.push('0');
+      }
+      (secs_val, padded.parse::<u64>().ok()?)
+    }
+    None => (sec_part.parse::<u64>().ok()?, 0u64),
+  };
+  if secs >= 60 {
+    return None;
+  }
+  Some(((hours * 60 + minutes) * 60 + secs) * 1000 + millis)
+}
+
+/// Parses raw YAML/JSON IR source and runs all deterministic lint gates.
+#[must_use]
+pub fn validate_source(source: &str, text_engine: &mut TextEngine) -> ValidationReport {
+  match Document::parse_with_diagnostics(source) {
+    Ok(doc) => validate_document(&doc, text_engine),
+    Err(report) => report,
+  }
+}
+
+/// Runs all 13 deterministic quality gates on a parsed [`Document`].
+#[must_use]
+pub fn validate_document(doc: &Document, text_engine: &mut TextEngine) -> ValidationReport {
+  let mut diagnostics = Vec::new();
+
+  // 1. Schema value-range checks (`IR_SCHEMA_ERROR`).
+  check_schema_ranges(doc, &mut diagnostics);
+
+  // 2. Language checks (`UNSUPPORTED_LANGUAGE`).
+  check_languages(doc, &mut diagnostics);
+
+  // 3. Empty code / diff mutual-exclusion checks (`EMPTY_CODE`).
+  check_empty_code(doc, &mut diagnostics);
+
+  // 4. Forbidden term checks (`FORBIDDEN_TERM`).
+  check_forbidden_terms(doc, &mut diagnostics);
+
+  // 5. Sequence timeline checks (`INVALID_TIMELINE`).
+  check_timeline(doc, &mut diagnostics);
+
+  // 6. Orphan overrides (`ORPHAN_OVERRIDE`).
+  diagnostics.extend(doc.resolve_overrides().warnings);
+
+  // 7. Theme resolution + layout-driven checks (anchors, overflow, font floor,
+  //    density, missing glyphs, annotation collisions, WCAG-AA contrast).
+  let resolved_theme = match ResolvedTheme::resolve(&doc.theme) {
+    Ok(t) => t,
+    Err(err) => {
+      diagnostics.push(Diagnostic::error(
+        DiagnosticCode::IrSchemaError,
+        Some("theme.tokens"),
+        err.to_string(),
+        Some("Use a whitelisted theme token key with a `#RRGGBB` hex value."),
+      ));
+      return ValidationReport::from_diagnostics(diagnostics);
+    }
+  };
+
+  let step_count = match &doc.card {
+    Card::Sequence(seq) => seq.steps.len().max(1),
+    _ => 1,
+  };
+  let mut layouts = Vec::new();
+  for step_idx in 0..step_count {
+    if let Card::Sequence(seq) = &doc.card
+      && seq.steps.is_empty()
+    {
+      break;
+    }
+    if let Ok(layout) = layout_document_step(doc, step_idx, text_engine, TextRenderMode::UsvgExact)
+    {
+      collect_layout_diagnostics(doc, &layout, step_idx, step_count > 1, &mut diagnostics);
+      layouts.push(layout);
+    }
+  }
+
+  check_contrast(&resolved_theme, &layouts, &mut diagnostics);
+
+  ValidationReport::from_diagnostics(diagnostics)
+}
+
+/// Applies safe, lossless automatic fixes (`ORPHAN_OVERRIDE`, `LINE_OVERFLOW`,
+/// `ANNOTATION_COLLISION`) and re-validates `doc`.
+pub fn fix_document(doc: &mut Document, text_engine: &mut TextEngine) -> FixResult {
+  let mut actions = Vec::new();
+
+  // Fix 1: Prune orphan overrides.
+  let removed = doc.prune_orphan_overrides();
+  for key_path in removed {
+    actions.push(FixAction {
+      code: DiagnosticCode::OrphanOverride,
+      path: key_path.clone(),
+      description: format!("Removed stale override `{key_path}`"),
+    });
+  }
+
+  // Run initial check to see if overflow or annotation collisions are present.
+  let initial = validate_document(doc, text_engine);
+
+  // Fix 2: Resolve `LINE_OVERFLOW` by enabling `canvas.wrap: auto`.
+  if initial
+    .diagnostics
+    .iter()
+    .any(|d| d.code == DiagnosticCode::LineOverflow)
+    && doc.canvas.wrap == WrapMode::None
+  {
+    doc.canvas.wrap = WrapMode::Auto;
+    actions.push(FixAction {
+      code: DiagnosticCode::LineOverflow,
+      path: "canvas.wrap".to_string(),
+      description: "Switched `canvas.wrap` from `none` to `auto` to prevent line overflow"
+        .to_string(),
+    });
+  }
+
+  // Fix 3: Resolve `ANNOTATION_COLLISION` by switching colliding annotations to `below`
+  // and clearing colliding manual override offsets.
+  if initial
+    .diagnostics
+    .iter()
+    .any(|d| d.code == DiagnosticCode::AnnotationCollision)
+  {
+    let mut fixed_collision = false;
+    reset_card_annotations_to_below(&mut doc.card, &mut fixed_collision);
+    for (id, ov) in &mut doc.overrides.annotations {
+      if ov.dx.abs() > 0.01
+        || ov.dy.abs() > 0.01
+        || ov.placement == Some(AnnotationPlacement::Right)
+      {
+        ov.dx = 0.0;
+        ov.dy = 0.0;
+        ov.placement = Some(AnnotationPlacement::Below);
+        fixed_collision = true;
+        actions.push(FixAction {
+          code: DiagnosticCode::AnnotationCollision,
+          path: format!("overrides.annotations.{id}"),
+          description: format!(
+            "Reset colliding override on annotation `{id}` to clean `below` placement"
+          ),
+        });
+      }
+    }
+    for (key, ov) in &mut doc.overrides.focus_labels {
+      if ov.dx.abs() > 0.01 || ov.dy.abs() > 0.01 {
+        ov.dx = 0.0;
+        ov.dy = 0.0;
+        fixed_collision = true;
+        actions.push(FixAction {
+          code: DiagnosticCode::AnnotationCollision,
+          path: format!("overrides.focus_labels.{key}"),
+          description: format!("Reset colliding focus label offset `{key}` to (0, 0)"),
+        });
+      }
+    }
+    if fixed_collision
+      && !actions
+        .iter()
+        .any(|a| a.code == DiagnosticCode::AnnotationCollision)
+    {
+      actions.push(FixAction {
+        code: DiagnosticCode::AnnotationCollision,
+        path: "card.annotations".to_string(),
+        description: "Switched annotations to collision-free `below` row placement".to_string(),
+      });
+    }
+  }
+
+  let report = validate_document(doc, text_engine);
+  FixResult { actions, report }
+}
+
+fn reset_card_annotations_to_below(card: &mut Card, changed: &mut bool) {
+  let reset = |anns: &mut [crate::ir::Annotation], flag: &mut bool| {
+    for ann in anns {
+      if ann.placement != AnnotationPlacement::Below {
+        ann.placement = AnnotationPlacement::Below;
+        *flag = true;
+      }
+    }
+  };
+  match card {
+    Card::Single(c) => reset(&mut c.annotations, changed),
+    Card::Split(s) => {
+      reset(&mut s.left.annotations, changed);
+      reset(&mut s.right.annotations, changed);
+    }
+    Card::Diff(d) => reset(&mut d.annotations, changed),
+    Card::Sequence(seq) => {
+      for step in &mut seq.steps {
+        reset(&mut step.annotations, changed);
+      }
+    }
+  }
+}
+
+fn check_schema_ranges(doc: &Document, out: &mut Vec<Diagnostic>) {
+  if doc.meta.title.trim().is_empty() {
+    out.push(Diagnostic::error(
+      DiagnosticCode::IrSchemaError,
+      Some("meta.title"),
+      "`meta.title` cannot be empty",
+      Some("Provide a concise descriptive title for the code card."),
+    ));
+  }
+  if let Some(w) = doc.canvas.width
+    && !(320..=7680).contains(&w)
+  {
+    out.push(Diagnostic::error(
+      DiagnosticCode::IrSchemaError,
+      Some("canvas.width"),
+      format!("`canvas.width` ({w}) must be in range 320..=7680"),
+      Some("Choose a logical canvas width between 320 and 7680 px."),
+    ));
+  }
+  if let Some(h) = doc.canvas.height
+    && !(180..=7680).contains(&h)
+  {
+    out.push(Diagnostic::error(
+      DiagnosticCode::IrSchemaError,
+      Some("canvas.height"),
+      format!("`canvas.height` ({h}) must be in range 180..=7680"),
+      Some("Choose a logical canvas height between 180 and 7680 px."),
+    ));
+  }
+  if doc.canvas.padding > 256 {
+    out.push(Diagnostic::error(
+      DiagnosticCode::IrSchemaError,
+      Some("canvas.padding"),
+      format!("`canvas.padding` ({}) must be <= 256", doc.canvas.padding),
+      Some("Set `canvas.padding` between 0 and 256 px (default 32)."),
+    ));
+  }
+  if let Some(fs) = doc.canvas.font_size
+    && !(10.0..=72.0).contains(&fs)
+  {
+    out.push(Diagnostic::error(
+      DiagnosticCode::IrSchemaError,
+      Some("canvas.font_size"),
+      format!("`canvas.font_size` ({fs}) must be in range 10.0..=72.0"),
+      Some("Set `canvas.font_size` between 10.0 and 72.0 or omit for auto sizing."),
+    ));
+  }
+  if let Some(mfs) = doc.canvas.min_font_size
+    && !(10.0..=48.0).contains(&mfs)
+  {
+    out.push(Diagnostic::error(
+      DiagnosticCode::IrSchemaError,
+      Some("canvas.min_font_size"),
+      format!("`canvas.min_font_size` ({mfs}) must be in range 10.0..=48.0"),
+      Some("Set `canvas.min_font_size` between 10.0 and 48.0."),
+    ));
+  }
+  if !(1..=8).contains(&doc.canvas.tab_size) {
+    out.push(Diagnostic::error(
+      DiagnosticCode::IrSchemaError,
+      Some("canvas.tab_size"),
+      format!(
+        "`canvas.tab_size` ({}) must be in range 1..=8",
+        doc.canvas.tab_size
+      ),
+      Some("Set `canvas.tab_size` to 2 or 4."),
+    ));
+  }
+
+  let check_focus = |focus: Option<&FocusSpec>, path: &str, out: &mut Vec<Diagnostic>| {
+    let Some(f) = focus else { return };
+    if f.items.is_empty() {
+      out.push(Diagnostic::error(
+        DiagnosticCode::IrSchemaError,
+        Some(format!("{path}.items")),
+        "`focus.items` must contain at least one focus target",
+        Some("Add at least one item under `focus.items`, or remove `focus`."),
+      ));
+    }
+    if let Some(op) = f.dim_opacity
+      && !(0.15..=1.0).contains(&op)
+    {
+      out.push(Diagnostic::error(
+        DiagnosticCode::IrSchemaError,
+        Some(format!("{path}.dim_opacity")),
+        format!("`focus.dim_opacity` ({op}) must be in range 0.15..=1.0"),
+        Some("Use 0.35..=0.45 for dark themes or 0.55..=0.70 for light/print themes."),
+      ));
+    }
+    if let Some(ctx) = f.context_lines
+      && ctx > 20
+    {
+      out.push(Diagnostic::error(
+        DiagnosticCode::IrSchemaError,
+        Some(format!("{path}.context_lines")),
+        format!("`focus.context_lines` ({ctx}) must be <= 20"),
+        Some("Set `context_lines` between 0 and 20."),
+      ));
+    }
+  };
+
+  let check_dup_anns = |anns: &[crate::ir::Annotation], path: &str, out: &mut Vec<Diagnostic>| {
+    let mut seen = BTreeSet::new();
+    for (idx, ann) in anns.iter().enumerate() {
+      if ann.id.trim().is_empty() {
+        out.push(Diagnostic::error(
+          DiagnosticCode::IrSchemaError,
+          Some(format!("{path}[{idx}].id")),
+          "Annotation `id` cannot be empty",
+          Some("Provide a unique snake_case identifier for each annotation."),
+        ));
+      } else if !seen.insert(ann.id.as_str()) {
+        out.push(Diagnostic::error(
+          DiagnosticCode::IrSchemaError,
+          Some(format!("{path}[{idx}].id")),
+          format!("Duplicate annotation id '{}'", ann.id),
+          Some("Ensure every annotation `id` is unique within its card."),
+        ));
+      }
+    }
+  };
+
+  match &doc.card {
+    Card::Single(c) => {
+      check_focus(c.focus.as_ref(), "card.focus", out);
+      check_dup_anns(&c.annotations, "card.annotations", out);
+    }
+    Card::Split(s) => {
+      if !(0.25..=0.75).contains(&s.ratio) {
+        out.push(Diagnostic::error(
+          DiagnosticCode::IrSchemaError,
+          Some("card.ratio"),
+          format!("`card.ratio` ({}) must be in range 0.25..=0.75", s.ratio),
+          Some("Use `ratio: 0.5` for balanced side-by-side comparison."),
+        ));
+      }
+      check_focus(s.left.focus.as_ref(), "card.left.focus", out);
+      check_focus(s.right.focus.as_ref(), "card.right.focus", out);
+      check_dup_anns(&s.left.annotations, "card.left.annotations", out);
+      check_dup_anns(&s.right.annotations, "card.right.annotations", out);
+    }
+    Card::Diff(d) => {
+      check_focus(d.focus.as_ref(), "card.focus", out);
+      check_dup_anns(&d.annotations, "card.annotations", out);
+    }
+    Card::Sequence(seq) => {
+      if !matches!(seq.fps, 15 | 24 | 30 | 60) {
+        out.push(Diagnostic::error(
+          DiagnosticCode::IrSchemaError,
+          Some("card.fps"),
+          format!("`card.fps` ({}) must be one of 15, 24, 30, 60", seq.fps),
+          Some("Set `fps: 30` (default) or `fps: 60`."),
+        ));
+      }
+      for (idx, step) in seq.steps.iter().enumerate() {
+        if let Some(cam) = &step.camera
+          && let Some(zoom) = cam.zoom
+          && !(1.0..=2.0).contains(&zoom)
+        {
+          out.push(Diagnostic::error(
+            DiagnosticCode::IrSchemaError,
+            Some(format!("card.steps[{idx}].camera.zoom")),
+            format!("`camera.zoom` ({zoom}) must be in range 1.0..=2.0"),
+            Some("Use a subtle zoom factor such as 1.12..=1.35."),
+          ));
+        }
+        check_focus(
+          step.focus.as_ref(),
+          &format!("card.steps[{idx}].focus"),
+          out,
+        );
+        check_dup_anns(
+          &step.annotations,
+          &format!("card.steps[{idx}].annotations"),
+          out,
+        );
+      }
+    }
+  }
+}
+
+fn check_languages(doc: &Document, out: &mut Vec<Diagnostic>) {
+  let check_one = |lang: &str, path: &str, out: &mut Vec<Diagnostic>| {
+    if !is_supported_language(lang) {
+      let suggestion = match suggest_language(lang) {
+        Some(cand) => format!("Did you mean \"{cand}\"? Or use `text` / `ansi`."),
+        None => "Use a supported grammar name (e.g. `rust`, `ts`, `python`, `go`, `sql`, `bash`, `diff`, `ansi`, `text`).".to_string(),
+      };
+      out.push(Diagnostic::error(
+        DiagnosticCode::UnsupportedLanguage,
+        Some(path),
+        format!("Unsupported language '{lang}'"),
+        Some(suggestion),
+      ));
+    }
+  };
+
+  match &doc.card {
+    Card::Single(c) => check_one(&c.language, "card.language", out),
+    Card::Split(s) => {
+      check_one(&s.left.language, "card.left.language", out);
+      check_one(&s.right.language, "card.right.language", out);
+    }
+    Card::Diff(d) => check_one(&d.language, "card.language", out),
+    Card::Sequence(seq) => check_one(&seq.language, "card.language", out),
+  }
+}
+
+fn check_empty_code(doc: &Document, out: &mut Vec<Diagnostic>) {
+  match &doc.card {
+    Card::Single(c) => {
+      if c.code.trim().is_empty() {
+        out.push(Diagnostic::error(
+          DiagnosticCode::EmptyCode,
+          Some("card.code"),
+          "`card.code` cannot be empty or whitespace-only",
+          Some("Provide at least one non-empty line of source code."),
+        ));
+      }
+    }
+    Card::Split(s) => {
+      if s.left.code.trim().is_empty() {
+        out.push(Diagnostic::error(
+          DiagnosticCode::EmptyCode,
+          Some("card.left.code"),
+          "`card.left.code` cannot be empty",
+          Some("Provide non-empty code for the left pane."),
+        ));
+      }
+      if s.right.code.trim().is_empty() {
+        out.push(Diagnostic::error(
+          DiagnosticCode::EmptyCode,
+          Some("card.right.code"),
+          "`card.right.code` cannot be empty",
+          Some("Provide non-empty code for the right pane."),
+        ));
+      }
+    }
+    Card::Diff(d) => {
+      let has_pair = d.before.is_some() || d.after.is_some();
+      let has_patch = d.patch.is_some();
+      if has_pair && has_patch {
+        out.push(Diagnostic::error(
+          DiagnosticCode::EmptyCode,
+          Some("card"),
+          "`before`/`after` and `patch` are mutually exclusive in a `diff` card",
+          Some("Specify either `before` + `after`, OR `patch`, not both."),
+        ));
+      } else if !has_pair && !has_patch {
+        out.push(Diagnostic::error(
+          DiagnosticCode::EmptyCode,
+          Some("card"),
+          "`diff` card requires either `before` + `after` or `patch`",
+          Some("Provide both `before` and `after` strings, or a unified diff `patch`."),
+        ));
+      } else if has_pair && (d.before.is_none() || d.after.is_none()) {
+        out.push(Diagnostic::error(
+          DiagnosticCode::EmptyCode,
+          Some("card"),
+          "`diff` card must provide both `before` and `after` together",
+          Some("Add the missing `before` or `after` field."),
+        ));
+      } else {
+        let rows = build_diff_rows(d, doc.canvas.tab_size);
+        if rows.is_empty() || rows.iter().all(|r| r.text.trim().is_empty()) {
+          out.push(Diagnostic::error(
+            DiagnosticCode::EmptyCode,
+            Some("card"),
+            "`diff` card resolved to zero non-empty diff lines",
+            Some("Provide non-empty code in `before`/`after` or a valid unified `patch`."),
+          ));
+        }
+      }
+    }
+    Card::Sequence(seq) => {
+      for (idx, _step) in seq.steps.iter().enumerate() {
+        match seq.resolved_code(idx) {
+          None => {
+            out.push(Diagnostic::error(
+              DiagnosticCode::EmptyCode,
+              Some(format!("card.steps[{idx}].code")),
+              format!("Step {idx} has no `code` and no preceding step to inherit from"),
+              Some("Provide `code` on the first sequence step."),
+            ));
+          }
+          Some(code) if code.trim().is_empty() => {
+            out.push(Diagnostic::error(
+              DiagnosticCode::EmptyCode,
+              Some(format!("card.steps[{idx}].code")),
+              format!("Step {idx} resolved to empty or whitespace-only code"),
+              Some("Provide non-empty source code for this step."),
+            ));
+          }
+          Some(_) => {}
+        }
+      }
+    }
+  }
+}
+
+fn check_forbidden_terms(doc: &Document, out: &mut Vec<Diagnostic>) {
+  let terms: Vec<&str> = doc
+    .meta
+    .forbidden
+    .iter()
+    .map(String::as_str)
+    .filter(|t| !t.is_empty())
+    .collect();
+  if terms.is_empty() {
+    return;
+  }
+
+  let mut scan = |path: &str, text: &str| {
+    for &term in &terms {
+      if text.contains(term) {
+        out.push(Diagnostic::error(
+          DiagnosticCode::ForbiddenTerm,
+          Some(path.to_string()),
+          format!("Forbidden term '{term}' found in `{path}`"),
+          Some(format!("Remove or replace '{term}' before exporting.")),
+        ));
+      }
+    }
+  };
+
+  scan("meta.title", &doc.meta.title);
+  if let Some(sub) = doc.meta.subtitle.as_deref() {
+    scan("meta.subtitle", sub);
+  }
+  if let Some(cap) = doc.meta.caption.as_deref() {
+    scan("meta.caption", cap);
+  }
+  if let Some(alt) = doc.meta.alt.as_deref() {
+    scan("meta.alt", alt);
+  }
+
+  let scan_terminal =
+    |prefix: &str, term: Option<&TerminalDock>, scan: &mut dyn FnMut(&str, &str)| {
+      if let Some(t) = term {
+        if let Some(cmd) = t.command.as_deref() {
+          scan(&format!("{prefix}.command"), cmd);
+        }
+        scan(&format!("{prefix}.output"), &t.output);
+      }
+    };
+  let scan_focus = |prefix: &str, focus: Option<&FocusSpec>, scan: &mut dyn FnMut(&str, &str)| {
+    if let Some(f) = focus {
+      for (idx, item) in f.items.iter().enumerate() {
+        if let Some(lbl) = item.label.as_deref() {
+          scan(&format!("{prefix}.items[{idx}].label"), lbl);
+        }
+      }
+    }
+  };
+  let scan_anns =
+    |prefix: &str, anns: &[crate::ir::Annotation], scan: &mut dyn FnMut(&str, &str)| {
+      for (idx, ann) in anns.iter().enumerate() {
+        scan(&format!("{prefix}[{idx}].label"), &ann.label);
+      }
+    };
+
+  match &doc.card {
+    Card::Single(c) => {
+      scan("card.code", &c.code);
+      scan_focus("card.focus", c.focus.as_ref(), &mut scan);
+      scan_anns("card.annotations", &c.annotations, &mut scan);
+      scan_terminal("card.terminal", c.terminal.as_ref(), &mut scan);
+    }
+    Card::Split(s) => {
+      scan("card.left.code", &s.left.code);
+      scan("card.right.code", &s.right.code);
+      scan_focus("card.left.focus", s.left.focus.as_ref(), &mut scan);
+      scan_focus("card.right.focus", s.right.focus.as_ref(), &mut scan);
+      scan_anns("card.left.annotations", &s.left.annotations, &mut scan);
+      scan_anns("card.right.annotations", &s.right.annotations, &mut scan);
+      scan_terminal("card.terminal", s.terminal.as_ref(), &mut scan);
+    }
+    Card::Diff(d) => {
+      if let Some(b) = d.before.as_deref() {
+        scan("card.before", b);
+      }
+      if let Some(a) = d.after.as_deref() {
+        scan("card.after", a);
+      }
+      if let Some(p) = d.patch.as_deref() {
+        scan("card.patch", p);
+      }
+      scan_focus("card.focus", d.focus.as_ref(), &mut scan);
+      scan_anns("card.annotations", &d.annotations, &mut scan);
+      scan_terminal("card.terminal", d.terminal.as_ref(), &mut scan);
+    }
+    Card::Sequence(seq) => {
+      for (idx, step) in seq.steps.iter().enumerate() {
+        if let Some(code) = step.code.as_deref() {
+          scan(&format!("card.steps[{idx}].code"), code);
+        }
+        if let Some(title) = step.title.as_deref() {
+          scan(&format!("card.steps[{idx}].title"), title);
+        }
+        scan_focus(
+          &format!("card.steps[{idx}].focus"),
+          step.focus.as_ref(),
+          &mut scan,
+        );
+        scan_anns(
+          &format!("card.steps[{idx}].annotations"),
+          &step.annotations,
+          &mut scan,
+        );
+        scan_terminal(
+          &format!("card.steps[{idx}].terminal"),
+          step.terminal.as_ref(),
+          &mut scan,
+        );
+      }
+    }
+  }
+}
+
+fn check_timeline(doc: &Document, out: &mut Vec<Diagnostic>) {
+  let Card::Sequence(seq) = &doc.card else {
+    return;
+  };
+  if seq.steps.len() < 2 {
+    out.push(Diagnostic::error(
+      DiagnosticCode::InvalidTimeline,
+      Some("card.steps"),
+      format!(
+        "`sequence` card requires at least 2 steps (found {})",
+        seq.steps.len()
+      ),
+      Some("Add at least 2 steps to `card.steps`, or use `kind: \"single\"`."),
+    ));
+    return;
+  }
+
+  let mut seen_ids = BTreeSet::new();
+  let mut parsed_ats: Vec<Option<u64>> = Vec::with_capacity(seq.steps.len());
+
+  for (idx, step) in seq.steps.iter().enumerate() {
+    if step.id.trim().is_empty() {
+      out.push(Diagnostic::error(
+        DiagnosticCode::InvalidTimeline,
+        Some(format!("card.steps[{idx}].id")),
+        "Sequence step `id` cannot be empty",
+        Some("Provide a unique identifier such as `step_1`."),
+      ));
+    } else if !seen_ids.insert(step.id.as_str()) {
+      out.push(Diagnostic::error(
+        DiagnosticCode::InvalidTimeline,
+        Some(format!("card.steps[{idx}].id")),
+        format!("Duplicate sequence step id '{}'", step.id),
+        Some("Give every step in `card.steps` a unique `id`."),
+      ));
+    }
+
+    if step.transition_ms > 5000 {
+      out.push(Diagnostic::error(
+        DiagnosticCode::InvalidTimeline,
+        Some(format!("card.steps[{idx}].transition_ms")),
+        format!(
+          "`transition_ms` ({}) exceeds maximum 5000 ms",
+          step.transition_ms
+        ),
+        Some("Keep `transition_ms` between 0 and 5000 ms (typically 450–800 ms)."),
+      ));
+    }
+
+    if step.duration_ms == Some(0) {
+      out.push(Diagnostic::error(
+        DiagnosticCode::InvalidTimeline,
+        Some(format!("card.steps[{idx}].duration_ms")),
+        "Step `duration_ms` must be > 0",
+        Some("Set `duration_ms` to at least 1000 ms for readable pacing."),
+      ));
+    }
+
+    let parsed_at = match step.at.as_deref() {
+      Some(raw) => match parse_timestamp_ms(raw) {
+        Some(ms) => Some(ms),
+        None => {
+          out.push(Diagnostic::error(
+            DiagnosticCode::InvalidTimeline,
+            Some(format!("card.steps[{idx}].at")),
+            format!("Invalid timestamp '{raw}' on step '{}'", step.id),
+            Some("Use `MM:SS.mmm` or `HH:MM:SS.mmm`, e.g. `\"00:03.500\"`."),
+          ));
+          None
+        }
+      },
+      None => None,
+    };
+    parsed_ats.push(parsed_at);
+  }
+
+  // Monotonic timestamp and transition-vs-duration validation.
+  let mut prev_at: Option<(usize, u64)> = None;
+  for (idx, step) in seq.steps.iter().enumerate() {
+    if let Some(cur_ms) = parsed_ats[idx] {
+      if let Some((prev_idx, prev_ms)) = prev_at
+        && cur_ms <= prev_ms
+      {
+        out.push(Diagnostic::error(
+          DiagnosticCode::InvalidTimeline,
+          Some(format!("card.steps[{idx}].at")),
+          format!(
+            "Non-monotonic timeline: step '{}' ({cur_ms} ms) is not after step '{}' ({prev_ms} ms)",
+            step.id, seq.steps[prev_idx].id
+          ),
+          Some(format!(
+            "Set `at` strictly after step '{}' (> {prev_ms} ms).",
+            seq.steps[prev_idx].id
+          )),
+        ));
+      }
+      prev_at = Some((idx, cur_ms));
+    }
+
+    // Effective duration of this step (derived from next step's `at` or `duration_ms` or default 3000ms).
+    let effective_dur_ms = if let (Some(cur_ms), Some(Some(next_ms))) =
+      (parsed_ats[idx], parsed_ats.get(idx + 1))
+      && *next_ms > cur_ms
+    {
+      *next_ms - cur_ms
+    } else {
+      u64::from(step.duration_ms.unwrap_or(3000))
+    };
+
+    if effective_dur_ms > 0 && u64::from(step.transition_ms) >= effective_dur_ms {
+      out.push(Diagnostic::error(
+        DiagnosticCode::InvalidTimeline,
+        Some(format!("card.steps[{idx}].transition_ms")),
+        format!(
+          "Step '{}' transition ({} ms) is >= step duration ({effective_dur_ms} ms)",
+          step.id, step.transition_ms
+        ),
+        Some("Reduce `transition_ms` or increase step `duration_ms` so viewers can read the code."),
+      ));
+    }
+  }
+}
+
+fn collect_layout_diagnostics(
+  doc: &Document,
+  layout: &CardLayout,
+  step_idx: usize,
+  is_multi_step: bool,
+  out: &mut Vec<Diagnostic>,
+) {
+  let step_note = if is_multi_step {
+    format!(" (step {})", step_idx + 1)
+  } else {
+    String::new()
+  };
+
+  for anchor_err in &layout.metrics.anchor_errors {
+    out.push(Diagnostic::error(
+      DiagnosticCode::AnchorNotFound,
+      Some(anchor_err.path.clone()),
+      anchor_err.message.clone(),
+      anchor_err.suggestion.clone(),
+    ));
+  }
+
+  for ov in &layout.metrics.overflow_lines {
+    out.push(
+      Diagnostic::error(
+        DiagnosticCode::LineOverflow,
+        Some(ov.path.clone()),
+        format!(
+          "Line L{} overflows usable width by {:.1} px{step_note}",
+          ov.display_line, ov.overflow_px
+        ),
+        Some(
+          "Set `canvas.wrap: \"auto\"`, widen `canvas.width`, or run `codecard validate --fix`.",
+        ),
+      )
+      .with_fixable(true),
+    );
+  }
+
+  if layout.effective_font_size + 0.05 < layout.min_font_size {
+    out.push(Diagnostic::error(
+      DiagnosticCode::FontBelowMin,
+      Some("canvas.font_size"),
+      format!(
+        "Effective font size {:.1} px is below `min_font_size` {:.1} px{step_note}",
+        layout.effective_font_size, layout.min_font_size
+      ),
+      Some("Reduce visible lines with `focus.context_lines` / `fold`, or split into a `sequence`."),
+    ));
+  }
+
+  if let Some(max_lines) = doc.canvas.preset.recommended_max_lines() {
+    let max_pane_lines = layout
+      .panes
+      .iter()
+      .map(|p| {
+        p.rows
+          .iter()
+          .filter(|r| matches!(r, crate::layout::PaneRow::Code(_)))
+          .count()
+      })
+      .max()
+      .unwrap_or(0);
+    if max_pane_lines > max_lines {
+      out.push(Diagnostic::warning(
+        DiagnosticCode::ExcessiveDensity,
+        Some("card"),
+        format!(
+          "Visible code line count ({max_pane_lines}) exceeds recommended cap ({max_lines}) for preset {:?}{step_note}",
+          doc.canvas.preset
+        ),
+        Some("Use `focus.context_lines` to fold surrounding lines or split into multiple `sequence` steps."),
+      ));
+    }
+  }
+
+  let mut seen_missing = BTreeSet::new();
+  for mg in &layout.metrics.missing_glyphs {
+    if !seen_missing.insert((mg.path.clone(), mg.display_line, mg.hit.codepoint)) {
+      continue;
+    }
+    let loc = mg
+      .display_line
+      .map_or_else(String::new, |l| format!(" on L{l}"));
+    let reason = if mg.hit.is_emoji_or_vs {
+      "unsupported color emoji / variation selector"
+    } else {
+      "missing glyph (.notdef)"
+    };
+    out.push(Diagnostic::error(
+      DiagnosticCode::MissingGlyph,
+      Some(mg.path.clone()),
+      format!(
+        "Character '{}' (U+{:04X}) triggered {reason}{loc}{step_note}",
+        mg.hit.ch, mg.hit.codepoint
+      ),
+      Some("Replace with vector-safe symbols (`✓`, `✗`, `⚠`, `①`) or pass `--font-dir` with a covering font."),
+    ));
+  }
+
+  for col in &layout.metrics.annotation_collisions {
+    out.push(
+      Diagnostic::error(
+        DiagnosticCode::AnnotationCollision,
+        Some(col.path.clone()),
+        format!(
+          "Callout '{}' overlaps '{}' in rendered layout{step_note}",
+          col.label_a, col.label_b
+        ),
+        Some("Shorten the label, switch `placement: \"below\"`, or run `codecard validate --fix`."),
+      )
+      .with_fixable(true),
+    );
+  }
+}
+
+fn check_contrast(theme: &ResolvedTheme, layouts: &[CardLayout], out: &mut Vec<Diagnostic>) {
+  let bg = theme.card_bg;
+  let text_ratio = theme.text_fg.contrast_ratio(bg);
+  if text_ratio < 4.5 {
+    out.push(Diagnostic::warning(
+      DiagnosticCode::ContrastBelowAa,
+      Some("theme.tokens"),
+      format!("Primary text contrast {text_ratio:.2}:1 is below WCAG-AA (4.5:1)"),
+      Some("Choose a built-in WCAG-AA theme preset or increase foreground/background contrast."),
+    ));
+  }
+
+  for (name, color) in [
+    ("keyword", theme.syntax.keyword),
+    ("string", theme.syntax.string),
+    ("function", theme.syntax.function),
+    ("type_name", theme.syntax.type_name),
+  ] {
+    let ratio = color.contrast_ratio(bg);
+    if ratio < 4.5 {
+      out.push(Diagnostic::warning(
+        DiagnosticCode::ContrastBelowAa,
+        Some(format!("theme.tokens.{name}")),
+        format!("Syntax token '{name}' contrast {ratio:.2}:1 is below WCAG-AA (4.5:1)"),
+        Some("Adjust `theme.tokens` or revert to the preset default."),
+      ));
+    }
+  }
+
+  let min_dim = layouts
+    .iter()
+    .filter_map(|l| l.metrics.effective_dim_opacity)
+    .reduce(f32::min);
+  if let Some(alpha) = min_dim {
+    let dimmed = theme.text_fg.blend_over(bg, alpha);
+    let ratio = dimmed.contrast_ratio(bg);
+    if ratio < 2.5 {
+      out.push(Diagnostic::warning(
+        DiagnosticCode::ContrastBelowAa,
+        Some("card.focus.dim_opacity"),
+        format!(
+          "Dimmed context contrast {ratio:.2}:1 at dim_opacity={alpha:.2} is below readability floor (2.5:1)"
+        ),
+        Some("Increase `focus.dim_opacity` (recommended >= 0.35 on dark themes, >= 0.55 on light/PDF themes)."),
+      ));
+    }
+  }
+
+  let mut checked_tones = BTreeSet::new();
+  for layout in layouts {
+    for &tone in &layout.metrics.focus_tones {
+      if !checked_tones.insert(tone_key(tone)) {
+        continue;
+      }
+      let pal = theme.tone(tone);
+      let label_ratio = pal.label_fg.contrast_ratio(bg);
+      if label_ratio < 4.5 {
+        out.push(Diagnostic::warning(
+          DiagnosticCode::ContrastBelowAa,
+          Some(format!("theme.tokens.{}", tone_key(tone))),
+          format!(
+            "Focus tone '{}' label contrast {label_ratio:.2}:1 is below WCAG-AA (4.5:1)",
+            tone_key(tone)
+          ),
+          Some("Adjust the tone color override or use the built-in theme preset."),
+        ));
+      }
+    }
+  }
+}
+
+const fn tone_key(tone: Tone) -> &'static str {
+  match tone {
+    Tone::Accent => "accent",
+    Tone::Info => "info",
+    Tone::Warning => "warning",
+    Tone::Danger => "danger",
+    Tone::Success => "success",
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::ir::AnnotationOverride;
+
+  const FIXTURE_PPT: &str = include_str!("../../../fixtures/ppt-tokio-mutex.codecard.yaml");
+  const FIXTURE_PDF: &str = include_str!("../../../fixtures/pdf-lock-comparison.codecard.yaml");
+  const FIXTURE_DIFF: &str =
+    include_str!("../../../fixtures/diff-auth-constant-time.codecard.yaml");
+  const FIXTURE_VIDEO: &str = include_str!("../../../fixtures/video-auth-refactor.codecard.json");
+
+  fn minimal_single_yaml(extra_canvas: &str, extra_theme: &str, extra_card: &str) -> String {
+    format!(
+      r#"version: "0.1"
+meta:
+  title: "Lint Gate Test"
+canvas:
+  preset: "ppt-16x9"
+{extra_canvas}
+theme:
+  preset: "tokyo-night"
+{extra_theme}
+card:
+  kind: "single"
+  language: "rust"
+  code: |
+    pub fn add(a: i32, b: i32) -> i32 {{
+      a + b
+    }}
+{extra_card}
+"#
+    )
+  }
+
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn all_four_golden_fixtures_pass_strict_lint_with_zero_errors_and_zero_warnings() {
+    let mut engine = TextEngine::with_default_fonts();
+    for (name, raw) in [
+      ("ppt", FIXTURE_PPT),
+      ("pdf", FIXTURE_PDF),
+      ("diff", FIXTURE_DIFF),
+      ("video", FIXTURE_VIDEO),
+    ] {
+      let report = validate_source(raw, &mut engine);
+      assert!(
+        report.is_strict_ok(),
+        "{name} failed strict lint: {} -> {:?}",
+        report.summary,
+        report.diagnostics
+      );
+    }
+  }
+
+  // Gate 1 (Red -> Green): IR_SCHEMA_ERROR
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn gate_ir_schema_error_red_then_green() {
+    let mut engine = TextEngine::with_default_fonts();
+    let red = minimal_single_yaml("  padding: 999", "", "");
+    let r_red = validate_source(&red, &mut engine);
+    assert!(
+      r_red
+        .diagnostics
+        .iter()
+        .any(|d| d.code == DiagnosticCode::IrSchemaError)
+    );
+
+    let green = minimal_single_yaml("  padding: 32", "", "");
+    let r_green = validate_source(&green, &mut engine);
+    assert!(r_green.is_strict_ok(), "{:?}", r_green.diagnostics);
+  }
+
+  // Gate 2 (Red -> Green): UNSUPPORTED_LANGUAGE
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn gate_unsupported_language_red_then_green() {
+    let mut engine = TextEngine::with_default_fonts();
+    let mut doc = Document::parse(FIXTURE_PPT).expect("parse");
+    if let Card::Single(ref mut c) = doc.card {
+      c.language = "rsut".to_string();
+    }
+    let r_red = validate_document(&doc, &mut engine);
+    let diag = r_red
+      .diagnostics
+      .iter()
+      .find(|d| d.code == DiagnosticCode::UnsupportedLanguage)
+      .expect("expected UNSUPPORTED_LANGUAGE");
+    assert!(diag.suggestion.as_deref().unwrap_or("").contains("rust"));
+
+    if let Card::Single(ref mut c) = doc.card {
+      c.language = "rust".to_string();
+    }
+    assert!(validate_document(&doc, &mut engine).is_strict_ok());
+  }
+
+  // Gate 3 (Red -> Green): ANCHOR_NOT_FOUND
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn gate_anchor_not_found_red_then_green() {
+    let mut engine = TextEngine::with_default_fonts();
+    let mut doc = Document::parse(FIXTURE_PPT).expect("parse");
+    if let Card::Single(ref mut c) = doc.card
+      && let Some(ref mut f) = c.focus
+    {
+      f.items[1].target = crate::ir::Anchor::Match {
+        pattern: "state.tx.nonexistent_call()".to_string(),
+        occurrence: 1,
+      };
+    }
+    let r_red = validate_document(&doc, &mut engine);
+    assert!(
+      r_red
+        .diagnostics
+        .iter()
+        .any(|d| d.code == DiagnosticCode::AnchorNotFound)
+    );
+
+    let green = Document::parse(FIXTURE_PPT).expect("parse");
+    assert!(validate_document(&green, &mut engine).is_strict_ok());
+  }
+
+  // Gate 4 (Red -> Green): EMPTY_CODE
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn gate_empty_code_red_then_green() {
+    let mut engine = TextEngine::with_default_fonts();
+    let mut doc = Document::parse(&minimal_single_yaml("", "", "")).expect("parse");
+    if let Card::Single(ref mut c) = doc.card {
+      c.code = "   \n  ".to_string();
+    }
+    let r_red = validate_document(&doc, &mut engine);
+    assert!(
+      r_red
+        .diagnostics
+        .iter()
+        .any(|d| d.code == DiagnosticCode::EmptyCode)
+    );
+
+    if let Card::Single(ref mut c) = doc.card {
+      c.code = "fn ok() {}".to_string();
+    }
+    assert!(validate_document(&doc, &mut engine).is_strict_ok());
+  }
+
+  // Gate 5 (Red -> Green + --fix): LINE_OVERFLOW
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn gate_line_overflow_red_then_autofix_green() {
+    let mut engine = TextEngine::with_default_fonts();
+    let mut doc = Document::parse(&minimal_single_yaml(
+      "  wrap: \"none\"\n  font_size: 20.0",
+      "",
+      "",
+    ))
+    .expect("parse");
+    if let Card::Single(ref mut c) = doc.card {
+      c.code = format!(
+        "pub fn very_long_signature({}) -> Result<()> {{ Ok(()) }}",
+        "arg_name: String, ".repeat(12)
+      );
+    }
+    let r_red = validate_document(&doc, &mut engine);
+    assert!(
+      r_red
+        .diagnostics
+        .iter()
+        .any(|d| d.code == DiagnosticCode::LineOverflow && d.fixable)
+    );
+
+    let fixed = fix_document(&mut doc, &mut engine);
+    assert!(
+      fixed
+        .actions
+        .iter()
+        .any(|a| a.code == DiagnosticCode::LineOverflow)
+    );
+    assert!(
+      fixed.report.is_strict_ok(),
+      "{:?}",
+      fixed.report.diagnostics
+    );
+  }
+
+  // Gate 6 (Red -> Green): FONT_BELOW_MIN
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn gate_font_below_min_red_then_green() {
+    let mut engine = TextEngine::with_default_fonts();
+    let red = minimal_single_yaml("  font_size: 12.0\n  min_font_size: 16.0", "", "");
+    let r_red = validate_source(&red, &mut engine);
+    assert!(
+      r_red
+        .diagnostics
+        .iter()
+        .any(|d| d.code == DiagnosticCode::FontBelowMin)
+    );
+
+    let green = minimal_single_yaml("  font_size: 18.0\n  min_font_size: 16.0", "", "");
+    assert!(validate_source(&green, &mut engine).is_strict_ok());
+  }
+
+  // Gate 7 (Red -> Green): EXCESSIVE_DENSITY
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn gate_excessive_density_red_then_green() {
+    let mut engine = TextEngine::with_default_fonts();
+    let mut doc =
+      Document::parse(&minimal_single_yaml("  min_font_size: 10.0", "", "")).expect("parse");
+    if let Card::Single(ref mut c) = doc.card {
+      c.code = (1..=26)
+        .map(|i| format!("let v{i} = {i};"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    }
+    let r_red = validate_document(&doc, &mut engine);
+    assert!(
+      r_red
+        .diagnostics
+        .iter()
+        .any(|d| d.code == DiagnosticCode::ExcessiveDensity)
+    );
+
+    if let Card::Single(ref mut c) = doc.card {
+      c.code = (1..=10)
+        .map(|i| format!("let v{i} = {i};"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    }
+    assert!(validate_document(&doc, &mut engine).is_strict_ok());
+  }
+
+  // Gate 8 (Red -> Green): MISSING_GLYPH
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn gate_missing_glyph_red_then_green() {
+    let mut engine = TextEngine::with_default_fonts();
+    let mut doc = Document::parse(&minimal_single_yaml("", "", "")).expect("parse");
+    if let Card::Single(ref mut c) = doc.card {
+      c.code = "// 🚀 rocket emoji breaks monochrome font\nfn launch() {}".to_string();
+    }
+    let r_red = validate_document(&doc, &mut engine);
+    assert!(
+      r_red
+        .diagnostics
+        .iter()
+        .any(|d| d.code == DiagnosticCode::MissingGlyph)
+    );
+
+    if let Card::Single(ref mut c) = doc.card {
+      c.code = "// ✓ vector-safe check\nfn launch() {}".to_string();
+    }
+    assert!(validate_document(&doc, &mut engine).is_strict_ok());
+  }
+
+  // Gate 9 (Red -> Green + --fix): ANNOTATION_COLLISION
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn gate_annotation_collision_red_then_autofix_green() {
+    let mut engine = TextEngine::with_default_fonts();
+    let mut doc = Document::parse(FIXTURE_PPT).expect("parse");
+    doc.overrides.annotations.insert(
+      "snapshot_copy".to_string(),
+      AnnotationOverride {
+        dx: 0.0,
+        dy: -40.0,
+        placement: Some(AnnotationPlacement::Below),
+      },
+    );
+    let r_red = validate_document(&doc, &mut engine);
+    assert!(
+      r_red
+        .diagnostics
+        .iter()
+        .any(|d| d.code == DiagnosticCode::AnnotationCollision && d.fixable)
+    );
+
+    let fixed = fix_document(&mut doc, &mut engine);
+    assert!(
+      fixed
+        .actions
+        .iter()
+        .any(|a| a.code == DiagnosticCode::AnnotationCollision)
+    );
+    assert!(
+      fixed.report.is_strict_ok(),
+      "{:?}",
+      fixed.report.diagnostics
+    );
+  }
+
+  // Gate 10 (Red -> Green): CONTRAST_BELOW_AA
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn gate_contrast_below_aa_red_then_green() {
+    let mut engine = TextEngine::with_default_fonts();
+    let mut doc = Document::parse(FIXTURE_PPT).expect("parse");
+    // Dimming too aggressively on light theme drops contrast below 2.5:1.
+    doc.theme.preset = crate::ir::ThemePreset::AcademicPrint;
+    if let Card::Single(ref mut c) = doc.card
+      && let Some(ref mut f) = c.focus
+    {
+      f.dim_opacity = Some(0.18);
+    }
+    let r_red = validate_document(&doc, &mut engine);
+    assert!(
+      r_red
+        .diagnostics
+        .iter()
+        .any(|d| d.code == DiagnosticCode::ContrastBelowAa)
+    );
+
+    if let Card::Single(ref mut c) = doc.card
+      && let Some(ref mut f) = c.focus
+    {
+      f.dim_opacity = Some(0.62);
+    }
+    assert!(validate_document(&doc, &mut engine).is_strict_ok());
+  }
+
+  // Gate 11 (Red -> Green + --fix): ORPHAN_OVERRIDE
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn gate_orphan_override_red_then_autofix_green() {
+    let mut engine = TextEngine::with_default_fonts();
+    let mut doc = Document::parse(FIXTURE_PPT).expect("parse");
+    doc
+      .overrides
+      .annotations
+      .insert("stale_id".to_string(), AnnotationOverride::default());
+    let r_red = validate_document(&doc, &mut engine);
+    assert!(
+      r_red
+        .diagnostics
+        .iter()
+        .any(|d| d.code == DiagnosticCode::OrphanOverride && d.fixable)
+    );
+
+    let fixed = fix_document(&mut doc, &mut engine);
+    assert!(
+      fixed
+        .actions
+        .iter()
+        .any(|a| a.code == DiagnosticCode::OrphanOverride)
+    );
+    assert!(fixed.report.is_strict_ok());
+  }
+
+  // Gate 12 (Red -> Green): FORBIDDEN_TERM
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn gate_forbidden_term_red_then_green() {
+    let mut engine = TextEngine::with_default_fonts();
+    let mut doc = Document::parse(FIXTURE_PPT).expect("parse");
+    if let Card::Single(ref mut c) = doc.card {
+      c.code.push_str("\n// TODO_PLACEHOLDER\n");
+    }
+    let r_red = validate_document(&doc, &mut engine);
+    assert!(
+      r_red
+        .diagnostics
+        .iter()
+        .any(|d| d.code == DiagnosticCode::ForbiddenTerm)
+    );
+
+    let clean = Document::parse(FIXTURE_PPT).expect("parse");
+    assert!(validate_document(&clean, &mut engine).is_strict_ok());
+  }
+
+  // Gate 13 (Red -> Green): INVALID_TIMELINE
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn gate_invalid_timeline_red_then_green() {
+    let mut engine = TextEngine::with_default_fonts();
+    let mut doc = Document::parse(FIXTURE_VIDEO).expect("parse");
+    if let Card::Sequence(ref mut seq) = doc.card {
+      seq.steps[2].at = Some("00:02.000".to_string()); // Earlier than step 1 ("00:03.500")!
+    }
+    let r_red = validate_document(&doc, &mut engine);
+    assert!(
+      r_red
+        .diagnostics
+        .iter()
+        .any(|d| d.code == DiagnosticCode::InvalidTimeline)
+    );
+
+    let clean = Document::parse(FIXTURE_VIDEO).expect("parse");
+    assert!(validate_document(&clean, &mut engine).is_strict_ok());
+  }
+}

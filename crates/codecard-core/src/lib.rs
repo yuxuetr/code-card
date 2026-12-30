@@ -9,6 +9,7 @@ pub mod diff;
 pub mod highlight;
 pub mod ir;
 pub mod layout;
+pub mod lint;
 pub mod text;
 pub mod theme;
 
