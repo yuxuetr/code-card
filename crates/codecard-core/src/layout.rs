@@ -1,0 +1,2346 @@
+//! Adaptive readability layout engine for `single`, `split`, `diff`, and `sequence`
+//! code cards: canvas sizing, readable font scaling, long-line wrapping, explicit &
+//! `context_lines` auto-folding, single/multi/disjoint `focus` emphasis (`spotlight`/
+//! `band`/`box`/`popout`), collision-free annotations, and terminal dock layout.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::anchor::{prettify_badge, resolve_anchor};
+use crate::diff::{DiffLineKind, DiffRow, compute_diff, parse_unified_patch};
+use crate::highlight::{FontStyle, HighlightedLine, StyledSpan, highlight_ansi, highlight_code};
+use crate::ir::{
+  Annotation, AnnotationPlacement, CanvasPreset, Card, ChromeStyle, CodePane, DiffCard, DiffMark,
+  DiffMarkKind, DiffView, Document, FocusMode, FocusSpec, FoldRange, Overrides, SingleCard,
+  SplitCard, SplitLayout, TerminalDock, ThemeConfig, Tone, WrapMode,
+};
+use crate::text::{FontRole, MissingGlyphHit, ShapedLine, ShapedRun, TextEngine, TextRenderMode};
+use crate::theme::{ResolvedTheme, ThemeError};
+
+/// Axis-aligned rectangle in logical SVG pixels.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Rect {
+  pub x: f32,
+  pub y: f32,
+  pub w: f32,
+  pub h: f32,
+}
+
+impl Rect {
+  #[must_use]
+  pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
+    Self { x, y, w, h }
+  }
+
+  #[must_use]
+  pub fn right(self) -> f32 {
+    self.x + self.w
+  }
+
+  #[must_use]
+  pub fn bottom(self) -> f32 {
+    self.y + self.h
+  }
+
+  /// Returns `true` when two rectangles overlap with strictly positive area.
+  #[must_use]
+  pub fn intersects(self, other: Self) -> bool {
+    let eps = 0.5;
+    self.x + eps < other.right()
+      && other.x + eps < self.right()
+      && self.y + eps < other.bottom()
+      && other.y + eps < self.bottom()
+  }
+}
+
+/// Recorded line overflow event consumed by `lint` (`LINE_OVERFLOW`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct OverflowHit {
+  pub path: String,
+  pub display_line: u32,
+  pub overflow_px: f32,
+}
+
+/// Recorded missing glyph or unsupported emoji event consumed by `lint` (`MISSING_GLYPH`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineMissingGlyph {
+  pub path: String,
+  pub display_line: Option<u32>,
+  pub hit: MissingGlyphHit,
+}
+
+/// Recorded anchor resolution error consumed by `lint` (`ANCHOR_NOT_FOUND`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnchorDiagnostic {
+  pub path: String,
+  pub message: String,
+  pub suggestion: Option<String>,
+}
+
+/// Recorded geometric collision between callouts or between a callout and code text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CollisionHit {
+  pub path: String,
+  pub label_a: String,
+  pub label_b: String,
+}
+
+/// Metrics accumulated during deterministic layout for `lint` and CLI summaries.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LayoutMetrics {
+  pub visible_code_lines: usize,
+  pub max_overflow_px: f32,
+  pub overflow_lines: Vec<OverflowHit>,
+  pub missing_glyphs: Vec<LineMissingGlyph>,
+  pub anchor_errors: Vec<AnchorDiagnostic>,
+  pub annotation_collisions: Vec<CollisionHit>,
+  pub has_focus: bool,
+  pub effective_dim_opacity: Option<f32>,
+  pub focus_tones: Vec<Tone>,
+}
+
+/// Outer title + subtitle block rendered cleanly above the code window.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeaderBlockLayout {
+  pub rect: Rect,
+  pub title_y: f32,
+  pub title_runs: Vec<ShapedRun>,
+  pub subtitle_y: Option<f32>,
+  pub subtitle_runs: Vec<ShapedRun>,
+}
+
+/// Window chrome bar layout (macOS traffic lights / minimal / terminal / none).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChromeLayout {
+  pub style: ChromeStyle,
+  pub rect: Rect,
+  pub filename: Option<String>,
+  pub filename_runs: Vec<ShapedRun>,
+  pub filename_x: f32,
+  pub filename_y: f32,
+  pub language_badge: Option<String>,
+  pub language_runs: Vec<ShapedRun>,
+  pub language_rect: Option<Rect>,
+  pub language_y: f32,
+}
+
+/// One visual code row inside a pane (may be a wrapped continuation of a logical source line).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CodeRowLayout {
+  pub source_line_idx: usize,
+  pub display_line_no: Option<u32>,
+  pub old_line_no: Option<u32>,
+  pub is_continuation: bool,
+  pub y: f32,
+  pub height: f32,
+  pub baseline_y: f32,
+  pub diff_kind: Option<DiffLineKind>,
+  pub word_highlights: Vec<(f32, f32)>,
+  pub focus_group_idx: Option<usize>,
+  pub opacity: f32,
+  pub runs: Vec<ShapedRun>,
+  pub measured_width: f32,
+  pub overflow_px: f32,
+}
+
+/// Collapsed code band (`··· K lines hidden ···`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FoldRowLayout {
+  pub y: f32,
+  pub height: f32,
+  pub baseline_y: f32,
+  pub hidden_count: usize,
+  pub label: String,
+  pub runs: Vec<ShapedRun>,
+  pub text_x: f32,
+}
+
+/// Inline callout banner placed neatly below a focused block or annotated token.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InlineCalloutRowLayout {
+  pub key: String,
+  pub is_annotation: bool,
+  pub tone: Tone,
+  pub badge: Option<String>,
+  pub anchor_x: f32,
+  pub anchor_w: f32,
+  pub anchor_row_y: f32,
+  pub anchor_row_h: f32,
+  pub pill_rect: Rect,
+  pub text_x: f32,
+  pub text_y: f32,
+  pub line_height: f32,
+  pub text_lines: Vec<ShapedLine>,
+  pub badge_rect: Option<Rect>,
+  pub badge_runs: Vec<ShapedRun>,
+  pub badge_y: f32,
+}
+
+/// Floating right-margin callout box with orthogonal connector line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SideCalloutLayout {
+  pub key: String,
+  pub is_annotation: bool,
+  pub tone: Tone,
+  pub badge: Option<String>,
+  pub anchor_x: f32,
+  pub anchor_y: f32,
+  pub anchor_w: f32,
+  pub code_end_x: f32,
+  pub box_rect: Rect,
+  pub text_x: f32,
+  pub text_y: f32,
+  pub line_height: f32,
+  pub text_lines: Vec<ShapedLine>,
+  pub badge_rect: Option<Rect>,
+  pub badge_runs: Vec<ShapedRun>,
+  pub badge_y: f32,
+}
+
+/// One row item inside a pane's vertical flow.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PaneRow {
+  Code(CodeRowLayout),
+  Fold(FoldRowLayout),
+  InlineCallout(InlineCalloutRowLayout),
+}
+
+/// Contiguous emphasized band/box/popout region for one [`FocusItem`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct FocusGroupLayout {
+  pub item_index: usize,
+  pub mode: FocusMode,
+  pub tone: Tone,
+  pub badge: Option<String>,
+  pub rect: Rect,
+  pub popout_scale: f32,
+  pub badge_rect: Option<Rect>,
+  pub badge_runs: Vec<ShapedRun>,
+  pub badge_y: f32,
+}
+
+/// Optional pane header strip (used by `split` left/right comparison headers).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PaneHeaderLayout {
+  pub rect: Rect,
+  pub label: String,
+  pub tone: Tone,
+  pub runs: Vec<ShapedRun>,
+  pub text_x: f32,
+  pub text_y: f32,
+  pub filename: Option<String>,
+  pub filename_runs: Vec<ShapedRun>,
+  pub filename_x: f32,
+}
+
+/// One laid-out code pane (1 for `single`/`diff`/`sequence`, 2 for `split`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PaneLayout {
+  pub path_prefix: String,
+  pub rect: Rect,
+  pub header: Option<PaneHeaderLayout>,
+  pub gutter_x: f32,
+  pub gutter_width: f32,
+  pub show_line_numbers: bool,
+  pub is_diff_pane: bool,
+  pub code_x: f32,
+  pub code_max_width: f32,
+  pub font_size: f32,
+  pub line_height: f32,
+  pub rows: Vec<PaneRow>,
+  pub focus_groups: Vec<FocusGroupLayout>,
+  pub side_callouts: Vec<SideCalloutLayout>,
+}
+
+/// Laid-out bottom terminal output dock.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TerminalLayout {
+  pub rect: Rect,
+  pub font_size: f32,
+  pub line_height: f32,
+  pub command_y: Option<f32>,
+  pub command_x: f32,
+  pub command_runs: Vec<ShapedRun>,
+  pub exit_code: Option<i32>,
+  pub exit_badge_rect: Option<Rect>,
+  pub exit_badge_runs: Vec<ShapedRun>,
+  pub exit_badge_y: f32,
+  pub output_lines: Vec<(f32, Vec<ShapedRun>)>,
+  pub output_x: f32,
+}
+
+/// Optional subtle bottom caption below the card frame.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CaptionLayout {
+  pub x: f32,
+  pub y: f32,
+  pub runs: Vec<ShapedRun>,
+}
+
+/// Complete, pixel-exact layout ready for zero-`<foreignObject>` SVG/PNG/PDF rendering
+/// and deterministic quality linting.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CardLayout {
+  pub canvas_width: f32,
+  pub canvas_height: f32,
+  pub transparent: bool,
+  pub theme: ResolvedTheme,
+  pub theme_config: ThemeConfig,
+  pub effective_font_size: f32,
+  pub min_font_size: f32,
+  pub header: Option<HeaderBlockLayout>,
+  pub card_rect: Rect,
+  pub chrome: ChromeLayout,
+  pub split_layout: Option<SplitLayout>,
+  pub panes: Vec<PaneLayout>,
+  pub terminal: Option<TerminalLayout>,
+  pub caption: Option<CaptionLayout>,
+  pub metrics: LayoutMetrics,
+}
+
+/// Errors that prevent constructing a layout (e.g., invalid theme token override).
+#[derive(Debug, thiserror::Error)]
+pub enum LayoutError {
+  #[error(transparent)]
+  Theme(#[from] ThemeError),
+  #[error("sequence step index {index} out of bounds (len {len})")]
+  StepOutOfBounds { index: usize, len: usize },
+}
+
+/// Computes the deterministic layout for a static document (`single`, `split`, `diff`)
+/// or step `0` of a `sequence` document.
+pub fn layout_document(
+  doc: &Document,
+  text_engine: &mut TextEngine,
+  mode: TextRenderMode,
+) -> Result<CardLayout, LayoutError> {
+  layout_document_step(doc, 0, text_engine, mode)
+}
+
+/// Computes the deterministic layout for a specific `step_index` of a `sequence` document
+/// (or ignores `step_index` for static cards).
+pub fn layout_document_step(
+  doc: &Document,
+  step_index: usize,
+  text_engine: &mut TextEngine,
+  mode: TextRenderMode,
+) -> Result<CardLayout, LayoutError> {
+  let theme = ResolvedTheme::resolve(&doc.theme)?;
+  let min_font = doc.canvas.effective_min_font_size();
+  let is_split_horizontal = matches!(
+    &doc.card,
+    Card::Split(split) if split.layout == SplitLayout::Horizontal
+  );
+
+  // Determine target canvas dimensions.
+  let (preset_w, preset_h) = doc.canvas.preset.default_dimensions();
+  let fixed_w = doc.canvas.width.or(preset_w).map(|v| v as f32);
+  let fixed_h = doc.canvas.height.or(preset_h).map(|v| v as f32);
+
+  // Pick starting font size.
+  let initial_font = doc.canvas.font_size.unwrap_or_else(|| {
+    let base = default_start_font_size(doc.canvas.preset);
+    if is_split_horizontal {
+      (base * 0.85).max(min_font)
+    } else {
+      base
+    }
+  });
+
+  // For adaptive sizing (when user did not hardcode `canvas.font_size`), step down
+  // smoothly until the card fits within a fixed height or non-wrapping width budget.
+  let mut font_size = initial_font;
+  let mut best_layout = build_layout_pass(
+    doc,
+    step_index,
+    &theme,
+    font_size,
+    fixed_w,
+    fixed_h,
+    text_engine,
+    mode,
+  )?;
+
+  if doc.canvas.font_size.is_none() {
+    let floor = (min_font - 4.0).clamp(10.0, initial_font);
+    let pad = doc.canvas.padding as f32;
+    while font_size > floor + 0.01 {
+      let height_overflow = fixed_h.is_some_and(|h| {
+        let bottom = best_layout
+          .caption
+          .as_ref()
+          .map_or(best_layout.card_rect.bottom(), |c| c.y + 18.0);
+        bottom + pad > h + 0.5
+      });
+      let width_overflow =
+        doc.canvas.wrap == WrapMode::None && best_layout.metrics.max_overflow_px > 0.5;
+
+      if !height_overflow && !width_overflow {
+        break;
+      }
+
+      font_size = (font_size - 0.5).max(floor);
+      best_layout = build_layout_pass(
+        doc,
+        step_index,
+        &theme,
+        font_size,
+        fixed_w,
+        fixed_h,
+        text_engine,
+        mode,
+      )?;
+    }
+  }
+
+  Ok(best_layout)
+}
+
+const fn default_start_font_size(preset: CanvasPreset) -> f32 {
+  match preset {
+    CanvasPreset::Auto => 16.0,
+    CanvasPreset::Ppt16x9 => 21.0,
+    CanvasPreset::PptHalf => 17.0,
+    CanvasPreset::Video16x9 => 25.0,
+    CanvasPreset::Video9x16 => 23.0,
+    CanvasPreset::Square => 20.0,
+    CanvasPreset::A4Print => 13.0,
+  }
+}
+
+/// Internal intermediate descriptor unifying `SingleCard`, `CodePane`, `DiffCard`, and `SequenceStep`.
+struct PaneInput<'a> {
+  path_prefix: String,
+  scope_prefix: Option<String>,
+  label: Option<String>,
+  tone: Option<Tone>,
+  filename: Option<String>,
+  line_start: u32,
+  lines: Vec<HighlightedLine>,
+  diff_rows: Option<Vec<DiffRow>>,
+  focus: Option<&'a FocusSpec>,
+  diff_marks: &'a [DiffMark],
+  folds: &'a [FoldRange],
+  annotations: &'a [Annotation],
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_layout_pass(
+  doc: &Document,
+  step_index: usize,
+  theme: &ResolvedTheme,
+  font_size: f32,
+  fixed_w: Option<f32>,
+  fixed_h: Option<f32>,
+  text_engine: &mut TextEngine,
+  mode: TextRenderMode,
+) -> Result<CardLayout, LayoutError> {
+  let pad = doc.canvas.padding as f32;
+  let tab_size = doc.canvas.tab_size;
+  let custom_font = doc.theme.font_family.as_deref();
+  let mut metrics = LayoutMetrics::default();
+
+  // Extract normalized pane inputs, header filename/language, and terminal dock.
+  let (
+    pane_inputs,
+    split_layout,
+    split_ratio,
+    chrome_filename,
+    chrome_lang,
+    terminal_dock,
+    step_subtitle,
+  ) = extract_card_inputs(doc, step_index, theme, tab_size)?;
+
+  // Compute canvas width: either fixed or content-driven for `auto`.
+  let canvas_width = if let Some(w) = fixed_w {
+    w
+  } else {
+    estimate_auto_canvas_width(&pane_inputs, doc, font_size, pad, custom_font, text_engine)
+  };
+  let card_w = (canvas_width - 2.0 * pad).max(280.0);
+  let card_x = ((canvas_width - card_w) * 0.5).max(pad);
+
+  // 1. Optional outer title + subtitle header block.
+  let mut cursor_y = pad;
+  let header = build_header_block(
+    doc,
+    step_subtitle.as_deref(),
+    theme,
+    card_x,
+    card_w,
+    cursor_y,
+    font_size,
+    text_engine,
+    mode,
+    &mut metrics,
+  );
+  if let Some(ref h) = header {
+    cursor_y = h.rect.bottom() + 14.0;
+  }
+
+  let card_top = cursor_y;
+
+  // 2. Card window chrome bar.
+  let chrome = build_chrome_layout(
+    doc.theme.chrome,
+    chrome_filename.as_deref(),
+    chrome_lang.as_deref(),
+    theme,
+    card_x,
+    card_top,
+    card_w,
+    text_engine,
+    mode,
+  );
+  let mut inner_y = chrome.rect.bottom();
+
+  // 3. Lay out one or two panes.
+  let mut panes = Vec::with_capacity(pane_inputs.len());
+  match (split_layout, pane_inputs.len()) {
+    (Some(SplitLayout::Horizontal), 2) => {
+      let ratio = split_ratio.clamp(0.25, 0.75);
+      let left_w = (card_w * ratio).round();
+      let right_w = card_w - left_w;
+      let left_pane = layout_pane(
+        &pane_inputs[0],
+        doc,
+        theme,
+        &doc.overrides,
+        card_x,
+        inner_y,
+        left_w,
+        font_size,
+        text_engine,
+        mode,
+        &mut metrics,
+      );
+      let right_pane = layout_pane(
+        &pane_inputs[1],
+        doc,
+        theme,
+        &doc.overrides,
+        card_x + left_w,
+        inner_y,
+        right_w,
+        font_size,
+        text_engine,
+        mode,
+        &mut metrics,
+      );
+      let max_h = left_pane.rect.h.max(right_pane.rect.h);
+      let mut lp = left_pane;
+      let mut rp = right_pane;
+      lp.rect.h = max_h;
+      rp.rect.h = max_h;
+      inner_y += max_h;
+      panes.push(lp);
+      panes.push(rp);
+    }
+    _ => {
+      for input in &pane_inputs {
+        let pane = layout_pane(
+          input,
+          doc,
+          theme,
+          &doc.overrides,
+          card_x,
+          inner_y,
+          card_w,
+          font_size,
+          text_engine,
+          mode,
+          &mut metrics,
+        );
+        inner_y = pane.rect.bottom();
+        panes.push(pane);
+      }
+    }
+  }
+
+  // 4. Optional terminal output dock inside the bottom of the card frame.
+  let terminal = terminal_dock.map(|dock| {
+    let term = layout_terminal(
+      dock,
+      theme,
+      card_x,
+      inner_y,
+      card_w,
+      (font_size * 0.84).clamp(11.0, 20.0),
+      tab_size,
+      custom_font,
+      doc.theme.ligatures,
+      text_engine,
+      mode,
+      &mut metrics,
+    );
+    inner_y = term.rect.bottom();
+    term
+  });
+
+  let card_rect = Rect::new(card_x, card_top, card_w, (inner_y - card_top).max(60.0));
+
+  // 5. Optional subtle caption below the card frame.
+  let caption = doc
+    .meta
+    .caption
+    .as_deref()
+    .filter(|s| !s.trim().is_empty())
+    .map(|cap| {
+      let cap_size = (font_size * 0.72).clamp(11.0, 15.0);
+      let span = StyledSpan {
+        text: cap.to_string(),
+        color: theme.subtitle_fg,
+        bg: None,
+        style: FontStyle::default(),
+        byte_start: 0,
+        byte_end: cap.len(),
+      };
+      let shaped = text_engine.shape_spans(&[span], FontRole::Ui, cap_size, None, true, mode);
+      let cap_y = card_rect.bottom() + 24.0;
+      let cap_x = card_x + ((card_w - shaped.width) * 0.5).max(0.0);
+      CaptionLayout {
+        x: cap_x,
+        y: cap_y,
+        runs: shaped.runs,
+      }
+    });
+
+  let content_bottom = caption.as_ref().map_or(card_rect.bottom(), |c| c.y + 12.0);
+  let natural_height = content_bottom + pad;
+  let canvas_height = fixed_h.map_or(natural_height, |h| h.max(natural_height));
+
+  // Center vertically when fixed height exceeds natural content height.
+  let mut layout = CardLayout {
+    canvas_width,
+    canvas_height,
+    transparent: doc.canvas.transparent,
+    theme: theme.clone(),
+    theme_config: doc.theme.clone(),
+    effective_font_size: font_size,
+    min_font_size: doc.canvas.effective_min_font_size(),
+    header,
+    card_rect,
+    chrome,
+    split_layout,
+    panes,
+    terminal,
+    caption,
+    metrics,
+  };
+
+  if let Some(target_h) = fixed_h
+    && target_h > natural_height + 2.0
+  {
+    let dy = ((target_h - natural_height) * 0.5).floor();
+    shift_layout_y(&mut layout, dy);
+  }
+
+  Ok(layout)
+}
+
+#[allow(clippy::type_complexity)]
+fn extract_card_inputs<'a>(
+  doc: &'a Document,
+  step_index: usize,
+  theme: &ResolvedTheme,
+  tab_size: u8,
+) -> Result<
+  (
+    Vec<PaneInput<'a>>,
+    Option<SplitLayout>,
+    f32,
+    Option<String>,
+    Option<String>,
+    Option<&'a TerminalDock>,
+    Option<String>,
+  ),
+  LayoutError,
+> {
+  match &doc.card {
+    Card::Single(c) => {
+      let lines = highlight_code(&c.code, &c.language, theme, tab_size);
+      Ok((
+        vec![PaneInput {
+          path_prefix: "card".to_string(),
+          scope_prefix: None,
+          label: None,
+          tone: None,
+          filename: c.filename.clone(),
+          line_start: c.line_start,
+          lines,
+          diff_rows: None,
+          focus: c.focus.as_ref(),
+          diff_marks: &c.diff,
+          folds: &c.fold,
+          annotations: &c.annotations,
+        }],
+        None,
+        1.0,
+        c.filename.clone(),
+        Some(c.language.clone()),
+        c.terminal.as_ref(),
+        None,
+      ))
+    }
+    Card::Split(s) => {
+      let left_lines = highlight_code(&s.left.code, &s.left.language, theme, tab_size);
+      let right_lines = highlight_code(&s.right.code, &s.right.language, theme, tab_size);
+      let lang_label = if s.left.language == s.right.language {
+        Some(s.left.language.clone())
+      } else {
+        Some(format!("{} / {}", s.left.language, s.right.language))
+      };
+      Ok((
+        vec![
+          pane_input_from_code_pane("card.left", "left", &s.left, left_lines),
+          pane_input_from_code_pane("card.right", "right", &s.right, right_lines),
+        ],
+        Some(s.layout),
+        s.ratio,
+        None,
+        lang_label,
+        s.terminal.as_ref(),
+        None,
+      ))
+    }
+    Card::Diff(d) => {
+      let diff_rows = build_diff_rows(d, tab_size);
+      let joined = diff_rows
+        .iter()
+        .map(|r| r.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+      let lines = highlight_code(&joined, &d.language, theme, tab_size);
+      Ok((
+        vec![PaneInput {
+          path_prefix: "card".to_string(),
+          scope_prefix: None,
+          label: None,
+          tone: None,
+          filename: d.filename.clone(),
+          line_start: d.line_start,
+          lines,
+          diff_rows: Some(diff_rows),
+          focus: d.focus.as_ref(),
+          diff_marks: &[],
+          folds: &[],
+          annotations: &d.annotations,
+        }],
+        None,
+        1.0,
+        d.filename.clone(),
+        Some(format!("{} · diff", d.language)),
+        d.terminal.as_ref(),
+        None,
+      ))
+    }
+    Card::Sequence(seq) => {
+      if step_index >= seq.steps.len() {
+        return Err(LayoutError::StepOutOfBounds {
+          index: step_index,
+          len: seq.steps.len(),
+        });
+      }
+      let step = &seq.steps[step_index];
+      let code = seq.resolved_code(step_index).unwrap_or("");
+      let filename = seq.resolved_filename(step_index).map(String::from);
+      let lines = highlight_code(code, &seq.language, theme, tab_size);
+      Ok((
+        vec![PaneInput {
+          path_prefix: format!("card.steps[{step_index}]"),
+          scope_prefix: Some(step.id.clone()),
+          label: None,
+          tone: None,
+          filename: filename.clone(),
+          line_start: seq.line_start,
+          lines,
+          diff_rows: None,
+          focus: step.focus.as_ref(),
+          diff_marks: &step.diff,
+          folds: &step.fold,
+          annotations: &step.annotations,
+        }],
+        None,
+        1.0,
+        filename,
+        Some(seq.language.clone()),
+        step.terminal.as_ref(),
+        step.title.clone(),
+      ))
+    }
+  }
+}
+
+fn pane_input_from_code_pane<'a>(
+  path_prefix: &str,
+  scope: &str,
+  pane: &'a CodePane,
+  lines: Vec<HighlightedLine>,
+) -> PaneInput<'a> {
+  PaneInput {
+    path_prefix: path_prefix.to_string(),
+    scope_prefix: Some(scope.to_string()),
+    label: Some(pane.label.clone()),
+    tone: pane.tone,
+    filename: pane.filename.clone(),
+    line_start: pane.line_start,
+    lines,
+    diff_rows: None,
+    focus: pane.focus.as_ref(),
+    diff_marks: &pane.diff,
+    folds: &pane.fold,
+    annotations: &pane.annotations,
+  }
+}
+
+/// Computes diff rows from either `before`/`after` or `patch`.
+#[must_use]
+pub fn build_diff_rows(diff: &DiffCard, tab_size: u8) -> Vec<DiffRow> {
+  let word_inline = diff.view == DiffView::WordInline;
+  if let Some(patch) = diff.patch.as_deref() {
+    parse_unified_patch(patch, diff.line_start, tab_size, word_inline)
+  } else {
+    let before = diff.before.as_deref().unwrap_or("");
+    let after = diff.after.as_deref().unwrap_or("");
+    compute_diff(before, after, diff.line_start, tab_size, word_inline)
+  }
+}
+
+fn estimate_auto_canvas_width(
+  panes: &[PaneInput<'_>],
+  doc: &Document,
+  font_size: f32,
+  pad: f32,
+  custom_font: Option<&str>,
+  text_engine: &mut TextEngine,
+) -> f32 {
+  let mut max_line_w = 0.0f32;
+  for pane in panes {
+    for line in &pane.lines {
+      let w = text_engine.measure_text(
+        &line.text,
+        FontRole::Code,
+        font_size,
+        FontStyle::default(),
+        custom_font,
+      );
+      max_line_w = max_line_w.max(w);
+    }
+  }
+  let gutter = if doc.theme.line_numbers { 56.0 } else { 20.0 };
+  let multiplier = match &doc.card {
+    Card::Split(s) if s.layout == SplitLayout::Horizontal => 2.0,
+    _ => 1.0,
+  };
+  let desired = (max_line_w + gutter + 56.0) * multiplier + pad * 2.0;
+  desired.clamp(540.0, 1280.0).ceil()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_header_block(
+  doc: &Document,
+  step_subtitle: Option<&str>,
+  theme: &ResolvedTheme,
+  x: f32,
+  w: f32,
+  y: f32,
+  code_font_size: f32,
+  text_engine: &mut TextEngine,
+  mode: TextRenderMode,
+  metrics: &mut LayoutMetrics,
+) -> Option<HeaderBlockLayout> {
+  let title = doc.meta.title.trim();
+  if title.is_empty() {
+    return None;
+  }
+  let title_size = (code_font_size * 1.25).clamp(16.0, 32.0);
+  let title_span = StyledSpan {
+    text: title.to_string(),
+    color: theme.title_fg,
+    bg: None,
+    style: FontStyle {
+      bold: true,
+      italic: false,
+      underline: false,
+    },
+    byte_start: 0,
+    byte_end: title.len(),
+  };
+  let shaped_title =
+    text_engine.shape_spans(&[title_span], FontRole::Ui, title_size, None, true, mode);
+  for hit in shaped_title.missing_glyphs {
+    metrics.missing_glyphs.push(LineMissingGlyph {
+      path: "meta.title".to_string(),
+      display_line: None,
+      hit,
+    });
+  }
+
+  let title_y = y + title_size * 0.92;
+  let mut height = title_size * 1.3;
+
+  let subtitle_text = step_subtitle.filter(|s| !s.trim().is_empty()).or_else(|| {
+    doc
+      .meta
+      .subtitle
+      .as_deref()
+      .filter(|s| !s.trim().is_empty())
+  });
+
+  let (subtitle_y, subtitle_runs) = if let Some(sub) = subtitle_text {
+    let sub_size = (code_font_size * 0.82).clamp(12.0, 18.0);
+    let sub_span = StyledSpan {
+      text: sub.to_string(),
+      color: theme.subtitle_fg,
+      bg: None,
+      style: FontStyle::default(),
+      byte_start: 0,
+      byte_end: sub.len(),
+    };
+    let shaped_sub = text_engine.shape_spans(&[sub_span], FontRole::Ui, sub_size, None, true, mode);
+    for hit in shaped_sub.missing_glyphs {
+      metrics.missing_glyphs.push(LineMissingGlyph {
+        path: "meta.subtitle".to_string(),
+        display_line: None,
+        hit,
+      });
+    }
+    let sy = y + height + sub_size * 0.88;
+    height += sub_size * 1.35;
+    (Some(sy), shaped_sub.runs)
+  } else {
+    (None, Vec::new())
+  };
+
+  Some(HeaderBlockLayout {
+    rect: Rect::new(x, y, w, height),
+    title_y,
+    title_runs: shaped_title.runs,
+    subtitle_y,
+    subtitle_runs,
+  })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_chrome_layout(
+  style: ChromeStyle,
+  filename: Option<&str>,
+  language: Option<&str>,
+  theme: &ResolvedTheme,
+  x: f32,
+  y: f32,
+  w: f32,
+  text_engine: &mut TextEngine,
+  mode: TextRenderMode,
+) -> ChromeLayout {
+  let height = match style {
+    ChromeStyle::Macos | ChromeStyle::Terminal => 40.0,
+    ChromeStyle::Minimal => 32.0,
+    ChromeStyle::None => 0.0,
+  };
+  let rect = Rect::new(x, y, w, height);
+  if style == ChromeStyle::None {
+    return ChromeLayout {
+      style,
+      rect,
+      filename: None,
+      filename_runs: Vec::new(),
+      filename_x: x,
+      filename_y: y,
+      language_badge: None,
+      language_runs: Vec::new(),
+      language_rect: None,
+      language_y: y,
+    };
+  }
+
+  let font_sz = 13.0f32;
+  let baseline_y = y + height * 0.5 + font_sz * 0.34;
+
+  let (filename_runs, filename_x) = if let Some(name) = filename.filter(|s| !s.is_empty()) {
+    let span = StyledSpan {
+      text: name.to_string(),
+      color: theme.title_fg,
+      bg: None,
+      style: FontStyle {
+        bold: true,
+        italic: false,
+        underline: false,
+      },
+      byte_start: 0,
+      byte_end: name.len(),
+    };
+    let shaped = text_engine.shape_spans(&[span], FontRole::Ui, font_sz, None, true, mode);
+    let fx = match style {
+      ChromeStyle::Macos => x + (w - shaped.width) * 0.5,
+      ChromeStyle::Terminal => x + 38.0,
+      ChromeStyle::Minimal => x + 16.0,
+      ChromeStyle::None => x,
+    };
+    (shaped.runs, fx.max(x + 78.0))
+  } else {
+    (Vec::new(), x + 16.0)
+  };
+
+  let (language_runs, language_rect) = if let Some(lang) = language.filter(|s| !s.is_empty()) {
+    let badge_sz = 11.5f32;
+    let span = StyledSpan {
+      text: lang.to_string(),
+      color: theme.subtitle_fg,
+      bg: None,
+      style: FontStyle {
+        bold: true,
+        italic: false,
+        underline: false,
+      },
+      byte_start: 0,
+      byte_end: lang.len(),
+    };
+    let shaped = text_engine.shape_spans(&[span], FontRole::Ui, badge_sz, None, true, mode);
+    let bw = shaped.width + 16.0;
+    let bh = 20.0;
+    let bx = x + w - bw - 14.0;
+    let by = y + (height - bh) * 0.5;
+    (shaped.runs, Some(Rect::new(bx, by, bw, bh)))
+  } else {
+    (Vec::new(), None)
+  };
+
+  ChromeLayout {
+    style,
+    rect,
+    filename: filename.map(String::from),
+    filename_runs,
+    filename_x,
+    filename_y: baseline_y,
+    language_badge: language.map(String::from),
+    language_runs,
+    language_rect,
+    language_y: y + height * 0.5 + 4.0,
+  }
+}
+
+/// Resolved inline annotation waiting to be placed on a specific source line.
+struct ResolvedAnnotation<'a> {
+  ann: &'a Annotation,
+  line_idx: usize,
+  token_span: Option<(usize, usize)>,
+}
+
+/// Resolved focus item targeting `[start_line..=end_line]`.
+struct ResolvedFocusItem<'a> {
+  item_idx: usize,
+  end_line: usize,
+  tone: Tone,
+  badge: Option<String>,
+  pretty_badge: Option<String>,
+  label: Option<&'a str>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn layout_pane(
+  input: &PaneInput<'_>,
+  doc: &Document,
+  theme: &ResolvedTheme,
+  overrides: &Overrides,
+  x: f32,
+  y: f32,
+  w: f32,
+  font_size: f32,
+  text_engine: &mut TextEngine,
+  mode: TextRenderMode,
+  metrics: &mut LayoutMetrics,
+) -> PaneLayout {
+  let custom_font = doc.theme.font_family.as_deref();
+  let plain_lines: Vec<String> = input.lines.iter().map(|l| l.text.clone()).collect();
+  let line_count = plain_lines.len();
+  let is_diff_pane = input.diff_rows.is_some();
+
+  // Optional split-pane header strip.
+  let mut cursor_y = y;
+  let header = input.label.as_deref().map(|label| {
+    let tone = input.tone.unwrap_or(Tone::Accent);
+    let h = 34.0;
+    let rect = Rect::new(x, cursor_y, w, h);
+    let pal = theme.tone(tone);
+    let label_span = StyledSpan {
+      text: label.to_string(),
+      color: pal.label_fg,
+      bg: None,
+      style: FontStyle {
+        bold: true,
+        italic: false,
+        underline: false,
+      },
+      byte_start: 0,
+      byte_end: label.len(),
+    };
+    let shaped_label = text_engine.shape_spans(&[label_span], FontRole::Ui, 13.0, None, true, mode);
+
+    let (fn_runs, fn_x) = if let Some(fname) = input.filename.as_deref().filter(|s| !s.is_empty()) {
+      let fn_span = StyledSpan {
+        text: fname.to_string(),
+        color: theme.subtitle_fg,
+        bg: None,
+        style: FontStyle::default(),
+        byte_start: 0,
+        byte_end: fname.len(),
+      };
+      let shaped_fn =
+        text_engine.shape_spans(&[fn_span], FontRole::Code, 11.5, custom_font, true, mode);
+      let fx = (x + w - shaped_fn.width - 14.0).max(x + 16.0 + shaped_label.width + 12.0);
+      (shaped_fn.runs, fx)
+    } else {
+      (Vec::new(), x + w - 14.0)
+    };
+
+    cursor_y += h;
+    PaneHeaderLayout {
+      rect,
+      label: label.to_string(),
+      tone,
+      runs: shaped_label.runs,
+      text_x: x + 16.0,
+      text_y: rect.y + 21.5,
+      filename: input.filename.clone(),
+      filename_runs: fn_runs,
+      filename_x: fn_x,
+    }
+  });
+
+  // Resolve all focus items.
+  let mut focus_items: Vec<ResolvedFocusItem<'_>> = Vec::new();
+  let mut focused_lines: BTreeMap<usize, usize> = BTreeMap::new(); // line_idx -> focus_group_idx
+  let mut focus_mode = FocusMode::Spotlight;
+  let mut dim_opacity = 1.0f32;
+
+  if let Some(focus) = input.focus {
+    focus_mode = focus.mode;
+    metrics.has_focus = true;
+    dim_opacity = match focus.mode {
+      FocusMode::Band => 1.0,
+      FocusMode::Box => focus.dim_opacity.unwrap_or(1.0),
+      FocusMode::Spotlight | FocusMode::Popout => focus
+        .dim_opacity
+        .unwrap_or(theme.default_dim_opacity)
+        .clamp(0.15, 1.0),
+    };
+    if matches!(focus.mode, FocusMode::Spotlight | FocusMode::Popout) || focus.dim_opacity.is_some()
+    {
+      metrics.effective_dim_opacity = Some(
+        metrics
+          .effective_dim_opacity
+          .map_or(dim_opacity, |prev| prev.min(dim_opacity)),
+      );
+    }
+
+    for (idx, item) in focus.items.iter().enumerate() {
+      metrics.focus_tones.push(item.tone);
+      match resolve_anchor(&item.target, &plain_lines, input.line_start) {
+        Ok(res) => {
+          let group_idx = focus_items.len();
+          for line_idx in res.start_line..=res.end_line {
+            focused_lines.entry(line_idx).or_insert(group_idx);
+          }
+          focus_items.push(ResolvedFocusItem {
+            item_idx: idx,
+            end_line: res.end_line,
+            tone: item.tone,
+            badge: item.badge.clone(),
+            pretty_badge: item.badge.as_deref().map(prettify_badge),
+            label: item.label.as_deref(),
+          });
+        }
+        Err(err) => {
+          metrics.anchor_errors.push(AnchorDiagnostic {
+            path: format!("{}.focus.items[{idx}].target", input.path_prefix),
+            message: err.message,
+            suggestion: err.suggestion,
+          });
+        }
+      }
+    }
+  }
+
+  // Resolve explicit line diff marks (for single/split/sequence).
+  let mut line_diff_kinds: BTreeMap<usize, DiffLineKind> = BTreeMap::new();
+  if let Some(ref diff_rows) = input.diff_rows {
+    for (idx, row) in diff_rows.iter().enumerate() {
+      if row.kind != DiffLineKind::Context {
+        line_diff_kinds.insert(idx, row.kind);
+      }
+    }
+  } else {
+    for (idx, mark) in input.diff_marks.iter().enumerate() {
+      match resolve_anchor(&mark.target, &plain_lines, input.line_start) {
+        Ok(res) => {
+          let dk = match mark.kind {
+            DiffMarkKind::Added => DiffLineKind::Added,
+            DiffMarkKind::Removed => DiffLineKind::Removed,
+            DiffMarkKind::Modified => DiffLineKind::Modified,
+          };
+          for line_idx in res.start_line..=res.end_line {
+            line_diff_kinds.insert(line_idx, dk);
+          }
+        }
+        Err(err) => {
+          metrics.anchor_errors.push(AnchorDiagnostic {
+            path: format!("{}.diff[{idx}].target", input.path_prefix),
+            message: err.message,
+            suggestion: err.suggestion,
+          });
+        }
+      }
+    }
+  }
+
+  // Resolve explicit fold ranges + `focus.context_lines` auto-folding.
+  let mut hidden_labels: BTreeMap<usize, Option<String>> = BTreeMap::new();
+  for (idx, fold) in input.folds.iter().enumerate() {
+    match resolve_anchor(&fold.target, &plain_lines, input.line_start) {
+      Ok(res) => {
+        for line_idx in res.start_line..=res.end_line {
+          hidden_labels.insert(line_idx, fold.label.clone());
+        }
+      }
+      Err(err) => {
+        metrics.anchor_errors.push(AnchorDiagnostic {
+          path: format!("{}.fold[{idx}].target", input.path_prefix),
+          message: err.message,
+          suggestion: err.suggestion,
+        });
+      }
+    }
+  }
+
+  if let Some(focus) = input.focus
+    && let Some(ctx) = focus.context_lines
+    && !focused_lines.is_empty()
+  {
+    let ctx_usize = usize::from(ctx);
+    let mut keep = BTreeSet::new();
+    for &f_line in focused_lines.keys() {
+      let lo = f_line.saturating_sub(ctx_usize);
+      let hi = (f_line + ctx_usize).min(line_count.saturating_sub(1));
+      for k in lo..=hi {
+        keep.insert(k);
+      }
+    }
+    for line_idx in 0..line_count {
+      if !keep.contains(&line_idx) {
+        hidden_labels.entry(line_idx).or_insert(None);
+      }
+    }
+  }
+
+  // Resolve inline token annotations.
+  let mut resolved_annotations: Vec<ResolvedAnnotation<'_>> = Vec::new();
+  for (idx, ann) in input.annotations.iter().enumerate() {
+    match resolve_anchor(&ann.target, &plain_lines, input.line_start) {
+      Ok(res) => {
+        resolved_annotations.push(ResolvedAnnotation {
+          ann,
+          line_idx: res.start_line,
+          token_span: res.token_span,
+        });
+      }
+      Err(err) => {
+        metrics.anchor_errors.push(AnchorDiagnostic {
+          path: format!("{}.annotations[{idx}].target", input.path_prefix),
+          message: err.message,
+          suggestion: err.suggestion,
+        });
+      }
+    }
+  }
+
+  // Compute gutter width & usable code area.
+  let max_line_no = input.line_start.saturating_add(line_count as u32);
+  let digits = max_line_no.to_string().len().max(2);
+  let char_w = text_engine
+    .measure_text(
+      "0",
+      FontRole::Code,
+      font_size,
+      FontStyle::default(),
+      custom_font,
+    )
+    .max(font_size * 0.6);
+
+  let show_line_numbers = doc.theme.line_numbers;
+  let gutter_x = x + 14.0;
+  let gutter_width = if show_line_numbers {
+    let base = (digits as f32) * char_w + 16.0;
+    if is_diff_pane {
+      base + (digits as f32) * char_w + 22.0
+    } else if !line_diff_kinds.is_empty() {
+      base + 16.0
+    } else {
+      base
+    }
+  } else if is_diff_pane || !line_diff_kinds.is_empty() {
+    24.0
+  } else {
+    8.0
+  };
+
+  let code_x = gutter_x + gutter_width + 10.0;
+  let right_pad = 22.0;
+  let code_max_width = (x + w - code_x - right_pad).max(120.0);
+  let line_height = (font_size * 1.52).round().max(font_size + 6.0);
+  let top_pad = 14.0;
+  let bottom_pad = 16.0;
+
+  cursor_y += top_pad;
+  let mut rows: Vec<PaneRow> = Vec::new();
+  let mut side_callouts: Vec<SideCalloutLayout> = Vec::new();
+  let mut focus_group_bounds: BTreeMap<usize, (f32, f32)> = BTreeMap::new(); // group_idx -> (top, bottom)
+
+  let mut line_idx = 0usize;
+  while line_idx < line_count {
+    // Emit collapsed fold band for contiguous hidden lines.
+    if hidden_labels.contains_key(&line_idx) {
+      let fold_start = line_idx;
+      let mut custom_label = hidden_labels.get(&line_idx).and_then(|l| l.clone());
+      while line_idx < line_count && hidden_labels.contains_key(&line_idx) {
+        if custom_label.is_none() {
+          custom_label = hidden_labels.get(&line_idx).and_then(|l| l.clone());
+        }
+        line_idx += 1;
+      }
+      let hidden_count = line_idx - fold_start;
+      let label = custom_label.unwrap_or_else(|| {
+        if hidden_count == 1 {
+          "··· 1 line hidden ···".to_string()
+        } else {
+          format!("··· {hidden_count} lines hidden ···")
+        }
+      });
+      let fold_h = (line_height * 0.92).max(22.0);
+      let fold_sz = (font_size * 0.78).clamp(11.0, 14.0);
+      let fold_span = StyledSpan {
+        text: label.clone(),
+        color: theme.fold_fg,
+        bg: None,
+        style: FontStyle {
+          bold: false,
+          italic: true,
+          underline: false,
+        },
+        byte_start: 0,
+        byte_end: label.len(),
+      };
+      let shaped = text_engine.shape_spans(&[fold_span], FontRole::Ui, fold_sz, None, true, mode);
+      rows.push(PaneRow::Fold(FoldRowLayout {
+        y: cursor_y,
+        height: fold_h,
+        baseline_y: cursor_y + fold_h * 0.5 + fold_sz * 0.34,
+        hidden_count,
+        label,
+        runs: shaped.runs,
+        text_x: code_x + 8.0,
+      }));
+      cursor_y += fold_h;
+      continue;
+    }
+
+    let hl_line = &input.lines[line_idx];
+    let display_no = input
+      .diff_rows
+      .as_ref()
+      .and_then(|dr| dr.get(line_idx).and_then(|r| r.new_line.or(r.old_line)))
+      .unwrap_or(input.line_start + line_idx as u32);
+    let old_no = input
+      .diff_rows
+      .as_ref()
+      .and_then(|dr| dr.get(line_idx).and_then(|r| r.old_line));
+    let new_no = input
+      .diff_rows
+      .as_ref()
+      .and_then(|dr| dr.get(line_idx).and_then(|r| r.new_line));
+
+    let focus_group_idx = focused_lines.get(&line_idx).copied();
+    let row_opacity = if !focused_lines.is_empty() && focus_group_idx.is_none() {
+      dim_opacity
+    } else {
+      1.0
+    };
+    let diff_kind = line_diff_kinds.get(&line_idx).copied();
+
+    // Wrap long lines according to `canvas.wrap`.
+    let wrapped_chunks: Vec<Vec<StyledSpan>> = match doc.canvas.wrap {
+      WrapMode::None => vec![hl_line.spans.clone()],
+      WrapMode::Auto => text_engine.wrap_spans(
+        &hl_line.spans,
+        FontRole::Code,
+        font_size,
+        custom_font,
+        code_max_width,
+        false,
+      ),
+      WrapMode::Hard => text_engine.wrap_spans(
+        &hl_line.spans,
+        FontRole::Code,
+        font_size,
+        custom_font,
+        code_max_width,
+        true,
+      ),
+    };
+
+    let mut first_row_y = cursor_y;
+    let mut first_row_w = 0.0f32;
+    let mut last_row_bottom = cursor_y;
+
+    for (chunk_idx, chunk_spans) in wrapped_chunks.iter().enumerate() {
+      let shaped = text_engine.shape_spans(
+        chunk_spans,
+        FontRole::Code,
+        font_size,
+        custom_font,
+        doc.theme.ligatures,
+        mode,
+      );
+
+      for hit in shaped.missing_glyphs {
+        metrics.missing_glyphs.push(LineMissingGlyph {
+          path: format!("{}.code", input.path_prefix),
+          display_line: Some(display_no),
+          hit,
+        });
+      }
+
+      let overflow_px = (shaped.width - code_max_width).max(0.0);
+      if overflow_px > 0.5 && doc.canvas.wrap == WrapMode::None {
+        metrics.max_overflow_px = metrics.max_overflow_px.max(overflow_px);
+        metrics.overflow_lines.push(OverflowHit {
+          path: format!("{}.code", input.path_prefix),
+          display_line: display_no,
+          overflow_px,
+        });
+      }
+
+      // Compute measured intraline word-diff highlight rectangles for this chunk.
+      let mut word_highlights = Vec::new();
+      if chunk_idx == 0
+        && let Some(ref diff_rows) = input.diff_rows
+        && let Some(drow) = diff_rows.get(line_idx)
+      {
+        for &(ws, we) in &drow.word_highlights {
+          let (wx, ww) = text_engine.measure_byte_range(
+            &hl_line.text,
+            ws,
+            we,
+            FontRole::Code,
+            font_size,
+            custom_font,
+          );
+          if ww > 0.5 {
+            word_highlights.push((code_x + wx, ww));
+          }
+        }
+      }
+
+      let row_y = cursor_y;
+      let baseline_y = row_y + (line_height + font_size * 0.72) * 0.5;
+      if chunk_idx == 0 {
+        first_row_y = row_y;
+        first_row_w = shaped.width;
+      }
+      last_row_bottom = row_y + line_height;
+
+      if let Some(g_idx) = focus_group_idx {
+        let entry = focus_group_bounds
+          .entry(g_idx)
+          .or_insert((row_y, row_y + line_height));
+        entry.0 = entry.0.min(row_y);
+        entry.1 = entry.1.max(row_y + line_height);
+      }
+
+      rows.push(PaneRow::Code(CodeRowLayout {
+        source_line_idx: line_idx,
+        display_line_no: if chunk_idx == 0 {
+          if is_diff_pane {
+            new_no
+          } else {
+            Some(display_no)
+          }
+        } else {
+          None
+        },
+        old_line_no: if chunk_idx == 0 { old_no } else { None },
+        is_continuation: chunk_idx > 0,
+        y: row_y,
+        height: line_height,
+        baseline_y,
+        diff_kind,
+        word_highlights,
+        focus_group_idx,
+        opacity: row_opacity,
+        runs: shaped.runs,
+        measured_width: shaped.width,
+        overflow_px,
+      }));
+      metrics.visible_code_lines += 1;
+      cursor_y += line_height;
+    }
+
+    // Place any inline token annotations targeting this line.
+    for resolved in resolved_annotations
+      .iter()
+      .filter(|a| a.line_idx == line_idx)
+    {
+      let ann = resolved.ann;
+      let ov = overrides.annotations.get(&ann.id);
+      let effective_placement = ov.and_then(|o| o.placement).unwrap_or(ann.placement);
+      let (dx, dy) = ov.map_or((0.0, 0.0), |o| (o.dx, o.dy));
+
+      let (tok_x, tok_w) = if let Some((bs, be)) = resolved.token_span {
+        let (rx, rw) = text_engine.measure_byte_range(
+          &hl_line.text,
+          bs,
+          be,
+          FontRole::Code,
+          font_size,
+          custom_font,
+        );
+        (code_x + rx, rw.max(12.0))
+      } else {
+        (code_x, first_row_w.clamp(24.0, code_max_width))
+      };
+
+      let right_space = (x + w - 16.0) - (code_x + first_row_w + 24.0);
+      let use_right = match effective_placement {
+        AnnotationPlacement::Right => true,
+        AnnotationPlacement::Below => false,
+        AnnotationPlacement::Auto => right_space >= 240.0 && input.label.is_none(),
+      };
+
+      if use_right {
+        let callout = build_side_callout(
+          ann.id.clone(),
+          true,
+          ann.tone,
+          None,
+          &ann.label,
+          tok_x,
+          first_row_y,
+          tok_w,
+          code_x + first_row_w,
+          (code_x + first_row_w + 26.0).min(x + w - 180.0),
+          (x + w - 16.0) - (code_x + first_row_w + 26.0).min(x + w - 180.0),
+          dx,
+          dy,
+          font_size,
+          theme,
+          text_engine,
+          mode,
+          &side_callouts,
+        );
+        side_callouts.push(callout);
+      } else {
+        let callout = build_inline_callout(
+          ann.id.clone(),
+          true,
+          ann.tone,
+          None,
+          &ann.label,
+          tok_x,
+          tok_w,
+          first_row_y,
+          last_row_bottom - first_row_y,
+          code_x,
+          code_max_width,
+          cursor_y + 4.0,
+          dx,
+          dy,
+          font_size,
+          theme,
+          text_engine,
+          mode,
+        );
+        cursor_y = callout.pill_rect.bottom() + 6.0;
+        rows.push(PaneRow::InlineCallout(callout));
+      }
+    }
+
+    // If this line is the LAST line of a FocusItem with an inline `label`, place the focus label.
+    for item in &focus_items {
+      if item.end_line != line_idx {
+        continue;
+      }
+      let Some(label_text) = item.label.filter(|s| !s.trim().is_empty()) else {
+        continue;
+      };
+      let ov = lookup_focus_override(overrides, input.scope_prefix.as_deref(), item);
+      let (dx, dy) = ov.map_or((0.0, 0.0), |o| (o.dx, o.dy));
+      let key = item
+        .badge
+        .clone()
+        .unwrap_or_else(|| format!("item:{}", item.item_idx));
+      let callout = build_inline_callout(
+        key,
+        false,
+        item.tone,
+        item.pretty_badge.clone(),
+        label_text,
+        code_x,
+        (first_row_w).clamp(32.0, code_max_width),
+        first_row_y,
+        last_row_bottom - first_row_y,
+        code_x,
+        code_max_width,
+        cursor_y + 5.0,
+        dx,
+        dy,
+        font_size,
+        theme,
+        text_engine,
+        mode,
+      );
+      cursor_y = callout.pill_rect.bottom() + 8.0;
+      rows.push(PaneRow::InlineCallout(callout));
+    }
+
+    line_idx += 1;
+  }
+
+  // Build FocusGroupLayout boxes covering each resolved FocusItem.
+  let mut focus_groups = Vec::new();
+  for (g_idx, item) in focus_items.iter().enumerate() {
+    let Some(&(top_y, bot_y)) = focus_group_bounds.get(&g_idx) else {
+      continue;
+    };
+    let rect = Rect::new(
+      x + 4.0,
+      top_y - 2.0,
+      (w - 8.0).max(40.0),
+      (bot_y - top_y) + 4.0,
+    );
+    let popout_scale = if focus_mode == FocusMode::Popout {
+      1.035
+    } else {
+      1.0
+    };
+
+    let (badge_rect, badge_runs, badge_y) = if let Some(ref btext) = item.pretty_badge {
+      let pal = theme.tone(item.tone);
+      let b_sz = (font_size * 0.72).clamp(11.0, 15.0);
+      let b_span = StyledSpan {
+        text: btext.clone(),
+        color: pal.badge_fg,
+        bg: None,
+        style: FontStyle {
+          bold: true,
+          italic: false,
+          underline: false,
+        },
+        byte_start: 0,
+        byte_end: btext.len(),
+      };
+      let shaped = text_engine.shape_spans(&[b_span], FontRole::Ui, b_sz, None, true, mode);
+      let bw = (shaped.width + 12.0).max(22.0);
+      let bh = 22.0;
+      let bx = rect.right() - bw - 10.0;
+      let by = rect.y + ((rect.h - bh) * 0.5).clamp(2.0, 8.0);
+      (
+        Some(Rect::new(bx, by, bw, bh)),
+        shaped.runs,
+        by + bh * 0.5 + b_sz * 0.34,
+      )
+    } else {
+      (None, Vec::new(), rect.y)
+    };
+
+    focus_groups.push(FocusGroupLayout {
+      item_index: item.item_idx,
+      mode: focus_mode,
+      tone: item.tone,
+      badge: item.pretty_badge.clone(),
+      rect,
+      popout_scale,
+      badge_rect,
+      badge_runs,
+      badge_y,
+    });
+  }
+
+  // Audit geometric collisions among callouts and between callouts and code text.
+  detect_pane_collisions(&input.path_prefix, code_x, &rows, &side_callouts, metrics);
+
+  // Ensure pane height covers all rows AND any vertically stacked side callouts.
+  let max_side_bottom = side_callouts
+    .iter()
+    .map(|c| c.box_rect.bottom())
+    .fold(cursor_y, f32::max);
+  let pane_bottom = cursor_y.max(max_side_bottom) + bottom_pad;
+
+  PaneLayout {
+    path_prefix: input.path_prefix.clone(),
+    rect: Rect::new(x, y, w, (pane_bottom - y).max(48.0)),
+    header,
+    gutter_x,
+    gutter_width,
+    show_line_numbers,
+    is_diff_pane,
+    code_x,
+    code_max_width,
+    font_size,
+    line_height,
+    rows,
+    focus_groups,
+    side_callouts,
+  }
+}
+
+fn lookup_focus_override<'a>(
+  overrides: &'a Overrides,
+  scope: Option<&str>,
+  item: &ResolvedFocusItem<'_>,
+) -> Option<&'a crate::ir::OffsetOverride> {
+  if let Some(badge) = item.badge.as_deref() {
+    if let Some(prefix) = scope
+      && let Some(ov) = overrides.focus_labels.get(&format!("{prefix}:{badge}"))
+    {
+      return Some(ov);
+    }
+    if let Some(ov) = overrides.focus_labels.get(badge) {
+      return Some(ov);
+    }
+  }
+  let idx_key = format!("item:{}", item.item_idx);
+  if let Some(prefix) = scope
+    && let Some(ov) = overrides.focus_labels.get(&format!("{prefix}:{idx_key}"))
+  {
+    return Some(ov);
+  }
+  overrides.focus_labels.get(&idx_key)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_inline_callout(
+  key: String,
+  is_annotation: bool,
+  tone: Tone,
+  badge: Option<String>,
+  label: &str,
+  anchor_x: f32,
+  anchor_w: f32,
+  anchor_row_y: f32,
+  anchor_row_h: f32,
+  code_x: f32,
+  code_max_width: f32,
+  top_y: f32,
+  dx: f32,
+  dy: f32,
+  code_font_size: f32,
+  theme: &ResolvedTheme,
+  text_engine: &mut TextEngine,
+  mode: TextRenderMode,
+) -> InlineCalloutRowLayout {
+  let pal = theme.tone(tone);
+  let label_sz = (code_font_size * 0.76).clamp(11.5, 16.0);
+  let label_lh = (label_sz * 1.42).round().max(label_sz + 4.0);
+  let pad_x = 12.0;
+  let pad_y = 6.0;
+  let badge_slot = if badge.is_some() { 26.0 } else { 0.0 };
+  let max_text_w = (code_max_width - pad_x * 2.0 - badge_slot - 8.0).max(120.0);
+
+  let span = StyledSpan {
+    text: label.to_string(),
+    color: pal.label_fg,
+    bg: None,
+    style: FontStyle {
+      bold: false,
+      italic: false,
+      underline: false,
+    },
+    byte_start: 0,
+    byte_end: label.len(),
+  };
+  let wrapped = text_engine.wrap_spans(&[span], FontRole::Ui, label_sz, None, max_text_w, false);
+  let mut shaped_lines = Vec::with_capacity(wrapped.len());
+  let mut max_w = 0.0f32;
+  for chunk in &wrapped {
+    let sl = text_engine.shape_spans(chunk, FontRole::Ui, label_sz, None, true, mode);
+    max_w = max_w.max(sl.width);
+    shaped_lines.push(sl);
+  }
+
+  let pill_w = (max_w + pad_x * 2.0 + badge_slot).min(code_max_width);
+  let pill_h = (shaped_lines.len() as f32) * label_lh + pad_y * 2.0;
+
+  // Align pill left near anchor_x while keeping it cleanly inside [code_x, code_x + code_max_width].
+  let ideal_x = anchor_x.min(code_x + code_max_width - pill_w).max(code_x);
+  let pill_rect = Rect::new(ideal_x + dx, top_y + dy, pill_w, pill_h);
+
+  let (badge_rect, badge_runs, badge_y) = if let Some(ref btext) = badge {
+    let b_sz = (label_sz * 0.92).clamp(11.0, 14.0);
+    let b_span = StyledSpan {
+      text: btext.clone(),
+      color: pal.badge_fg,
+      bg: None,
+      style: FontStyle {
+        bold: true,
+        italic: false,
+        underline: false,
+      },
+      byte_start: 0,
+      byte_end: btext.len(),
+    };
+    let shaped = text_engine.shape_spans(&[b_span], FontRole::Ui, b_sz, None, true, mode);
+    let bw = (shaped.width + 8.0).max(20.0);
+    let bh = 20.0;
+    let bx = pill_rect.x + 8.0;
+    let by = pill_rect.y + (pill_rect.h - bh) * 0.5;
+    (
+      Some(Rect::new(bx, by, bw, bh)),
+      shaped.runs,
+      by + bh * 0.5 + b_sz * 0.34,
+    )
+  } else {
+    (None, Vec::new(), pill_rect.y)
+  };
+
+  InlineCalloutRowLayout {
+    key,
+    is_annotation,
+    tone,
+    badge,
+    anchor_x,
+    anchor_w,
+    anchor_row_y,
+    anchor_row_h,
+    pill_rect,
+    text_x: pill_rect.x + pad_x + badge_slot,
+    text_y: pill_rect.y + pad_y + label_sz * 0.88,
+    line_height: label_lh,
+    text_lines: shaped_lines,
+    badge_rect,
+    badge_runs,
+    badge_y,
+  }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_side_callout(
+  key: String,
+  is_annotation: bool,
+  tone: Tone,
+  badge: Option<String>,
+  label: &str,
+  anchor_x: f32,
+  anchor_y: f32,
+  anchor_w: f32,
+  code_end_x: f32,
+  box_x: f32,
+  avail_w: f32,
+  dx: f32,
+  dy: f32,
+  code_font_size: f32,
+  theme: &ResolvedTheme,
+  text_engine: &mut TextEngine,
+  mode: TextRenderMode,
+  existing: &[SideCalloutLayout],
+) -> SideCalloutLayout {
+  let pal = theme.tone(tone);
+  let label_sz = (code_font_size * 0.74).clamp(11.5, 15.0);
+  let label_lh = (label_sz * 1.38).round().max(label_sz + 4.0);
+  let pad_x = 10.0;
+  let pad_y = 6.0;
+  let max_w = (avail_w - pad_x * 2.0).max(120.0);
+
+  let span = StyledSpan {
+    text: label.to_string(),
+    color: pal.label_fg,
+    bg: None,
+    style: FontStyle::default(),
+    byte_start: 0,
+    byte_end: label.len(),
+  };
+  let wrapped = text_engine.wrap_spans(&[span], FontRole::Ui, label_sz, None, max_w, false);
+  let mut shaped_lines = Vec::with_capacity(wrapped.len());
+  let mut text_w = 0.0f32;
+  for chunk in &wrapped {
+    let sl = text_engine.shape_spans(chunk, FontRole::Ui, label_sz, None, true, mode);
+    text_w = text_w.max(sl.width);
+    shaped_lines.push(sl);
+  }
+
+  let box_w = (text_w + pad_x * 2.0).min(avail_w.max(140.0));
+  let box_h = (shaped_lines.len() as f32) * label_lh + pad_y * 2.0;
+
+  // Auto-stack below existing side callouts when dx/dy are zero.
+  let mut box_y = anchor_y - 2.0;
+  if dx.abs() < 0.01 && dy.abs() < 0.01 {
+    for prev in existing {
+      let candidate = Rect::new(box_x, box_y, box_w, box_h);
+      if candidate.intersects(prev.box_rect) {
+        box_y = prev.box_rect.bottom() + 6.0;
+      }
+    }
+  }
+
+  let box_rect = Rect::new(box_x + dx, box_y + dy, box_w, box_h);
+  SideCalloutLayout {
+    key,
+    is_annotation,
+    tone,
+    badge,
+    anchor_x,
+    anchor_y,
+    anchor_w,
+    code_end_x,
+    box_rect,
+    text_x: box_rect.x + pad_x,
+    text_y: box_rect.y + pad_y + label_sz * 0.88,
+    line_height: label_lh,
+    text_lines: shaped_lines,
+    badge_rect: None,
+    badge_runs: Vec::new(),
+    badge_y: box_rect.y,
+  }
+}
+
+fn detect_pane_collisions(
+  path_prefix: &str,
+  code_x: f32,
+  rows: &[PaneRow],
+  side_callouts: &[SideCalloutLayout],
+  metrics: &mut LayoutMetrics,
+) {
+  let mut code_boxes: Vec<(String, Rect)> = Vec::new();
+  let mut callout_boxes: Vec<(String, Rect)> = Vec::new();
+
+  for row in rows {
+    match row {
+      PaneRow::Code(c) if c.measured_width > 0.5 => {
+        let label = c.display_line_no.map_or_else(
+          || format!("row@{}", c.source_line_idx + 1),
+          |n| format!("L{n}"),
+        );
+        code_boxes.push((label, Rect::new(code_x, c.y, c.measured_width, c.height)));
+      }
+      PaneRow::InlineCallout(ic) => {
+        callout_boxes.push((ic.key.clone(), ic.pill_rect));
+      }
+      _ => {}
+    }
+  }
+  for sc in side_callouts {
+    callout_boxes.push((sc.key.clone(), sc.box_rect));
+  }
+
+  // Pairwise callout-callout collision check.
+  for i in 0..callout_boxes.len() {
+    for j in (i + 1)..callout_boxes.len() {
+      if callout_boxes[i].1.intersects(callout_boxes[j].1) {
+        metrics.annotation_collisions.push(CollisionHit {
+          path: format!("{path_prefix}.annotations"),
+          label_a: callout_boxes[i].0.clone(),
+          label_b: callout_boxes[j].0.clone(),
+        });
+      }
+    }
+    // Callout vs code text collision check.
+    for (code_label, code_rect) in &code_boxes {
+      if callout_boxes[i].1.intersects(*code_rect) {
+        metrics.annotation_collisions.push(CollisionHit {
+          path: format!("{path_prefix}.annotations"),
+          label_a: callout_boxes[i].0.clone(),
+          label_b: code_label.clone(),
+        });
+        break;
+      }
+    }
+  }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn layout_terminal(
+  dock: &TerminalDock,
+  theme: &ResolvedTheme,
+  x: f32,
+  y: f32,
+  w: f32,
+  font_size: f32,
+  tab_size: u8,
+  custom_font: Option<&str>,
+  ligatures: bool,
+  text_engine: &mut TextEngine,
+  mode: TextRenderMode,
+  metrics: &mut LayoutMetrics,
+) -> TerminalLayout {
+  let line_height = (font_size * 1.48).round().max(font_size + 5.0);
+  let pad_x = 18.0;
+  let pad_y = 12.0;
+  let mut cursor_y = y + pad_y;
+
+  let mut command_y = None;
+  let mut command_runs = Vec::new();
+  if let Some(cmd) = dock.command.as_deref().filter(|s| !s.trim().is_empty()) {
+    let prompt_span = StyledSpan {
+      text: "$ ".to_string(),
+      color: theme.tone(Tone::Success).stroke,
+      bg: None,
+      style: FontStyle {
+        bold: true,
+        italic: false,
+        underline: false,
+      },
+      byte_start: 0,
+      byte_end: 2,
+    };
+    let cmd_span = StyledSpan {
+      text: cmd.to_string(),
+      color: theme.title_fg,
+      bg: None,
+      style: FontStyle {
+        bold: true,
+        italic: false,
+        underline: false,
+      },
+      byte_start: 2,
+      byte_end: 2 + cmd.len(),
+    };
+    let shaped = text_engine.shape_spans(
+      &[prompt_span, cmd_span],
+      FontRole::Code,
+      font_size,
+      custom_font,
+      ligatures,
+      mode,
+    );
+    for hit in shaped.missing_glyphs {
+      metrics.missing_glyphs.push(LineMissingGlyph {
+        path: "card.terminal.command".to_string(),
+        display_line: None,
+        hit,
+      });
+    }
+    command_y = Some(cursor_y + font_size * 0.9);
+    command_runs = shaped.runs;
+    cursor_y += line_height;
+  }
+
+  let (exit_badge_rect, exit_badge_runs, exit_badge_y) = if let Some(code) = dock.exit_code {
+    let (tone, text) = if code == 0 {
+      (Tone::Success, "✓ exit 0".to_string())
+    } else {
+      (Tone::Danger, format!("✗ exit {code}"))
+    };
+    let pal = theme.tone(tone);
+    let b_sz = (font_size * 0.82).clamp(10.5, 13.0);
+    let span = StyledSpan {
+      text,
+      color: pal.badge_fg,
+      bg: None,
+      style: FontStyle {
+        bold: true,
+        italic: false,
+        underline: false,
+      },
+      byte_start: 0,
+      byte_end: 0,
+    };
+    let shaped = text_engine.shape_spans(&[span], FontRole::Ui, b_sz, None, true, mode);
+    let bw = shaped.width + 14.0;
+    let bh = 20.0;
+    let bx = x + w - bw - 14.0;
+    let by = y + pad_y - 2.0;
+    (
+      Some(Rect::new(bx, by, bw, bh)),
+      shaped.runs,
+      by + bh * 0.5 + b_sz * 0.34,
+    )
+  } else {
+    (None, Vec::new(), y + pad_y)
+  };
+
+  let hl_output = if dock.ansi {
+    highlight_ansi(&dock.output, theme, tab_size)
+  } else {
+    highlight_code(&dock.output, "text", theme, tab_size)
+  };
+  let max_term_w = (w - pad_x * 2.0).max(120.0);
+  let mut output_lines = Vec::new();
+  for line in &hl_output {
+    let wrapped = text_engine.wrap_spans(
+      &line.spans,
+      FontRole::Code,
+      font_size,
+      custom_font,
+      max_term_w,
+      false,
+    );
+    for chunk in &wrapped {
+      let shaped = text_engine.shape_spans(
+        chunk,
+        FontRole::Code,
+        font_size,
+        custom_font,
+        ligatures,
+        mode,
+      );
+      for hit in shaped.missing_glyphs {
+        metrics.missing_glyphs.push(LineMissingGlyph {
+          path: "card.terminal.output".to_string(),
+          display_line: None,
+          hit,
+        });
+      }
+      let baseline_y = cursor_y + font_size * 0.9;
+      output_lines.push((baseline_y, shaped.runs));
+      cursor_y += line_height;
+    }
+  }
+
+  let height = (cursor_y - y + pad_y * 0.8).max(40.0);
+  TerminalLayout {
+    rect: Rect::new(x, y, w, height),
+    font_size,
+    line_height,
+    command_y,
+    command_x: x + pad_x,
+    command_runs,
+    exit_code: dock.exit_code,
+    exit_badge_rect,
+    exit_badge_runs,
+    exit_badge_y,
+    output_lines,
+    output_x: x + pad_x,
+  }
+}
+
+fn shift_layout_y(layout: &mut CardLayout, dy: f32) {
+  if let Some(ref mut h) = layout.header {
+    h.rect.y += dy;
+    h.title_y += dy;
+    if let Some(ref mut sy) = h.subtitle_y {
+      *sy += dy;
+    }
+  }
+  layout.card_rect.y += dy;
+  layout.chrome.rect.y += dy;
+  layout.chrome.filename_y += dy;
+  layout.chrome.language_y += dy;
+  if let Some(ref mut lr) = layout.chrome.language_rect {
+    lr.y += dy;
+  }
+  for pane in &mut layout.panes {
+    pane.rect.y += dy;
+    if let Some(ref mut ph) = pane.header {
+      ph.rect.y += dy;
+      ph.text_y += dy;
+    }
+    for row in &mut pane.rows {
+      match row {
+        PaneRow::Code(c) => {
+          c.y += dy;
+          c.baseline_y += dy;
+        }
+        PaneRow::Fold(f) => {
+          f.y += dy;
+          f.baseline_y += dy;
+        }
+        PaneRow::InlineCallout(ic) => {
+          ic.anchor_row_y += dy;
+          ic.pill_rect.y += dy;
+          ic.text_y += dy;
+          if let Some(ref mut br) = ic.badge_rect {
+            br.y += dy;
+          }
+          ic.badge_y += dy;
+        }
+      }
+    }
+    for fg in &mut pane.focus_groups {
+      fg.rect.y += dy;
+      if let Some(ref mut br) = fg.badge_rect {
+        br.y += dy;
+      }
+      fg.badge_y += dy;
+    }
+    for sc in &mut pane.side_callouts {
+      sc.anchor_y += dy;
+      sc.box_rect.y += dy;
+      sc.text_y += dy;
+      if let Some(ref mut br) = sc.badge_rect {
+        br.y += dy;
+      }
+      sc.badge_y += dy;
+    }
+  }
+  if let Some(ref mut term) = layout.terminal {
+    term.rect.y += dy;
+    if let Some(ref mut cy) = term.command_y {
+      *cy += dy;
+    }
+    if let Some(ref mut eb) = term.exit_badge_rect {
+      eb.y += dy;
+    }
+    term.exit_badge_y += dy;
+    for (ly, _) in &mut term.output_lines {
+      *ly += dy;
+    }
+  }
+  if let Some(ref mut cap) = layout.caption {
+    cap.y += dy;
+  }
+}
+
+/// Helper to create a [`SingleCard`] view from a document's first/only pane if needed.
+#[must_use]
+pub fn card_is_single_or_diff(card: &Card) -> Option<(&str, Option<&SingleCard>)> {
+  match card {
+    Card::Single(s) => Some((&s.language, Some(s))),
+    Card::Diff(d) => Some((&d.language, None)),
+    Card::Split(_) | Card::Sequence(_) => None,
+  }
+}
+
+/// Helper to check whether `SplitCard` layout is valid (`ratio` in range).
+#[must_use]
+pub fn is_valid_split_ratio(split: &SplitCard) -> bool {
+  (0.25..=0.75).contains(&split.ratio)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::ir::AnnotationOverride;
+
+  const FIXTURE_PPT: &str = include_str!("../../../fixtures/ppt-tokio-mutex.codecard.yaml");
+  const FIXTURE_PDF: &str = include_str!("../../../fixtures/pdf-lock-comparison.codecard.yaml");
+  const FIXTURE_DIFF: &str =
+    include_str!("../../../fixtures/diff-auth-constant-time.codecard.yaml");
+  const FIXTURE_VIDEO: &str = include_str!("../../../fixtures/video-auth-refactor.codecard.json");
+
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn lays_out_all_four_golden_fixtures_without_anchor_errors_or_collisions() {
+    let mut engine = TextEngine::with_default_fonts();
+    let cases = [
+      ("ppt", FIXTURE_PPT, 1usize),
+      ("pdf", FIXTURE_PDF, 2usize),
+      ("diff", FIXTURE_DIFF, 1usize),
+      ("video", FIXTURE_VIDEO, 1usize),
+    ];
+
+    for (name, raw, expected_panes) in cases {
+      let doc = Document::parse(raw).expect("parse fixture");
+      let layout =
+        layout_document(&doc, &mut engine, TextRenderMode::UsvgExact).expect("layout fixture");
+      assert_eq!(layout.panes.len(), expected_panes, "{name} pane count");
+      assert!(
+        layout.metrics.anchor_errors.is_empty(),
+        "{name} unexpected anchor errors: {:?}",
+        layout.metrics.anchor_errors
+      );
+      assert!(
+        layout.metrics.annotation_collisions.is_empty(),
+        "{name} unexpected collisions: {:?}",
+        layout.metrics.annotation_collisions
+      );
+      assert!(
+        layout.metrics.missing_glyphs.is_empty(),
+        "{name} unexpected missing glyphs: {:?}",
+        layout.metrics.missing_glyphs
+      );
+      assert!(
+        layout.effective_font_size >= layout.min_font_size,
+        "{name} font size {:.1} < min {:.1}",
+        layout.effective_font_size,
+        layout.min_font_size
+      );
+    }
+  }
+
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn context_lines_auto_folds_distant_lines_and_preserves_focus_groups() {
+    let mut engine = TextEngine::with_default_fonts();
+    let doc = Document::parse(FIXTURE_PDF).expect("parse pdf fixture");
+    let layout = layout_document(&doc, &mut engine, TextRenderMode::UsvgExact).expect("layout");
+    assert_eq!(layout.panes.len(), 2);
+
+    // Both panes have `focus.mode: box` and `context_lines: 2`, so early `use anyhow` lines fold!
+    for pane in &layout.panes {
+      assert!(
+        pane.rows.iter().any(|r| matches!(r, PaneRow::Fold(_))),
+        "expected context_lines fold row in pane {}",
+        pane.path_prefix
+      );
+      assert_eq!(pane.focus_groups.len(), 1);
+      assert_eq!(pane.focus_groups[0].mode, FocusMode::Box);
+    }
+  }
+
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn multi_group_spotlight_dims_non_focus_and_places_badges_and_callouts() {
+    let mut engine = TextEngine::with_default_fonts();
+    let doc = Document::parse(FIXTURE_PPT).expect("parse ppt fixture");
+    let layout = layout_document(&doc, &mut engine, TextRenderMode::UsvgExact).expect("layout");
+    let pane = &layout.panes[0];
+
+    assert_eq!(pane.focus_groups.len(), 2);
+    assert_eq!(pane.focus_groups[0].badge.as_deref(), Some("①"));
+    assert_eq!(pane.focus_groups[1].badge.as_deref(), Some("②"));
+
+    let dimmed_count = pane
+      .rows
+      .iter()
+      .filter(|r| matches!(r, PaneRow::Code(c) if c.opacity < 0.99))
+      .count();
+    assert!(dimmed_count >= 2, "expected non-focus lines to be dimmed");
+
+    let callout_count = pane
+      .rows
+      .iter()
+      .filter(|r| matches!(r, PaneRow::InlineCallout(_)))
+      .count();
+    assert_eq!(
+      callout_count, 3,
+      "expected 1 annotation + 2 focus labels placed cleanly inline"
+    );
+    assert!(layout.terminal.is_some());
+  }
+
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn detects_annotation_collision_when_override_shifts_callout_onto_code() {
+    let mut engine = TextEngine::with_default_fonts();
+    let mut doc = Document::parse(FIXTURE_PPT).expect("parse ppt fixture");
+    doc.overrides.annotations.insert(
+      "snapshot_copy".to_string(),
+      AnnotationOverride {
+        dx: 0.0,
+        dy: -36.0,
+        placement: Some(AnnotationPlacement::Below),
+      },
+    );
+    let layout = layout_document(&doc, &mut engine, TextRenderMode::UsvgExact).expect("layout");
+    assert!(
+      !layout.metrics.annotation_collisions.is_empty(),
+      "expected shifted annotation colliding with code line to be detected"
+    );
+  }
+
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn sequence_step_two_inherits_code_and_uses_popout_focus() {
+    let mut engine = TextEngine::with_default_fonts();
+    let doc = Document::parse(FIXTURE_VIDEO).expect("parse video fixture");
+
+    let step1 =
+      layout_document_step(&doc, 1, &mut engine, TextRenderMode::UsvgExact).expect("step 1");
+    assert_eq!(step1.panes[0].focus_groups[0].mode, FocusMode::Popout);
+    assert!(step1.panes[0].focus_groups[0].popout_scale > 1.0);
+
+    let step2 =
+      layout_document_step(&doc, 2, &mut engine, TextRenderMode::UsvgExact).expect("step 2");
+    assert!(step2.metrics.anchor_errors.is_empty());
+    assert_eq!(step2.panes[0].focus_groups.len(), 2);
+    assert!(step2.terminal.is_some());
+  }
+}

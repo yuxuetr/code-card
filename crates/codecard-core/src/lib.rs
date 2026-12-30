@@ -3,9 +3,12 @@
 //! Built with zero GUI/Dioxus/C-toolchain dependencies so the exact same engine compiles
 //! natively (CLI, MCP, Studio) and to `wasm32-unknown-unknown`.
 
+pub mod anchor;
 pub mod diagnostics;
+pub mod diff;
 pub mod highlight;
 pub mod ir;
+pub mod layout;
 pub mod text;
 pub mod theme;
 
