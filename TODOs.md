@@ -71,7 +71,7 @@
 
 ## Stage 6: 桌面端创作者体验精进、署名角标与 `v0.5.0` 正式发版
 
-- [ ] **S6.1**: 实现创作者署名角标 (`meta.watermark`) 纯矢量全管线渲染与质检覆盖 — 扩展 IR v0.1 (`meta.watermark`)、静态与动画（Magic Move / Typewriter / Fade）底部角标无碰撞排布、0 光栅 PDF 验证、`FORBIDDEN_TERM` 覆盖与 Visual Editor 表单输入
+- [x] **S6.1** *(DONE)*: 实现创作者署名角标 (`meta.watermark`) 纯矢量全管线渲染与质检覆盖 — 扩展 IR v0.1 (`meta.watermark`)、静态与动画（Magic Move / Typewriter / Fade）底部角标无碰撞排布、0 光栅 PDF 验证、`FORBIDDEN_TERM` 覆盖与 Visual Editor 表单输入（落地 `Meta.watermark`、`CardLayout.watermark` 底部右对齐自动避碰排布与高对比墨色计算，打通静态 SVG/PNG/0 光栅 PDF 与 Magic Move/Typewriter/Fade 动画帧，补齐 `FORBIDDEN_TERM` 红→绿反向验证测试、`VisualCardEditor` 表单及文档/Skill 速查；122/122 单测、8/8 JS 测试、`clippy -D warnings` 与双 `wasm32` 全绿）
   - 根据 `backdrop` / `transparent` / 亮暗主题自动计算高对比角标墨色，同步更新 JSON Schema、`docs/ir-spec-v0.1.md` 与 `skills/codecard/`
 - [ ] **S6.2**: 实现 `CodeCard.app` 分镜实时播放控制、Finder 双击/拖放打开与新建/源码导入闭环 — 将纯内存源码切片提取沉淀至 `codecard_core::source` 供 CLI 与桌面端共用；接入 macOS `Event::Opened`（冷启动 + 热唤醒）与窗口文件拖放；新增顶栏 `New`（4 种卡片形态）、`Import`（源码文件直转卡片）、`Save As` 及时间轴 Play/Pause/Loop（暂停即停，保底空闲 CPU `0.0%`）
   - 严守 `codecard-core` 零外部进程与 `wasm32` 兼容红线，Git 子进程仍留在 `codecard-cli`
