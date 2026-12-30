@@ -37,6 +37,9 @@ pub struct UserConfig {
   /// Recently opened or saved `.codecard` IR files in desktop Studio (most recent first).
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub recent_files: Vec<PathBuf>,
+  /// Preferred Studio UI locale (`"zh"` or `"en"`). When omitted, Studio auto-detects system locale.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub locale: Option<String>,
 }
 
 impl Default for UserConfig {
@@ -48,6 +51,7 @@ impl Default for UserConfig {
       font_files: Vec::new(),
       system_fonts: true,
       recent_files: Vec::new(),
+      locale: None,
     }
   }
 }
@@ -234,6 +238,7 @@ mod tests {
       font_files: vec![PathBuf::from("/System/Library/Fonts/Monaco.ttf")],
       system_fonts: true,
       recent_files: Vec::new(),
+      locale: Some("zh".to_owned()),
     };
     cfg.record_recent_file(PathBuf::from("/tmp/first.codecard.yaml"), 2);
     cfg.record_recent_file(PathBuf::from("/tmp/second.codecard.yaml"), 2);

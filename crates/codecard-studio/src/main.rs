@@ -7,7 +7,7 @@ use codecard_core::render::RenderedPixmap;
 use codecard_core::render::export::render_svg_to_pixmap;
 use codecard_core::text::FontBundle;
 use codecard_studio::{
-  BuiltInSample, OpenFileQueue, StudioApp, StudioFontOptions, StudioLaunchConfig,
+  BuiltInSample, OpenFileQueue, StudioApp, StudioFontOptions, StudioLaunchConfig, UiLocale,
   decode_file_url_str,
 };
 use dioxus::desktop::tao::event::{Event, WindowEvent};
@@ -224,6 +224,7 @@ fn apply_macos_dock_icon(pixmap: &RenderedPixmap) {
 fn parse_launch_config(args: impl Iterator<Item = String>) -> StudioLaunchConfig {
   let mut initial_file: Option<PathBuf> = None;
   let mut initial_sample = BuiltInSample::PptSingle;
+  let mut initial_locale: Option<UiLocale> = None;
   let mut font_options = if cfg!(test) {
     StudioFontOptions::default()
   } else {
@@ -237,6 +238,10 @@ fn parse_launch_config(args: impl Iterator<Item = String>) -> StudioLaunchConfig
       && let Some(sample) = BuiltInSample::from_id(&sample_id)
     {
       initial_sample = sample;
+    } else if arg == "--lang"
+      && let Some(lang) = iter.next()
+    {
+      initial_locale = UiLocale::parse(&lang);
     } else if arg == "--font"
       && let Some(family) = iter.next()
     {
@@ -261,6 +266,7 @@ fn parse_launch_config(args: impl Iterator<Item = String>) -> StudioLaunchConfig
   StudioLaunchConfig {
     initial_file,
     initial_sample,
+    initial_locale,
     font_options,
     ..StudioLaunchConfig::default()
   }
@@ -283,6 +289,8 @@ mod tests {
     let cfg2 = parse_launch_config(
       vec![
         "-psn_0_999".to_owned(),
+        "--lang".to_owned(),
+        "zh".to_owned(),
         "--font".to_owned(),
         "Monaco".to_owned(),
         "--font-file".to_owned(),
@@ -291,6 +299,7 @@ mod tests {
       ]
       .into_iter(),
     );
+    assert_eq!(cfg2.initial_locale, Some(UiLocale::Zh));
     assert_eq!(
       cfg2.initial_file,
       Some(PathBuf::from("/tmp/my card.codecard.yaml"))

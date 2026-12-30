@@ -264,6 +264,44 @@ html, body {
   border-color: var(--border);
 }
 
+.studio-lang-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--studio-surface-subtle);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease;
+}
+
+.studio-lang-btn:hover {
+  background: var(--accent);
+  border-color: var(--input);
+}
+
+.studio-lang-btn span[data-active="true"] {
+  color: var(--foreground);
+}
+
+.studio-lang-btn span[data-active="false"] {
+  color: var(--muted-foreground);
+  opacity: 0.6;
+}
+
+.studio-lang-sep {
+  color: var(--muted-foreground);
+  opacity: 0.45;
+  margin: 0 1px;
+}
+
 .studio-unsaved-banner {
   display: flex;
   align-items: center;

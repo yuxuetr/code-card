@@ -9,6 +9,7 @@ pub mod clipboard;
 pub mod export;
 pub mod fonts;
 pub mod highlight;
+pub mod i18n;
 pub mod state;
 pub mod viewport;
 pub mod visual_editor;
@@ -16,6 +17,7 @@ pub mod watcher;
 
 pub use app::{StudioApp, StudioLaunchConfig};
 pub use export::StudioExportFormat;
+pub use i18n::UiLocale;
 pub use state::{
   BuiltInSample, HistoryStack, NewCardKind, NoticeLevel, PathOpenKind, ReloadOutcome,
   StudioFontOptions, StudioWorkspace,

@@ -16,6 +16,7 @@ use dioxus_shadcn::{
 };
 
 use crate::highlight;
+use crate::i18n::UiLocale;
 use crate::state::{
   EditorPaneScope, StudioWorkspace, extract_line_tokens, format_anchor_summary,
   resolve_anchor_badge, resolve_anchor_line_bounds,
@@ -134,7 +135,9 @@ fn HighlightedCodeEditor(
 pub fn VisualCardEditor(
   mut workspace: Signal<StudioWorkspace>,
   #[props(default = true)] dark_chrome: bool,
+  #[props(default)] locale: UiLocale,
 ) -> Element {
+  let loc = locale;
   let mut split_pane_tab = use_signal(|| "left".to_owned());
   let mut picker_anchor = use_signal(|| Option::<usize>::None);
   let mut picker_end = use_signal(|| Option::<usize>::None);
@@ -207,15 +210,15 @@ pub fn VisualCardEditor(
       div {
         class: "studio-section",
         "data-testid": "studio-visual-meta",
-        div { class: "studio-section-title", "Card Metadata" }
+        div { class: "studio-section-title", {loc.t("Card Metadata", "卡片元信息")} }
         label {
           class: "studio-form-field",
-          span { class: "studio-form-label", "Title" }
+          span { class: "studio-form-label", {loc.t("Title", "标题")} }
           input {
             class: "studio-form-input",
             "data-testid": "studio-input-title",
             r#type: "text",
-            placeholder: "Card heading...",
+            placeholder: loc.t("Card heading...", "输入卡片标题..."),
             value: "{title}",
             oninput: move |ev: FormEvent| {
               let _ = workspace.write().set_meta_title(ev.value());
@@ -224,12 +227,12 @@ pub fn VisualCardEditor(
         }
         label {
           class: "studio-form-field",
-          span { class: "studio-form-label", "Subtitle" }
+          span { class: "studio-form-label", {loc.t("Subtitle", "副标题")} }
           input {
             class: "studio-form-input",
             "data-testid": "studio-input-subtitle",
             r#type: "text",
-            placeholder: "Optional subtitle...",
+            placeholder: loc.t("Optional subtitle...", "可选副标题说明..."),
             value: "{subtitle}",
             oninput: move |ev: FormEvent| {
               let _ = workspace.write().set_meta_subtitle(ev.value());
@@ -240,12 +243,12 @@ pub fn VisualCardEditor(
           class: "studio-form-row-2",
           label {
             class: "studio-form-field",
-            span { class: "studio-form-label", "Footer Caption" }
+            span { class: "studio-form-label", {loc.t("Footer Caption", "页脚说明")} }
             input {
               class: "studio-form-input",
               "data-testid": "studio-input-caption",
               r#type: "text",
-              placeholder: "Figure caption...",
+              placeholder: loc.t("Figure caption...", "图注或页脚说明..."),
               value: "{caption}",
               oninput: move |ev: FormEvent| {
                 let _ = workspace.write().set_meta_caption(ev.value());
@@ -254,7 +257,7 @@ pub fn VisualCardEditor(
           }
           label {
             class: "studio-form-field",
-            span { class: "studio-form-label", "Export Slug" }
+            span { class: "studio-form-label", {loc.t("Export Slug", "导出文件名")} }
             input {
               class: "studio-form-input studio-form-mono",
               "data-testid": "studio-input-slug",
@@ -269,12 +272,15 @@ pub fn VisualCardEditor(
         }
         label {
           class: "studio-form-field",
-          span { class: "studio-form-label", "Creator Watermark" }
+          span { class: "studio-form-label", {loc.t("Creator Watermark", "创作者署名角标")} }
           input {
             class: "studio-form-input",
             "data-testid": "studio-input-watermark",
             r#type: "text",
-            placeholder: "@handle · project.dev (optional footer signature)",
+            placeholder: loc.t(
+              "@handle · project.dev (optional footer signature)",
+              "@handle · project.dev（可选右下角署名）",
+            ),
             value: "{watermark}",
             oninput: move |ev: FormEvent| {
               let _ = workspace.write().set_meta_watermark(ev.value());
@@ -291,7 +297,7 @@ pub fn VisualCardEditor(
           let line_start_str = c.line_start.to_string();
           let (range_start, range_end, range_count) =
             highlight::compute_line_range(&c.code, c.line_start);
-          let line_range_text = format!("L{range_start}–L{range_end} · {range_count} lines");
+          let line_range_text = loc.line_range_badge(range_start, range_end, range_count);
           let code_lang = c.language.clone();
           let code_val = c.code;
           let focused_for_editor = focused_ranges.clone();
@@ -299,12 +305,12 @@ pub fn VisualCardEditor(
             div {
               class: "studio-section",
               "data-testid": "studio-visual-content",
-              div { class: "studio-section-title", "Code Content (Single)" }
+              div { class: "studio-section-title", {loc.t("Code Content (Single)", "代码内容（单卡）")} }
               div {
                 class: "studio-form-row-3",
                 label {
                   class: "studio-form-field",
-                  span { class: "studio-form-label", "Filename" }
+                  span { class: "studio-form-label", {loc.t("Filename", "文件名")} }
                   input {
                     class: "studio-form-input studio-form-mono",
                     "data-testid": "studio-input-filename",
@@ -318,10 +324,10 @@ pub fn VisualCardEditor(
                 }
                 label {
                   class: "studio-form-field",
-                  span { class: "studio-form-label", "Language" }
+                  span { class: "studio-form-label", {loc.t("Language", "语言")} }
                   NativeSelect {
                     size: NativeSelectSize::Sm,
-                    "aria-label": "Code language",
+                    "aria-label": loc.t("Code language", "代码语言"),
                     "data-testid": "studio-select-language",
                     on_value_change: move |val: String| {
                       let _ = workspace.write().set_single_language(val);
@@ -338,7 +344,7 @@ pub fn VisualCardEditor(
                 }
                 label {
                   class: "studio-form-field",
-                  span { class: "studio-form-label", "Start Line" }
+                  span { class: "studio-form-label", {loc.t("Start Line", "起始行号")} }
                   input {
                     class: "studio-form-input studio-form-mono",
                     r#type: "number",
@@ -356,7 +362,7 @@ pub fn VisualCardEditor(
                 class: "studio-form-field",
                 div {
                   class: "studio-form-label-row",
-                  span { class: "studio-form-label", "Code" }
+                  span { class: "studio-form-label", {loc.t("Code", "代码正文")} }
                   span {
                     class: "studio-line-range-badge",
                     "data-testid": "studio-line-range-badge",
@@ -392,7 +398,7 @@ pub fn VisualCardEditor(
           let pane_code = pane.code.clone();
           let (range_start, range_end, range_count) =
             highlight::compute_line_range(&pane_code, pane_line_start_num);
-          let line_range_text = format!("L{range_start}–L{range_end} · {range_count} lines");
+          let line_range_text = loc.line_range_badge(range_start, range_end, range_count);
           let focused_for_editor = focused_ranges.clone();
           let split_dir = split.layout;
           rsx! {
@@ -401,20 +407,20 @@ pub fn VisualCardEditor(
               "data-testid": "studio-visual-content",
               div {
                 class: "flex items-center justify-between gap-2",
-                div { class: "studio-section-title", "Split Comparison" }
+                div { class: "studio-section-title", {loc.t("Split Comparison", "双栏对比")} }
                 div {
                   class: "flex items-center gap-1",
                   Button {
                     variant: if split_dir == SplitLayout::Horizontal { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
                     size: ButtonSize::Xs,
                     onclick: move |_| { let _ = workspace.write().set_split_layout(SplitLayout::Horizontal); },
-                    "Side-by-Side"
+                    {loc.t("Side-by-Side", "左右并排")}
                   }
                   Button {
                     variant: if split_dir == SplitLayout::Vertical { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
                     size: ButtonSize::Xs,
                     onclick: move |_| { let _ = workspace.write().set_split_layout(SplitLayout::Vertical); },
-                    "Stacked"
+                    {loc.t("Stacked", "上下堆叠")}
                   }
                 }
               }
@@ -426,19 +432,19 @@ pub fn VisualCardEditor(
                   class: "studio-mode-btn",
                   "data-active": if !editing_right { "true" } else { "false" },
                   onclick: move |_| split_pane_tab.set("left".to_owned()),
-                  "Left: {split.left.label}"
+                  {format!("{}: {}", loc.t("Left", "左侧"), split.left.label)}
                 }
                 button {
                   r#type: "button",
                   class: "studio-mode-btn",
                   "data-active": if editing_right { "true" } else { "false" },
                   onclick: move |_| split_pane_tab.set("right".to_owned()),
-                  "Right: {split.right.label}"
+                  {format!("{}: {}", loc.t("Right", "右侧"), split.right.label)}
                 }
               }
               label {
                 class: "studio-form-field",
-                span { class: "studio-form-label", "Pane Heading" }
+                span { class: "studio-form-label", {loc.t("Pane Heading", "分栏标题")} }
                 input {
                   class: "studio-form-input",
                   "data-testid": "studio-input-pane-label",
@@ -457,7 +463,7 @@ pub fn VisualCardEditor(
                 class: "studio-form-row-3",
                 label {
                   class: "studio-form-field",
-                  span { class: "studio-form-label", "Filename" }
+                  span { class: "studio-form-label", {loc.t("Filename", "文件名")} }
                   input {
                     class: "studio-form-input studio-form-mono",
                     r#type: "text",
@@ -473,10 +479,10 @@ pub fn VisualCardEditor(
                 }
                 label {
                   class: "studio-form-field",
-                  span { class: "studio-form-label", "Language" }
+                  span { class: "studio-form-label", {loc.t("Language", "语言")} }
                   NativeSelect {
                     size: NativeSelectSize::Sm,
-                    "aria-label": "Pane language",
+                    "aria-label": loc.t("Pane language", "分栏语言"),
                     on_value_change: move |val: String| {
                       let _ = workspace.write().update_split_pane(editing_right, None, "Change Pane Language", |p| {
                         if !val.trim().is_empty() {
@@ -496,7 +502,7 @@ pub fn VisualCardEditor(
                 }
                 label {
                   class: "studio-form-field",
-                  span { class: "studio-form-label", "Start Line" }
+                  span { class: "studio-form-label", {loc.t("Start Line", "起始行号")} }
                   input {
                     class: "studio-form-input studio-form-mono",
                     r#type: "number",
@@ -516,7 +522,7 @@ pub fn VisualCardEditor(
                 class: "studio-form-field",
                 div {
                   class: "studio-form-label-row",
-                  span { class: "studio-form-label", "Pane Code" }
+                  span { class: "studio-form-label", {loc.t("Pane Code", "分栏代码")} }
                   span {
                     class: "studio-line-range-badge",
                     "data-testid": "studio-line-range-badge",
@@ -558,6 +564,9 @@ pub fn VisualCardEditor(
           let (after_s, after_e, after_n) =
             highlight::compute_line_range(&after_code, diff_line_start);
           let (patch_s, patch_e, patch_n) = highlight::compute_line_range(&patch_code, 1);
+          let before_range_text = loc.line_range_badge(before_s, before_e, before_n);
+          let after_range_text = loc.line_range_badge(after_s, after_e, after_n);
+          let patch_range_text = loc.line_range_badge(patch_s, patch_e, patch_n);
           let focused_for_editor = focused_ranges.clone();
           rsx! {
             div {
@@ -565,20 +574,20 @@ pub fn VisualCardEditor(
               "data-testid": "studio-visual-content",
               div {
                 class: "flex items-center justify-between gap-2",
-                div { class: "studio-section-title", "Diff Comparison" }
+                div { class: "studio-section-title", {loc.t("Diff Comparison", "差异对比")} }
                 div {
                   class: "flex items-center gap-1",
                   Button {
                     variant: if diff.view == DiffView::WordInline { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
                     size: ButtonSize::Xs,
                     onclick: move |_| { let _ = workspace.write().set_diff_view(DiffView::WordInline); },
-                    "Word Inline"
+                    {loc.t("Word Inline", "词级行内")}
                   }
                   Button {
                     variant: if diff.view == DiffView::Unified { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
                     size: ButtonSize::Xs,
                     onclick: move |_| { let _ = workspace.write().set_diff_view(DiffView::Unified); },
-                    "Unified"
+                    {loc.t("Unified", "统一视图")}
                   }
                 }
               }
@@ -586,7 +595,7 @@ pub fn VisualCardEditor(
                 class: "studio-form-row-3",
                 label {
                   class: "studio-form-field",
-                  span { class: "studio-form-label", "Filename" }
+                  span { class: "studio-form-label", {loc.t("Filename", "文件名")} }
                   input {
                     class: "studio-form-input studio-form-mono",
                     r#type: "text",
@@ -598,10 +607,10 @@ pub fn VisualCardEditor(
                 }
                 label {
                   class: "studio-form-field",
-                  span { class: "studio-form-label", "Language" }
+                  span { class: "studio-form-label", {loc.t("Language", "语言")} }
                   NativeSelect {
                     size: NativeSelectSize::Sm,
-                    "aria-label": "Diff language",
+                    "aria-label": loc.t("Diff language", "差异语言"),
                     on_value_change: move |val: String| {
                       let _ = workspace.write().set_diff_language(val);
                     },
@@ -617,7 +626,7 @@ pub fn VisualCardEditor(
                 }
                 label {
                   class: "studio-form-field",
-                  span { class: "studio-form-label", "Start Line" }
+                  span { class: "studio-form-label", {loc.t("Start Line", "起始行号")} }
                   input {
                     class: "studio-form-input studio-form-mono",
                     r#type: "number",
@@ -636,11 +645,11 @@ pub fn VisualCardEditor(
                   class: "studio-form-field",
                   div {
                     class: "studio-form-label-row",
-                    span { class: "studio-form-label", "Unified Patch" }
+                    span { class: "studio-form-label", {loc.t("Unified Patch", "Unified 补丁")} }
                     span {
                       class: "studio-line-range-badge",
                       "data-testid": "studio-line-range-badge",
-                      "L{patch_s}–L{patch_e} · {patch_n} lines"
+                      "{patch_range_text}"
                     }
                   }
                   HighlightedCodeEditor {
@@ -661,10 +670,10 @@ pub fn VisualCardEditor(
                   class: "studio-form-field",
                   div {
                     class: "studio-form-label-row",
-                    span { class: "studio-form-label", "Before (Removed)" }
+                    span { class: "studio-form-label", {loc.t("Before (Removed)", "修改前（删除）")} }
                     span {
                       class: "studio-line-range-badge",
-                      "L{before_s}–L{before_e} · {before_n} lines"
+                      "{before_range_text}"
                     }
                   }
                   HighlightedCodeEditor {
@@ -685,11 +694,11 @@ pub fn VisualCardEditor(
                   class: "studio-form-field",
                   div {
                     class: "studio-form-label-row",
-                    span { class: "studio-form-label", "After (Added)" }
+                    span { class: "studio-form-label", {loc.t("After (Added)", "修改后（新增）")} }
                     span {
                       class: "studio-line-range-badge",
                       "data-testid": "studio-line-range-badge",
-                      "L{after_s}–L{after_e} · {after_n} lines"
+                      "{after_range_text}"
                     }
                   }
                   HighlightedCodeEditor {
@@ -744,6 +753,7 @@ pub fn VisualCardEditor(
           let seq_lang = seq.language.clone();
           let (seq_s, seq_e, seq_n) =
             highlight::compute_line_range(&effective_code, seq_line_start);
+          let seq_range_text = loc.line_range_badge(seq_s, seq_e, seq_n);
           let focused_for_editor = focused_ranges.clone();
           let step_summaries: Vec<(usize, String, String, bool)> = seq
             .steps
@@ -761,11 +771,15 @@ pub fn VisualCardEditor(
                 .as_ref()
                 .is_some_and(|c| c.mode == CameraMode::FocusZoom)
               {
-                " · zoom"
+                loc.t(" · zoom", " · 推镜")
               } else {
                 ""
               };
-              let inh_tag = if s.code.is_none() { " · inherit" } else { "" };
+              let inh_tag = if s.code.is_none() {
+                loc.t(" · inherit", " · 继承")
+              } else {
+                ""
+              };
               let meta = format!(
                 "{} · {dur_s:.1}s{cam_tag}{inh_tag}",
                 transition_id(s.transition)
@@ -779,12 +793,15 @@ pub fn VisualCardEditor(
               "data-testid": "studio-sequence-steps",
               div {
                 class: "flex items-center justify-between gap-2",
-                div { class: "studio-section-title", "Storyboard Steps ({total_steps})" }
+                div {
+                  class: "studio-section-title",
+                  {format!("{} ({total_steps})", loc.t("Storyboard Steps", "分镜步骤"))}
+                }
                 div {
                   class: "flex items-center gap-1.5",
                   NativeSelect {
                     size: NativeSelectSize::Sm,
-                    "aria-label": "Sequence FPS",
+                    "aria-label": loc.t("Sequence FPS", "分镜帧率"),
                     on_value_change: move |val: String| {
                       if let Ok(fps) = val.parse::<u16>() {
                         let _ = workspace.write().set_sequence_fps(fps);
@@ -806,7 +823,7 @@ pub fn VisualCardEditor(
                     onclick: move |_| {
                       let _ = workspace.write().add_sequence_step(active_step);
                     },
-                    "+ Step"
+                    {loc.t("+ Step", "+ 步骤")}
                   }
                 }
               }
@@ -838,7 +855,7 @@ pub fn VisualCardEditor(
                         variant: ButtonVariant::Ghost,
                         size: ButtonSize::Xs,
                         disabled: idx == 0,
-                        title: "Move step up",
+                        title: loc.t("Move step up", "上移步骤"),
                         onclick: move |_| {
                           let _ = workspace.write().move_sequence_step(idx, -1);
                         },
@@ -848,7 +865,7 @@ pub fn VisualCardEditor(
                         variant: ButtonVariant::Ghost,
                         size: ButtonSize::Xs,
                         disabled: idx + 1 >= total_steps,
-                        title: "Move step down",
+                        title: loc.t("Move step down", "下移步骤"),
                         onclick: move |_| {
                           let _ = workspace.write().move_sequence_step(idx, 1);
                         },
@@ -857,17 +874,17 @@ pub fn VisualCardEditor(
                       Button {
                         variant: ButtonVariant::Ghost,
                         size: ButtonSize::Xs,
-                        title: "Duplicate step",
+                        title: loc.t("Duplicate step", "复制步骤"),
                         onclick: move |_| {
                           let _ = workspace.write().duplicate_sequence_step(idx);
                         },
-                        "Copy"
+                        {loc.t("Copy", "复制")}
                       }
                       Button {
                         variant: ButtonVariant::Ghost,
                         size: ButtonSize::Xs,
                         disabled: total_steps <= 2,
-                        title: "Delete step (minimum 2 steps)",
+                        title: loc.t("Delete step (minimum 2 steps)", "删除步骤（至少保留 2 步）"),
                         onclick: move |_| {
                           let _ = workspace.write().remove_sequence_step(idx);
                         },
@@ -884,7 +901,10 @@ pub fn VisualCardEditor(
               "data-testid": "studio-visual-content",
               div {
                 class: "flex items-center justify-between gap-2",
-                div { class: "studio-section-title", "Active Step {active_step + 1} / {total_steps}" }
+                div {
+                  class: "studio-section-title",
+                  {format!("{} {} / {}", loc.t("Active Step", "当前步骤"), active_step + 1, total_steps)}
+                }
                 Badge {
                   variant: BadgeVariant::Secondary,
                   size: BadgeSize::Sm,
@@ -895,7 +915,7 @@ pub fn VisualCardEditor(
                 class: "studio-form-row-3",
                 label {
                   class: "studio-form-field",
-                  span { class: "studio-form-label", "Shared File" }
+                  span { class: "studio-form-label", {loc.t("Shared File", "共享文件名")} }
                   input {
                     class: "studio-form-input studio-form-mono",
                     r#type: "text",
@@ -907,10 +927,10 @@ pub fn VisualCardEditor(
                 }
                 label {
                   class: "studio-form-field",
-                  span { class: "studio-form-label", "Language" }
+                  span { class: "studio-form-label", {loc.t("Language", "语言")} }
                   NativeSelect {
                     size: NativeSelectSize::Sm,
-                    "aria-label": "Sequence language",
+                    "aria-label": loc.t("Sequence language", "分镜语言"),
                     on_value_change: move |val: String| {
                       let _ = workspace.write().set_sequence_language(val);
                     },
@@ -926,7 +946,7 @@ pub fn VisualCardEditor(
                 }
                 label {
                   class: "studio-form-field",
-                  span { class: "studio-form-label", "Start Line" }
+                  span { class: "studio-form-label", {loc.t("Start Line", "起始行号")} }
                   input {
                     class: "studio-form-input studio-form-mono",
                     r#type: "number",
@@ -944,12 +964,12 @@ pub fn VisualCardEditor(
                 class: "studio-form-row-2",
                 label {
                   class: "studio-form-field",
-                  span { class: "studio-form-label", "Step Subtitle" }
+                  span { class: "studio-form-label", {loc.t("Step Subtitle", "步骤副标题")} }
                   input {
                     class: "studio-form-input",
                     "data-testid": "studio-input-step-title",
                     r#type: "text",
-                    placeholder: "Step heading...",
+                    placeholder: loc.t("Step heading...", "步骤说明标题..."),
                     value: "{step_title}",
                     oninput: move |ev: FormEvent| {
                       let _ = workspace.write().set_active_step_title(ev.value());
@@ -958,11 +978,11 @@ pub fn VisualCardEditor(
                 }
                 label {
                   class: "studio-form-field",
-                  span { class: "studio-form-label", "Step File Override" }
+                  span { class: "studio-form-label", {loc.t("Step File Override", "单步文件名覆盖")} }
                   input {
                     class: "studio-form-input studio-form-mono",
                     r#type: "text",
-                    placeholder: "Inherit shared file",
+                    placeholder: loc.t("Inherit shared file", "默认继承共享文件名"),
                     value: "{step_filename}",
                     oninput: move |ev: FormEvent| {
                       let _ = workspace.write().set_active_step_filename(ev.value());
@@ -977,28 +997,28 @@ pub fn VisualCardEditor(
                 "data-testid": "studio-seq-step-controls",
                 label {
                   class: "studio-form-field",
-                  span { class: "studio-form-label", "Transition" }
+                  span { class: "studio-form-label", {loc.t("Transition", "过渡动效")} }
                   NativeSelect {
                     size: NativeSelectSize::Sm,
-                    "aria-label": "Step transition",
+                    "aria-label": loc.t("Step transition", "步骤过渡动效"),
                     on_value_change: move |val: String| {
                       if let Some(tr) = parse_transition(&val) {
                         let _ = workspace.write().set_active_step_timing(None, Some(tr), None);
                       }
                     },
-                    for (id, lbl, tr) in TRANSITION_OPTIONS {
+                    for (id, _, tr) in TRANSITION_OPTIONS {
                       NativeSelectOption {
                         key: "tr-{id}",
                         value: id.to_owned(),
                         selected: step_transition == tr,
-                        "{lbl}"
+                        "{loc.transition_label(tr)}"
                       }
                     }
                   }
                 }
                 label {
                   class: "studio-form-field",
-                  span { class: "studio-form-label", "Duration (ms)" }
+                  span { class: "studio-form-label", {loc.t("Duration (ms)", "停留时长 (ms)")} }
                   input {
                     class: "studio-form-input studio-form-mono",
                     r#type: "number",
@@ -1014,7 +1034,7 @@ pub fn VisualCardEditor(
                 }
                 label {
                   class: "studio-form-field",
-                  span { class: "studio-form-label", "Morph (ms)" }
+                  span { class: "studio-form-label", {loc.t("Morph (ms)", "过渡耗时 (ms)")} }
                   input {
                     class: "studio-form-input studio-form-mono",
                     r#type: "number",
@@ -1034,10 +1054,10 @@ pub fn VisualCardEditor(
                 class: "studio-form-row-2",
                 label {
                   class: "studio-form-field",
-                  span { class: "studio-form-label", "Camera Mode" }
+                  span { class: "studio-form-label", {loc.t("Camera Mode", "镜头模式")} }
                   NativeSelect {
                     size: NativeSelectSize::Sm,
-                    "aria-label": "Step camera mode",
+                    "aria-label": loc.t("Step camera mode", "步骤镜头模式"),
                     on_value_change: move |val: String| {
                       let next_mode = if val == "focus-zoom" {
                         CameraMode::FocusZoom
@@ -1049,19 +1069,19 @@ pub fn VisualCardEditor(
                     NativeSelectOption {
                       value: "fit".to_owned(),
                       selected: step_cam_mode == CameraMode::Fit,
-                      "Fit Canvas"
+                      {loc.t("Fit Canvas", "适配画布")}
                     }
                     NativeSelectOption {
                       value: "focus-zoom".to_owned(),
                       selected: step_cam_mode == CameraMode::FocusZoom,
-                      "Focus Zoom (Push-in)"
+                      {loc.t("Focus Zoom (Push-in)", "聚焦推镜头")}
                     }
                   }
                 }
                 if step_cam_mode == CameraMode::FocusZoom {
                   label {
                     class: "studio-form-field",
-                    span { class: "studio-form-label", "Zoom Factor (1.0–2.0)" }
+                    span { class: "studio-form-label", {loc.t("Zoom Factor (1.0–2.0)", "推镜倍率 (1.0–2.0)")} }
                     input {
                       class: "studio-form-input studio-form-mono",
                       r#type: "number",
@@ -1081,7 +1101,7 @@ pub fn VisualCardEditor(
                 } else if active_step > 0 {
                   div {
                     class: "studio-kv",
-                    span { class: "studio-form-label", "Inherit Code" }
+                    span { class: "studio-form-label", {loc.t("Inherit Code", "继承前步代码")} }
                     Switch {
                       checked: inherits_code,
                       size: SwitchSize::Sm,
@@ -1098,9 +1118,9 @@ pub fn VisualCardEditor(
                 span {
                   class: "studio-form-label",
                   if inherits_code {
-                    "Step Code (Inherited — edit to customize)"
+                    {loc.t("Step Code (Inherited — edit to customize)", "步骤代码（已继承前步 — 直接编辑即可自定义）")}
                   } else {
-                    "Step Code"
+                    {loc.t("Step Code", "步骤代码")}
                   }
                 }
                 div {
@@ -1108,7 +1128,7 @@ pub fn VisualCardEditor(
                   span {
                     class: "studio-line-range-badge",
                     "data-testid": "studio-line-range-badge",
-                    "L{seq_s}–L{seq_e} · {seq_n} lines"
+                    "{seq_range_text}"
                   }
                   if !inherits_code && active_step > 0 {
                     Button {
@@ -1117,7 +1137,7 @@ pub fn VisualCardEditor(
                       onclick: move |_| {
                         let _ = workspace.write().set_active_step_inherit_code(true);
                       },
-                      "Inherit Prev"
+                      {loc.t("Inherit Prev", "恢复继承")}
                     }
                   }
                 }
@@ -1147,7 +1167,10 @@ pub fn VisualCardEditor(
         "data-testid": "studio-visual-focus",
         div {
           class: "flex items-center justify-between gap-2",
-          div { class: "studio-section-title", "Focus Highlights (Semantic Anchors)" }
+          div {
+            class: "studio-section-title",
+            {loc.t("Focus Highlights (Semantic Anchors)", "显著高亮（语义锚点）")}
+          }
           if pane_snap.focus.is_some() {
             Button {
               variant: ButtonVariant::Ghost,
@@ -1155,7 +1178,7 @@ pub fn VisualCardEditor(
               onclick: move |_| {
                 let _ = workspace.write().clear_focus(active_scope);
               },
-              "Clear"
+              {loc.t("Clear", "清空")}
             }
           }
         }
@@ -1171,35 +1194,35 @@ pub fn VisualCardEditor(
                 class: "studio-form-row-2",
                 div {
                   class: "studio-form-field",
-                  span { class: "studio-form-label", "Emphasis Mode" }
+                  span { class: "studio-form-label", {loc.t("Emphasis Mode", "强调模式")} }
                   NativeSelect {
                     size: NativeSelectSize::Sm,
-                    "aria-label": "Focus mode",
+                    "aria-label": loc.t("Focus mode", "强调模式"),
                     "data-testid": "studio-focus-mode-select",
                     on_value_change: move |val: String| {
                       if let Some(m) = parse_focus_mode(&val) {
                         let _ = workspace.write().set_focus_mode(active_scope, m);
                       }
                     },
-                    for (id, lbl, m) in FOCUS_MODE_OPTIONS {
+                    for (id, _, m) in FOCUS_MODE_OPTIONS {
                       NativeSelectOption {
                         key: "{id}",
                         value: id.to_owned(),
                         selected: cur_mode == m,
-                        "{lbl}"
+                        "{loc.focus_mode_label(m)}"
                       }
                     }
                   }
                 }
                 label {
                   class: "studio-form-field",
-                  span { class: "studio-form-label", "Auto-Fold Context" }
+                  span { class: "studio-form-label", {loc.t("Auto-Fold Context", "上下文自动折叠")} }
                   input {
                     class: "studio-form-input studio-form-mono",
                     r#type: "number",
                     min: "0",
                     max: "20",
-                    placeholder: "Off",
+                    placeholder: loc.t("Off", "关闭"),
                     value: "{ctx_val}",
                     oninput: move |ev: FormEvent| {
                       let raw = ev.value();
@@ -1251,7 +1274,10 @@ pub fn VisualCardEditor(
                         "data-selected": if in_sel { "true" } else { "false" },
                         "data-focused": if focus_hit.is_some() { "true" } else { "false" },
                         "data-tone": hit_tone.unwrap_or("none"),
-                        title: "Click to select line; Shift+click or type Start/End below for a range",
+                        title: loc.t(
+                          "Click to select line; Shift+click or type Start/End below for a range",
+                          "点击选择单行；Shift+点击或在下方输入开始/结束行号选择多行范围",
+                        ),
                         onclick: move |ev: MouseEvent| {
                           if ev.modifiers().shift() && picker_anchor().is_some() {
                             picker_end.set(Some(idx));
@@ -1280,7 +1306,7 @@ pub fn VisualCardEditor(
                 "data-testid": "studio-focus-range-picker",
                 label {
                   class: "studio-range-input-group",
-                  span { class: "studio-form-label", "Start" }
+                  span { class: "studio-form-label", {loc.t("Start", "开始行")} }
                   input {
                     class: "studio-form-input studio-form-mono studio-range-num",
                     "data-testid": "studio-focus-start-input",
@@ -1324,7 +1350,7 @@ pub fn VisualCardEditor(
                 span { class: "studio-range-dash", "–" }
                 label {
                   class: "studio-range-input-group",
-                  span { class: "studio-form-label", "End" }
+                  span { class: "studio-form-label", {loc.t("End", "结束行")} }
                   input {
                     class: "studio-form-input studio-form-mono studio-range-num",
                     "data-testid": "studio-focus-end-input",
@@ -1364,18 +1390,18 @@ pub fn VisualCardEditor(
                   class: "studio-inline-select",
                   NativeSelect {
                     size: NativeSelectSize::Sm,
-                    "aria-label": "New highlight tone",
+                    "aria-label": loc.t("New highlight tone", "高亮色系"),
                     on_value_change: move |val: String| {
                       if let Some(t) = parse_tone(&val) {
                         new_focus_tone.set(t);
                       }
                     },
-                    for (id, lbl, t) in TONE_OPTIONS {
+                    for (id, _, t) in TONE_OPTIONS {
                       NativeSelectOption {
                         key: "new-tone-{id}",
                         value: id.to_owned(),
                         selected: new_focus_tone() == t,
-                        "{lbl}"
+                        "{loc.tone_label(t)}"
                       }
                     }
                   }
@@ -1397,12 +1423,12 @@ pub fn VisualCardEditor(
                   },
                   if let Some((a, b)) = sel_range {
                     if a == b {
-                      "+ Highlight L{pane_snap.line_start + a as u32}"
+                      {format!("{} L{}", loc.t("+ Highlight", "+ 高亮"), pane_snap.line_start + a as u32)}
                     } else {
-                      "+ Highlight L{pane_snap.line_start + a as u32}–{pane_snap.line_start + b as u32}"
+                      {format!("{} L{}–{}", loc.t("+ Highlight", "+ 高亮"), pane_snap.line_start + a as u32, pane_snap.line_start + b as u32)}
                     }
                   } else {
-                    "+ Highlight Line"
+                    {loc.t("+ Highlight Line", "+ 高亮行")}
                   }
                 }
                 Button {
@@ -1415,21 +1441,24 @@ pub fn VisualCardEditor(
                       .write()
                       .add_annotation_for_line(active_scope, target_line, new_focus_tone());
                   },
-                  "+ Annotate"
+                  {loc.t("+ Annotate", "+ 标注")}
                 }
                 if pane_snap.supports_fold {
                   Button {
                     variant: ButtonVariant::Ghost,
                     size: ButtonSize::Xs,
                     "data-testid": "studio-add-fold-btn",
-                    title: "Collapse selected line(s) behind a semantic fold placeholder",
+                    title: loc.t(
+                      "Collapse selected line(s) behind a semantic fold placeholder",
+                      "将选定代码行折叠为语义省略占位条",
+                    ),
                     onclick: move |_| {
                       let (s, e) = sel_range.unwrap_or((0, 0));
                       let _ = workspace.write().add_fold_for_lines(active_scope, s, e, None);
                       picker_anchor.set(None);
                       picker_end.set(None);
                     },
-                    "+ Fold"
+                    {loc.t("+ Fold", "+ 折叠")}
                   }
                 }
               }
@@ -1453,7 +1482,7 @@ pub fn VisualCardEditor(
                           r#type: "button",
                           class: "studio-token-chip",
                           "data-testid": "studio-token-chip-{tok_idx}",
-                          title: "Attach semantic token callout to `{tok_val}`",
+                          title: format!("{}: `{tok_val}`", loc.t("Attach semantic token callout to", "为该词元添加语义气泡标注")),
                           onclick: move |_| {
                             let _ = workspace.write().add_annotation_for_token(
                               active_scope,
@@ -1475,7 +1504,7 @@ pub fn VisualCardEditor(
                   class: "studio-form-input studio-form-mono",
                   "data-testid": "studio-custom-token-input",
                   r#type: "text",
-                  placeholder: "Exact substring token to annotate...",
+                  placeholder: loc.t("Exact substring token to annotate...", "输入要标注的精确代码子串..."),
                   value: "{custom_token_input}",
                   oninput: move |ev: FormEvent| custom_token_input.set(ev.value()),
                 }
@@ -1494,7 +1523,7 @@ pub fn VisualCardEditor(
                       custom_token_input.set(String::new());
                     }
                   },
-                  "+ Token Note"
+                  {loc.t("+ Token Note", "+ 词元标注")}
                 }
               }
             }
@@ -1530,11 +1559,11 @@ pub fn VisualCardEditor(
                         class: "flex items-center gap-1 min-w-0",
                         span { class: "studio-anchor-chip", "{anchor_desc}" }
                         match &focus_status {
-                          Ok(loc) => rsx! {
-                            span { class: "studio-anchor-status is-ok", "✓ {loc}" }
+                          Ok(loc_str) => rsx! {
+                            span { class: "studio-anchor-status is-ok", "✓ {loc_str}" }
                           },
                           Err(_) => rsx! {
-                            span { class: "studio-anchor-status is-err", "! No match" }
+                            span { class: "studio-anchor-status is-err", {loc.t("! No match", "! 未匹配")} }
                           },
                         }
                       }
@@ -1553,7 +1582,7 @@ pub fn VisualCardEditor(
                         "data-testid": "studio-focus-item-range-{item_idx}",
                         label {
                           class: "studio-range-input-group",
-                          span { class: "studio-form-label", "Start" }
+                          span { class: "studio-form-label", {loc.t("Start", "开始行")} }
                           input {
                             class: "studio-form-input studio-form-mono studio-range-num",
                             r#type: "number",
@@ -1589,7 +1618,7 @@ pub fn VisualCardEditor(
                         span { class: "studio-range-dash", "–" }
                         label {
                           class: "studio-range-input-group",
-                          span { class: "studio-form-label", "End" }
+                          span { class: "studio-form-label", {loc.t("End", "结束行")} }
                           input {
                             class: "studio-form-input studio-form-mono studio-range-num",
                             r#type: "number",
@@ -1628,7 +1657,7 @@ pub fn VisualCardEditor(
                       class: "studio-form-row-2",
                       NativeSelect {
                         size: NativeSelectSize::Sm,
-                        "aria-label": "Focus item tone",
+                        "aria-label": loc.t("Focus item tone", "高亮项色系"),
                         on_value_change: move |val: String| {
                           if let Some(t) = parse_tone(&val) {
                             let _ = workspace.write().update_focus_item(
@@ -1640,19 +1669,19 @@ pub fn VisualCardEditor(
                             );
                           }
                         },
-                        for (id, lbl, t) in TONE_OPTIONS {
+                        for (id, _, t) in TONE_OPTIONS {
                           NativeSelectOption {
                             key: "fi-{item_idx}-{id}",
                             value: id.to_owned(),
                             selected: cur_tone == t,
-                            "{lbl}"
+                            "{loc.tone_label(t)}"
                           }
                         }
                       }
                       input {
                         class: "studio-form-input studio-form-mono",
                         r#type: "text",
-                        placeholder: "Badge (1, !, ✓)",
+                        placeholder: loc.t("Badge (1, !, ✓)", "徽标 (1, !, ✓)"),
                         value: "{cur_badge}",
                         oninput: move |ev: FormEvent| {
                           let val = ev.value();
@@ -1672,7 +1701,7 @@ pub fn VisualCardEditor(
                     input {
                       class: "studio-form-input",
                       r#type: "text",
-                      placeholder: "Optional explanation callout...",
+                      placeholder: loc.t("Optional explanation callout...", "可选说明气泡文案..."),
                       value: "{cur_label}",
                       oninput: move |ev: FormEvent| {
                         let val = ev.value();
@@ -1702,7 +1731,10 @@ pub fn VisualCardEditor(
         "data-testid": "studio-visual-annotations",
         div {
           class: "flex items-center justify-between gap-2",
-          div { class: "studio-section-title", "Token Annotations ({pane_snap.annotations.len()})" }
+          div {
+            class: "studio-section-title",
+            {format!("{} ({})", loc.t("Token Annotations", "词元标注"), pane_snap.annotations.len())}
+          }
           Button {
             variant: ButtonVariant::Outline,
             size: ButtonSize::Xs,
@@ -1712,13 +1744,13 @@ pub fn VisualCardEditor(
                 .write()
                 .add_annotation_for_line(active_scope, target_line, new_focus_tone());
             },
-            "+ Add"
+            {loc.t("+ Add", "+ 添加")}
           }
         }
         if pane_snap.annotations.is_empty() {
           span {
             class: "text-xs text-muted-foreground",
-            "Click any line above and press + Annotate to attach a semantic token callout."
+            {loc.t("Click any line above and press + Annotate to attach a semantic token callout.", "点击上方任意代码行后点「+ 标注」即可挂载行内词元气泡说明。")}
           }
         } else {
           div {
@@ -1749,11 +1781,11 @@ pub fn VisualCardEditor(
                         class: "flex items-center gap-1",
                         span { class: "studio-anchor-chip", "#{ann_id}" }
                         match &anchor_status {
-                          Ok(loc) => rsx! {
-                            span { class: "studio-anchor-status is-ok", "✓ {loc}" }
+                          Ok(loc_str) => rsx! {
+                            span { class: "studio-anchor-status is-ok", "✓ {loc_str}" }
                           },
                           Err(_) => rsx! {
-                            span { class: "studio-anchor-status is-err", "! No match" }
+                            span { class: "studio-anchor-status is-err", {loc.t("! No match", "! 未匹配")} }
                           },
                         }
                       }
@@ -1763,14 +1795,14 @@ pub fn VisualCardEditor(
                           Button {
                             variant: ButtonVariant::Ghost,
                             size: ButtonSize::Xs,
-                            title: "Reset manual drag offset ({dx:+.0}, {dy:+.0})",
+                            title: format!("{} ({dx:+.0}, {dy:+.0})", loc.t("Reset manual drag offset", "重置手工拖拽偏移")),
                             onclick: move |_| {
                               let _ = workspace.write().reset_callout_override(
                                 CalloutEntityKind::Annotation,
                                 &ann_id_reset,
                               );
                             },
-                            "dx {dx:+.0} · Reset"
+                            {format!("dx {dx:+.0} · {}", loc.t("Reset", "重置"))}
                           }
                         }
                         Button {
@@ -1785,7 +1817,7 @@ pub fn VisualCardEditor(
                     }
                     label {
                       class: "studio-form-field",
-                      span { class: "studio-form-label", "Match Token" }
+                      span { class: "studio-form-label", {loc.t("Match Token", "匹配词元")} }
                       input {
                         class: "studio-form-input studio-form-mono",
                         r#type: "text",
@@ -1814,7 +1846,7 @@ pub fn VisualCardEditor(
                       class: "studio-form-row-2",
                       NativeSelect {
                         size: NativeSelectSize::Sm,
-                        "aria-label": "Annotation tone",
+                        "aria-label": loc.t("Annotation tone", "标注色系"),
                         on_value_change: move |val: String| {
                           if let Some(t) = parse_tone(&val) {
                             let _ = workspace.write().update_annotation(
@@ -1826,18 +1858,18 @@ pub fn VisualCardEditor(
                             );
                           }
                         },
-                        for (id, lbl, t) in TONE_OPTIONS {
+                        for (id, _, t) in TONE_OPTIONS {
                           NativeSelectOption {
                             key: "at-{ann_idx}-{id}",
                             value: id.to_owned(),
                             selected: cur_tone == t,
-                            "{lbl}"
+                            "{loc.tone_label(t)}"
                           }
                         }
                       }
                       NativeSelect {
                         size: NativeSelectSize::Sm,
-                        "aria-label": "Annotation placement",
+                        "aria-label": loc.t("Annotation placement", "标注位置"),
                         on_value_change: move |val: String| {
                           if let Some(p) = parse_placement(&val) {
                             let _ = workspace.write().update_annotation(
@@ -1849,12 +1881,12 @@ pub fn VisualCardEditor(
                             );
                           }
                         },
-                        for (id, lbl, p) in PLACEMENT_OPTIONS {
+                        for (id, _, p) in PLACEMENT_OPTIONS {
                           NativeSelectOption {
                             key: "ap-{ann_idx}-{id}",
                             value: id.to_owned(),
                             selected: cur_placement == p,
-                            "{lbl}"
+                            "{loc.placement_label(p)}"
                           }
                         }
                       }
@@ -1862,7 +1894,7 @@ pub fn VisualCardEditor(
                     input {
                       class: "studio-form-input",
                       r#type: "text",
-                      placeholder: "Annotation text...",
+                      placeholder: loc.t("Annotation text...", "标注说明文字..."),
                       value: "{cur_label}",
                       oninput: move |ev: FormEvent| {
                         let val = ev.value();
@@ -1891,7 +1923,10 @@ pub fn VisualCardEditor(
           "data-testid": "studio-visual-folds",
           div {
             class: "flex items-center justify-between gap-2",
-            div { class: "studio-section-title", "Folded Ranges ({pane_snap.folds.len()})" }
+            div {
+              class: "studio-section-title",
+              {format!("{} ({})", loc.t("Folded Ranges", "代码折叠区间"), pane_snap.folds.len())}
+            }
             Button {
               variant: ButtonVariant::Outline,
               size: ButtonSize::Xs,
@@ -1899,13 +1934,13 @@ pub fn VisualCardEditor(
                 let (s, e) = sel_range.unwrap_or((0, 0));
                 let _ = workspace.write().add_fold_for_lines(active_scope, s, e, None);
               },
-              "+ Fold Selection"
+              {loc.t("+ Fold Selection", "+ 折叠所选行")}
             }
           }
           if pane_snap.folds.is_empty() {
             span {
               class: "text-xs text-muted-foreground",
-              "Select boilerplate line(s) above and press + Fold to collapse them into a neat placeholder."
+              {loc.t("Select boilerplate line(s) above and press + Fold to collapse them into a neat placeholder.", "选中上方非核心代码行后点「+ 折叠」可将其收起为精简占位条。")}
             }
           } else {
             div {
@@ -1927,11 +1962,11 @@ pub fn VisualCardEditor(
                           class: "flex items-center gap-1",
                           span { class: "studio-anchor-chip", "{anchor_desc}" }
                           match &fold_status {
-                            Ok(loc) => rsx! {
-                              span { class: "studio-anchor-status is-ok", "✓ {loc}" }
+                            Ok(loc_str) => rsx! {
+                              span { class: "studio-anchor-status is-ok", "✓ {loc_str}" }
                             },
                             Err(_) => rsx! {
-                              span { class: "studio-anchor-status is-err", "! No match" }
+                              span { class: "studio-anchor-status is-err", {loc.t("! No match", "! 未匹配")} }
                             },
                           }
                         }
@@ -1947,7 +1982,10 @@ pub fn VisualCardEditor(
                       input {
                         class: "studio-form-input",
                         r#type: "text",
-                        placeholder: "Placeholder text (e.g. ... setup omitted ...)",
+                        placeholder: loc.t(
+                          "Placeholder text (e.g. ... setup omitted ...)",
+                          "折叠占位提示（例如 ... 省略初始化逻辑 ...）",
+                        ),
                         value: "{fold_label}",
                         oninput: move |ev: FormEvent| {
                           let _ = workspace.write().update_fold_label(
@@ -1973,13 +2011,16 @@ pub fn VisualCardEditor(
           "data-testid": "studio-visual-diff-marks",
           div {
             class: "flex items-center justify-between gap-2",
-            div { class: "studio-section-title", "Line Diff Marks ({pane_snap.diff_marks.len()})" }
+            div {
+              class: "studio-section-title",
+              {format!("{} ({})", loc.t("Line Diff Marks", "行级差异标记"), pane_snap.diff_marks.len())}
+            }
             div {
               class: "flex items-center gap-1",
               Button {
                 variant: ButtonVariant::Outline,
                 size: ButtonSize::Xs,
-                title: "Mark selected line(s) as Added (+)",
+                title: loc.t("Mark selected line(s) as Added (+)", "将所选行标为新增 (+)"),
                 onclick: move |_| {
                   let (s, e) = sel_range.unwrap_or((0, 0));
                   let _ =
@@ -1987,12 +2028,12 @@ pub fn VisualCardEditor(
                       .write()
                       .add_diff_mark_for_lines(active_scope, s, e, DiffMarkKind::Added);
                 },
-                "+ Add"
+                {loc.t("+ Add", "+ 新增")}
               }
               Button {
                 variant: ButtonVariant::Outline,
                 size: ButtonSize::Xs,
-                title: "Mark selected line(s) as Removed (-)",
+                title: loc.t("Mark selected line(s) as Removed (-)", "将所选行标为删除 (-)"),
                 onclick: move |_| {
                   let (s, e) = sel_range.unwrap_or((0, 0));
                   let _ =
@@ -2000,12 +2041,12 @@ pub fn VisualCardEditor(
                       .write()
                       .add_diff_mark_for_lines(active_scope, s, e, DiffMarkKind::Removed);
                 },
-                "− Del"
+                {loc.t("− Del", "− 删除")}
               }
               Button {
                 variant: ButtonVariant::Outline,
                 size: ButtonSize::Xs,
-                title: "Mark selected line(s) as Modified (~)",
+                title: loc.t("Mark selected line(s) as Modified (~)", "将所选行标为修改 (~)"),
                 onclick: move |_| {
                   let (s, e) = sel_range.unwrap_or((0, 0));
                   let _ = workspace.write().add_diff_mark_for_lines(
@@ -2015,14 +2056,14 @@ pub fn VisualCardEditor(
                     DiffMarkKind::Modified,
                   );
                 },
-                "~ Mod"
+                {loc.t("~ Mod", "~ 修改")}
               }
             }
           }
           if pane_snap.diff_marks.is_empty() {
             span {
               class: "text-xs text-muted-foreground",
-              "Select line(s) above and press + Add / − Del / ~ Mod to highlight line changes."
+              {loc.t("Select line(s) above and press + Add / − Del / ~ Mod to highlight line changes.", "选中上方代码行后点击「+ 新增 / − 删除 / ~ 修改」即可标注行级改动。")}
             }
           } else {
             div {
@@ -2044,11 +2085,11 @@ pub fn VisualCardEditor(
                           class: "flex items-center gap-1",
                           span { class: "studio-anchor-chip", "{anchor_desc}" }
                           match &mark_status {
-                            Ok(loc) => rsx! {
-                              span { class: "studio-anchor-status is-ok", "✓ {loc}" }
+                            Ok(loc_str) => rsx! {
+                              span { class: "studio-anchor-status is-ok", "✓ {loc_str}" }
                             },
                             Err(_) => rsx! {
-                              span { class: "studio-anchor-status is-err", "! No match" }
+                              span { class: "studio-anchor-status is-err", {loc.t("! No match", "! 未匹配")} }
                             },
                           }
                         }
@@ -2063,7 +2104,7 @@ pub fn VisualCardEditor(
                       }
                       NativeSelect {
                         size: NativeSelectSize::Sm,
-                        "aria-label": "Diff mark kind",
+                        "aria-label": loc.t("Diff mark kind", "差异标记类型"),
                         on_value_change: move |val: String| {
                           if let Some(kind) = parse_diff_mark_kind(&val) {
                             let _ =
@@ -2072,12 +2113,12 @@ pub fn VisualCardEditor(
                                 .update_diff_mark_kind(active_scope, mark_idx, kind);
                           }
                         },
-                        for (id, lbl, k) in DIFF_MARK_KIND_OPTIONS {
+                        for (id, _, k) in DIFF_MARK_KIND_OPTIONS {
                           NativeSelectOption {
                             key: "dm-{mark_idx}-{id}",
                             value: id.to_owned(),
                             selected: cur_kind == k,
-                            "{lbl}"
+                            "{loc.diff_mark_label(k)}"
                           }
                         }
                       }
@@ -2096,7 +2137,7 @@ pub fn VisualCardEditor(
         "data-testid": "studio-visual-terminal",
         div {
           class: "flex items-center justify-between gap-2",
-          div { class: "studio-section-title", "Terminal Output Dock" }
+          div { class: "studio-section-title", {loc.t("Terminal Output Dock", "终端输出坞")} }
           Switch {
             checked: terminal.is_some(),
             size: SwitchSize::Sm,
@@ -2117,7 +2158,7 @@ pub fn VisualCardEditor(
                 class: "studio-form-row-2",
                 label {
                   class: "studio-form-field",
-                  span { class: "studio-form-label", "Command" }
+                  span { class: "studio-form-label", {loc.t("Command", "执行命令")} }
                   input {
                     class: "studio-form-input studio-form-mono",
                     "data-testid": "studio-input-term-command",
@@ -2131,7 +2172,7 @@ pub fn VisualCardEditor(
                 }
                 label {
                   class: "studio-form-field",
-                  span { class: "studio-form-label", "Exit Code" }
+                  span { class: "studio-form-label", {loc.t("Exit Code", "退出码")} }
                   input {
                     class: "studio-form-input studio-form-mono",
                     r#type: "number",
@@ -2153,7 +2194,7 @@ pub fn VisualCardEditor(
               }
               label {
                 class: "studio-form-field",
-                span { class: "studio-form-label", "Output" }
+                span { class: "studio-form-label", {loc.t("Output", "输出内容")} }
                 textarea {
                   class: "studio-form-textarea",
                   "data-testid": "studio-input-term-output",
@@ -2167,7 +2208,7 @@ pub fn VisualCardEditor(
               }
               div {
                 class: "studio-kv",
-                span { class: "studio-kv-key", "ANSI Colors" }
+                span { class: "studio-kv-key", {loc.t("ANSI Colors", "ANSI 彩色解析")} }
                 Switch {
                   checked: ansi_on,
                   size: SwitchSize::Sm,
