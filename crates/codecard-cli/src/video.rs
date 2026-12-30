@@ -71,6 +71,19 @@ impl VideoFormat {
       Self::ProresAlpha | Self::WebmAlpha | Self::Gif | Self::PngSeq
     )
   }
+
+  /// Parses CLI / MCP video format names and common aliases.
+  #[must_use]
+  pub fn parse_name(raw: &str) -> Option<Self> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+      "prores-alpha" | "prores" | "mov" => Some(Self::ProresAlpha),
+      "webm-alpha" | "webm" | "vp9-alpha" => Some(Self::WebmAlpha),
+      "mp4" | "h264" => Some(Self::Mp4),
+      "gif" => Some(Self::Gif),
+      "png-seq" | "png" | "frames" => Some(Self::PngSeq),
+      _ => None,
+    }
+  }
 }
 
 /// Overlay anchor position preset for `codecard video composite`.
@@ -82,6 +95,21 @@ pub enum OverlayPosition {
   TopRight,
   BottomLeft,
   BottomRight,
+}
+
+impl OverlayPosition {
+  /// Parses MCP / CLI overlay position preset names.
+  #[must_use]
+  pub fn parse_name(raw: &str) -> Option<Self> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+      "center" => Some(Self::Center),
+      "top-left" => Some(Self::TopLeft),
+      "top-right" => Some(Self::TopRight),
+      "bottom-left" => Some(Self::BottomLeft),
+      "bottom-right" => Some(Self::BottomRight),
+      _ => None,
+    }
+  }
 }
 
 #[derive(Debug, Subcommand)]
@@ -529,6 +557,10 @@ fn encode_via_ffmpeg_stdin(
         "apl0",
         "-pix_fmt",
         "yuva444p10le",
+        "-qscale:v",
+        "9",
+        "-threads",
+        "0",
         "-an",
       ]);
     }
@@ -545,9 +577,15 @@ fn encode_via_ffmpeg_stdin(
         "-b:v",
         "0",
         "-deadline",
-        "good",
+        "realtime",
         "-cpu-used",
-        "4",
+        "6",
+        "-row-mt",
+        "1",
+        "-tile-columns",
+        "2",
+        "-threads",
+        "0",
         "-an",
       ]);
     }

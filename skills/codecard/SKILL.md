@@ -3,23 +3,24 @@ name: codecard
 license: MIT
 description: >-
   Generate pixel-exact, publication-grade technical code cards (`single`,
-  `split`, `diff`, and multi-step `sequence`) from a single declarative IR
-  (`.codecard.yaml` / `.codecard.json`) using the Pure-Rust `codecard` CLI or
-  stdio MCP server. Eliminates code hallucination, broken indentation, missing
-  CJK/monospace fonts, and clipping across SVG, high-DPI transparent PNG,
-  zero-raster vector PDF, standalone 16:9 PPTX decks, and in-place `.pptx`
-  template placeholder injection (`{{code:<slug>}}` / `descr="codecard:<slug>"`),
-  with first-class single-line, multi-line, and disjoint multi-group focus
-  highlighting (`spotlight`, `band`, `box`, `popout`), intraline word diff,
-  and 13 deterministic readability/visual quality gates. Use whenever the user
-  asks to create code slides for a PPT/Keynote deck, code figures for a PDF or
-  paper, Before/After code comparisons, syntax-highlighted Diff cards, or
-  step-by-step code visuals for technical videos.
+  `split`, `diff`) and transparent AI video code animations (`sequence` with
+  Magic Move, focus-zoom camera, gliding spotlight, typewriter, and SRT/TTS
+  sync) from a single declarative IR (`.codecard.yaml` / `.codecard.json`)
+  using the Pure-Rust `codecard` CLI or stdio MCP server. Eliminates code
+  hallucination, broken indentation, missing CJK/monospace fonts, and clipping
+  across SVG, high-DPI transparent PNG, zero-raster vector PDF, standalone
+  16:9 PPTX decks, in-place `.pptx` template placeholder injection
+  (`{{code:<slug>}}` / `descr="codecard:<slug>"`), transparent PNG sequences,
+  and Alpha-channel videos (ProRes 4444 `.mov`, WebM VP9 Alpha `.webm`, `.mp4`,
+  plus `codecard video composite`). Use whenever the user asks to create code
+  slides for a PPT/Keynote deck, code figures for a PDF or paper, Before/After
+  code comparisons, syntax-highlighted Diff cards, or transparent animated code
+  overlays for technical videos.
 ---
 
-# `CodeCard` — AI-Native Declarative Code Cards & Progressive Slides
+# `CodeCard` — AI-Native Declarative Code Cards & Transparent Video Animations
 
-Write **semantic code intent only** (`.codecard.yaml` or `.codecard.json`); never ask an image model to paint code pixels and never calculate pixel coordinates by hand. Let `codecard` (CLI or stdio MCP Server) perform pure-Rust `syntect`+`two-face` (199 languages + ANSI) highlighting, `cosmic-text` mixed CJK/monospace shaping, adaptive readability layout, 13-gate deterministic self-checking, and pure-vector rendering.
+Write **semantic code intent only** (`.codecard.yaml` or `.codecard.json`); never ask an image/video model to paint code pixels and never calculate pixel coordinates by hand. Let `codecard` (CLI or stdio MCP Server) perform pure-Rust `syntect`+`two-face` (199 languages + ANSI) highlighting, `cosmic-text` mixed CJK/monospace shaping, adaptive readability layout, 13-gate deterministic self-checking, pure-vector rendering, and parallel Alpha-channel video generation.
 
 ## 0. Environment Check
 
@@ -105,7 +106,39 @@ codecard pptx inject deck.pptx card1.codecard.yaml card2.codecard.yaml -o deck-f
 
 *(MCP: use `codecard_pptx` with `action: "scan"` followed by `action: "inject"`.)*
 
-## 4. Quick Diagnostic Repair Reference (All 13 Gates)
+## 4. AI Video Code Animation, SRT/TTS Sync & Alpha Compositing Workflow
+
+Never ask a video diffusion model to render code text. Author a `card.kind: "sequence"` IR (single source of truth for **both** 1-step-per-slide PPTX decks and transparent video overlays):
+
+1. **Authoring `sequence` best practices**:
+   - Omit `code` on subsequent steps to inherit the previous step's code cleanly when only shifting `focus`, `annotations`, or `terminal` (cross-step font size, gutter `code_x`, and top window edge stay pixel-locked automatically).
+   - Use `transition: "magic-move"` (token-level LCS glide + smooth spotlight band sliding + card morphing), `"typewriter"` (UTF-8 CJK/ASCII character-by-character reveal with live caret), `"fade"`, or `"cut"`.
+   - Use `camera: { mode: "focus-zoom", zoom: 1.12 }` for crisp vector close-ups on `video-16x9` (1920×1080) or `video-9x16` (1080×1920) without clipping callouts or blurring text.
+2. **Validate with optional SRT / TTS JSON narration sync**:
+   ```bash
+   codecard validate demo.codecard.json --srt narration.srt --strict --json
+   # or word-level Whisper / Edge-TTS JSON timestamps:
+   codecard validate demo.codecard.json --tts-json words.json --strict --json
+   ```
+3. **Render transparent Alpha animation (or zero-dependency PNG sequence)**:
+   ```bash
+   # WebM VP9 Alpha (compact, ideal for FFmpeg / web / Remotion)
+   codecard video render demo.codecard.json --format webm-alpha --srt narration.srt -o code.webm --strict --json
+
+   # ProRes 4444 Alpha (lossless, ideal for Premiere / DaVinci / FCPX / CapCut)
+   codecard video render demo.codecard.json --format prores-alpha -o code.mov --strict --json
+
+   # Pure-Rust zero-dependency PNG sequence (works even without ffmpeg)
+   codecard video render demo.codecard.json --format png-seq -o ./frames --strict --json
+   ```
+4. **Composite transparent code animation onto a talking-head / screencast base video** (preserves base audio & zero dark halos):
+   ```bash
+   codecard video composite --base speaker.mp4 --overlay code.webm --position center --start 2.0 -o final.mp4 --json
+   ```
+
+*(MCP: use `codecard_video` with `action: "render"` + `include_keyframe_preview: true` to visually inspect mid-transition frames, then `action: "composite"` to overlay onto a base video.)*
+
+## 5. Quick Diagnostic Repair Reference (All 13 Gates)
 
 | Code | Auto-fix | Immediate Fix |
 | :--- | :---: | :--- |
@@ -123,6 +156,6 @@ codecard pptx inject deck.pptx card1.codecard.yaml card2.codecard.yaml -o deck-f
 | `FORBIDDEN_TERM` | No | Remove matched term listed in `meta.forbidden` |
 | `INVALID_TIMELINE` | No | Ensure `>= 2` steps, monotonic `at` (`MM:SS.mmm`), and `transition_ms < duration_ms` |
 
-## 5. Optional `PostToolUse` Auto-Validation Hook
+## 6. Optional `PostToolUse` Auto-Validation Hook
 
 Wire [hooks/post-tool-use-validate.sh](hooks/post-tool-use-validate.sh) into your agent's `PostToolUse` hook for `Write`/`Edit` tools so every edit to `*.codecard.yaml` / `*.codecard.json` is automatically strict-checked immediately after save.

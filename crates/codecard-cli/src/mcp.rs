@@ -1,36 +1,43 @@
 //! Minimal zero-dependency stdio JSON-RPC 2.0 MCP Server (`codecard mcp`).
 //!
-//! Reuses a single long-lived [`TextEngine`] across tool calls and exposes 6 tools:
+//! Reuses a single long-lived [`TextEngine`] across tool calls and exposes 7 tools:
 //! - `codecard_schema`: IR v0.1 JSON Schema + presets/themes/modes summary
 //! - `codecard_init`: generate a 0-lint starter `.codecard.yaml` / `.codecard.json`
-//! - `codecard_validate`: parse + run all 13 deterministic lint gates (supports `path`, `fix`, `strict`)
+//! - `codecard_validate`: parse + run all 13 deterministic lint gates (supports `path`, `srt_path`, `tts_json_path`, `fix`, `strict`)
 //! - `codecard_render`: render SVG / PNG / PDF / PPTX + optional `include_png_preview: true` multimodal image
 //! - `codecard_format`: canonicalize YAML/JSON formatting and optionally prune orphan overrides
 //! - `codecard_pptx`: scan existing `.pptx` placeholders, export multi-card decks, or inject cards in-place
+//! - `codecard_video`: render parallel transparent code animations (`prores-alpha`, `webm-alpha`, `mp4`, `gif`, `png-seq`) with optional SRT/TTS sync or composite onto a base video
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use base64::Engine as _;
+use codecard_core::animate::{
+  CompiledStoryboard, DEFAULT_FRAME_BATCH_SIZE, apply_schedule_to_storyboard, build_storyboard,
+};
+use codecard_core::diagnostics::ValidationReport;
 use codecard_core::export::pptx::{
-  PptxSlideInput, export_document_pptx, export_pptx_slides, inject_pptx_placeholders,
+  export_document_pptx, export_pptx_slides, inject_pptx_placeholders, render_document_slides,
   render_document_step_payload, scan_pptx_placeholders,
 };
-use codecard_core::ir::{CanvasPreset, Card, Document, ThemePreset};
+use codecard_core::ir::{CanvasPreset, Document, ThemePreset};
 use codecard_core::lint::{fix_document, validate_document};
+use codecard_core::render::export::render_svg_to_pixmap_with_fontdb;
 use codecard_core::render::{
   SvgTarget, render_document_pdf, render_document_step_png, render_document_step_svg,
 };
-use codecard_core::text::TextEngine;
-use codecard_core::theme::ResolvedTheme;
+use codecard_core::text::{TextEngine, TextRenderMode};
 use codecard_core::{IR_VERSION, IrFormat, detect_ir_format};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::load_and_bind_external_timeline;
 use crate::templates::{StarterKind, starter_content};
+use crate::video::{OverlayPosition, VideoFormat, composite_overlay, render_video_source};
 
 const SERVER_NAME: &str = "codecard";
 const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -227,12 +234,14 @@ fn tool_definitions() -> Value {
     },
     {
       "name": "codecard_validate",
-      "description": "Validates a CodeCard IR document (inline `source` or local `path`) against all 13 deterministic lint gates and optionally applies safe lossless `--fix`.",
+      "description": "Validates a CodeCard IR document (inline `source` or local `path`) against all 13 deterministic lint gates, optional `.srt` or TTS JSON timeline alignment, and safe lossless `--fix`.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "source": { "type": "string", "description": "Inline YAML or JSON IR text." },
           "path": { "type": "string", "description": "Local file path to read IR from (preferred for large files)." },
+          "srt_path": { "type": "string", "description": "Optional `.srt` subtitle path to bind and validate against `sequence` steps." },
+          "tts_json_path": { "type": "string", "description": "Optional TTS/ASR word or segment timestamp JSON path." },
           "fix": { "type": "boolean", "description": "Apply safe lossless fixes (orphan overrides, overflow wrapping, annotation collisions)." },
           "strict": { "type": "boolean", "description": "Treat warnings as failure." },
           "write": { "type": "boolean", "description": "Write fixed IR back to `path` when `fix: true`." }
@@ -293,6 +302,34 @@ fn tool_definitions() -> Value {
         },
         "required": ["action"]
       }
+    },
+    {
+      "name": "codecard_video",
+      "description": "Renders a `sequence` CodeCard IR (`path` or `source`) into transparent alpha animations (`prores-alpha`, `webm-alpha`, `mp4`, `gif`, or zero-dependency `png-seq`) with optional SRT/TTS sync, or composites a transparent animation onto a base video (`action: \"composite\"`).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": { "type": "string", "enum": ["render", "composite"], "description": "Action to perform (default `render`)." },
+          "source": { "type": "string", "description": "Inline YAML or JSON IR text (for `render`)." },
+          "path": { "type": "string", "description": "Local .codecard.yaml/.json file path (for `render`)." },
+          "format": { "type": "string", "enum": ["prores-alpha", "webm-alpha", "mp4", "gif", "png-seq"], "description": "Target format (default `webm-alpha`)." },
+          "out_path": { "type": "string", "description": "Output file path (or output directory for `png-seq`)." },
+          "fps": { "type": "integer", "description": "Optional FPS override (default from `card.fps`, typically 30)." },
+          "scale": { "type": "number", "description": "Scale multiplier (default 1.0)." },
+          "srt_path": { "type": "string", "description": "Optional `.srt` subtitle file to align `sequence` steps." },
+          "tts_json_path": { "type": "string", "description": "Optional TTS/ASR word or segment timestamp JSON." },
+          "strict": { "type": "boolean", "description": "Fail render if any lint warning exists." },
+          "include_keyframe_preview": { "type": "boolean", "description": "Attach a mid-transition multimodal PNG preview frame for visual QA." },
+          "preview_ms": { "type": "integer", "description": "Optional timestamp (ms) for keyframe preview (defaults to first transition midpoint)." },
+          "base_path": { "type": "string", "description": "Base background video path (for `composite`)." },
+          "overlay_path": { "type": "string", "description": "Transparent overlay `.mov` / `.webm` path (for `composite`)." },
+          "position": { "type": "string", "enum": ["center", "top-left", "top-right", "bottom-left", "bottom-right"] },
+          "x": { "type": "string", "description": "Optional FFmpeg X expression." },
+          "y": { "type": "string", "description": "Optional FFmpeg Y expression." },
+          "start": { "type": "number", "description": "Optional start delay in seconds (for `composite`)." }
+        },
+        "required": ["out_path"]
+      }
     }
   ])
 }
@@ -305,6 +342,7 @@ fn handle_tool_call(engine: &mut TextEngine, name: &str, args: &Value) -> Value 
     "codecard_render" => tool_render(engine, args),
     "codecard_format" => tool_format(args),
     "codecard_pptx" => tool_pptx(engine, args),
+    "codecard_video" => tool_video(engine, args),
     other => tool_err(format!("Unknown tool '{other}'")),
   }
 }
@@ -394,14 +432,35 @@ fn tool_validate(engine: &mut TextEngine, args: &Value) -> Value {
   let do_fix = args.get("fix").and_then(Value::as_bool).unwrap_or(false);
   let strict = args.get("strict").and_then(Value::as_bool).unwrap_or(false);
   let write = args.get("write").and_then(Value::as_bool).unwrap_or(false);
+  let srt_path = args
+    .get("srt_path")
+    .and_then(Value::as_str)
+    .map(PathBuf::from);
+  let tts_json_path = args
+    .get("tts_json_path")
+    .and_then(Value::as_str)
+    .map(PathBuf::from);
 
   let mut doc = match Document::parse_with_diagnostics(&source) {
     Ok(d) => d,
     Err(report) => return tool_ok(serde_json::to_value(&report).unwrap_or_else(|_| json!({}))),
   };
 
+  let merge_external = |base: ValidationReport, doc: &Document| -> ValidationReport {
+    if srt_path.is_none() && tts_json_path.is_none() {
+      return base;
+    }
+    let mut diags = base.diagnostics;
+    match load_and_bind_external_timeline(doc, srt_path.as_deref(), tts_json_path.as_deref()) {
+      Ok(sched) => diags.extend(sched.diagnostics),
+      Err(err_diag) => diags.push(err_diag),
+    }
+    ValidationReport::from_diagnostics(diags)
+  };
+
   if do_fix {
     let fixed = fix_document(&mut doc, engine);
+    let report = merge_external(fixed.report, &doc);
     let serialized = match detect_ir_format(&source) {
       IrFormat::Json => doc.to_json_pretty(),
       IrFormat::Yaml => doc.to_yaml(),
@@ -417,19 +476,19 @@ fn tool_validate(engine: &mut TextEngine, args: &Value) -> Value {
       return tool_err(format!("failed to write '{}': {e}", p.display()));
     }
     let ok = if strict {
-      fixed.report.is_strict_ok()
+      report.is_strict_ok()
     } else {
-      fixed.report.ok
+      report.ok
     };
     return tool_ok(json!({
       "ok": ok,
       "actions": fixed.actions,
-      "report": fixed.report,
+      "report": report,
       "fixed_source": fixed_source
     }));
   }
 
-  let report = validate_document(&doc, engine);
+  let report = merge_external(validate_document(&doc, engine), &doc);
   let ok = if strict {
     report.is_strict_ok()
   } else {
@@ -711,22 +770,9 @@ fn tool_pptx(engine: &mut TextEngine, args: &Value) -> Value {
           Ok(d) => d,
           Err(e) => return tool_err(format!("invalid IR '{p}': {e}")),
         };
-        let theme = ResolvedTheme::resolve(&doc.theme)
-          .unwrap_or_else(|_| ResolvedTheme::from_preset(doc.theme.preset));
-        let steps = match &doc.card {
-          Card::Sequence(seq) => seq.steps.len().max(1),
-          _ => 1,
-        };
-        for step_idx in 0..steps {
-          let image = match render_document_step_payload(&doc, step_idx, engine, scale) {
-            Ok(img) => img,
-            Err(e) => return tool_err(e.to_string()),
-          };
-          slides.push(PptxSlideInput {
-            image,
-            slide_bg_hex: Some(theme.canvas_bg.to_hex()),
-            title: doc.meta.title.clone(),
-          });
+        match render_document_slides(&doc, engine, scale) {
+          Ok(doc_slides) => slides.extend(doc_slides),
+          Err(e) => return tool_err(e.to_string()),
         }
       }
       let pptx_bytes = match export_pptx_slides(&slides) {
@@ -802,6 +848,168 @@ fn tool_pptx(engine: &mut TextEngine, args: &Value) -> Value {
       "unknown pptx action '{other}'; expected scan|export|inject"
     )),
   }
+}
+
+fn tool_video(engine: &mut TextEngine, args: &Value) -> Value {
+  let action = args
+    .get("action")
+    .and_then(Value::as_str)
+    .unwrap_or("render");
+  let Some(out_path_str) = args.get("out_path").and_then(Value::as_str) else {
+    return tool_err("`out_path` is required for `codecard_video`");
+  };
+  let out_path = PathBuf::from(out_path_str);
+
+  match action {
+    "render" => {
+      let (source, _path) = match load_source(args) {
+        Ok(v) => v,
+        Err(e) => return tool_err(e),
+      };
+      let fmt_str = args
+        .get("format")
+        .and_then(Value::as_str)
+        .unwrap_or("webm-alpha");
+      let Some(format) = VideoFormat::parse_name(fmt_str) else {
+        return tool_err(format!(
+          "unsupported video format '{fmt_str}'; expected prores-alpha|webm-alpha|mp4|gif|png-seq"
+        ));
+      };
+      let fps = args
+        .get("fps")
+        .and_then(Value::as_u64)
+        .map(|v| v.clamp(1, 120) as u16);
+      let scale = args
+        .get("scale")
+        .and_then(Value::as_f64)
+        .map_or(1.0f32, |v| (v as f32).clamp(0.25, 4.0));
+      let srt_path = args
+        .get("srt_path")
+        .and_then(Value::as_str)
+        .map(PathBuf::from);
+      let tts_json_path = args
+        .get("tts_json_path")
+        .and_then(Value::as_str)
+        .map(PathBuf::from);
+      let strict = args.get("strict").and_then(Value::as_bool).unwrap_or(false);
+      let include_preview = args
+        .get("include_keyframe_preview")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+      let preview_ms_arg = args.get("preview_ms").and_then(Value::as_u64);
+
+      let summary = match render_video_source(
+        &source,
+        format,
+        &out_path,
+        fps,
+        scale,
+        srt_path.as_deref(),
+        tts_json_path.as_deref(),
+        DEFAULT_FRAME_BATCH_SIZE,
+        strict,
+        engine,
+      ) {
+        Ok(val) => val,
+        Err(e) => return tool_err(e),
+      };
+
+      let mut content = vec![json!({
+        "type": "text",
+        "text": serde_json::to_string_pretty(&summary).unwrap_or_else(|_| summary.to_string())
+      })];
+
+      if include_preview
+        && let Ok(png_bytes) = render_video_preview_png(
+          &source,
+          srt_path.as_deref(),
+          tts_json_path.as_deref(),
+          preview_ms_arg,
+          engine,
+        )
+      {
+        let encoded = base64::engine::general_purpose::STANDARD.encode(png_bytes);
+        content.push(json!({
+          "type": "image",
+          "data": encoded,
+          "mimeType": "image/png"
+        }));
+      }
+
+      json!({
+        "content": content,
+        "isError": false
+      })
+    }
+    "composite" => {
+      let Some(base) = args.get("base_path").and_then(Value::as_str) else {
+        return tool_err("`base_path` is required for `action: \"composite\"`");
+      };
+      let Some(overlay) = args.get("overlay_path").and_then(Value::as_str) else {
+        return tool_err("`overlay_path` is required for `action: \"composite\"`");
+      };
+      let position = args
+        .get("position")
+        .and_then(Value::as_str)
+        .and_then(OverlayPosition::parse_name)
+        .unwrap_or_default();
+      let x = args.get("x").and_then(Value::as_str);
+      let y = args.get("y").and_then(Value::as_str);
+      let scale = args
+        .get("scale")
+        .and_then(Value::as_f64)
+        .map_or(1.0f32, |v| v as f32);
+      let start = args
+        .get("start")
+        .and_then(Value::as_f64)
+        .map_or(0.0f32, |v| v as f32);
+
+      match composite_overlay(
+        Path::new(base),
+        Path::new(overlay),
+        &out_path,
+        position,
+        x,
+        y,
+        scale,
+        start,
+      ) {
+        Ok(val) => tool_ok(val),
+        Err(e) => tool_err(e),
+      }
+    }
+    other => tool_err(format!(
+      "unknown video action '{other}'; expected render|composite"
+    )),
+  }
+}
+
+fn render_video_preview_png(
+  source: &str,
+  srt_path: Option<&Path>,
+  tts_json_path: Option<&Path>,
+  preview_ms: Option<u64>,
+  engine: &mut TextEngine,
+) -> Result<Vec<u8>, String> {
+  let doc = Document::parse(source).map_err(|e| e.to_string())?;
+  let mut sb =
+    build_storyboard(&doc, engine, TextRenderMode::UsvgExact).map_err(|e| e.to_string())?;
+  if srt_path.is_some() || tts_json_path.is_some() {
+    let sched =
+      load_and_bind_external_timeline(&doc, srt_path, tts_json_path).map_err(|d| d.message)?;
+    apply_schedule_to_storyboard(&mut sb, &sched).map_err(|e| e.to_string())?;
+  }
+  let target_ms = preview_ms.unwrap_or_else(|| {
+    sb.steps
+      .iter()
+      .find(|s| s.transition_ms > 0)
+      .map_or(0, |s| s.start_ms + u64::from(s.transition_ms) / 2)
+  });
+  let compiled = CompiledStoryboard::compile(sb);
+  let svg = compiled.render_svg_at(target_ms, TextRenderMode::UsvgExact, SvgTarget::Raster);
+  let pix = render_svg_to_pixmap_with_fontdb(&svg, engine.usvg_fontdb(), 0.75)
+    .map_err(|e| e.to_string())?;
+  pix.encode_png().map_err(|e| e.to_string())
 }
 
 pub(crate) fn parse_canvas_preset(raw: &str) -> Option<CanvasPreset> {
@@ -881,7 +1089,7 @@ mod tests {
     assert_eq!(lines[0]["result"]["serverInfo"]["name"], "codecard");
     assert_eq!(
       lines[1]["result"]["tools"].as_array().expect("tools").len(),
-      6
+      7
     );
 
     // Extract starter YAML and invoke codecard_render with include_png_preview: true!
@@ -928,5 +1136,44 @@ mod tests {
       .decode(png_b64)
       .expect("decode base64 png");
     assert!(decoded.starts_with(&[0x89, b'P', b'N', b'G']));
+
+    // Verify `codecard_video` renders a PNG sequence and attaches a multimodal keyframe preview.
+    let tmp_frames =
+      std::env::temp_dir().join(format!("codecard-mcp-video-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp_frames);
+    let seq_fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+      .join("../../fixtures/video-auth-refactor.codecard.json");
+    let video_req = json!({
+      "jsonrpc": "2.0",
+      "id": 5,
+      "method": "tools/call",
+      "params": {
+        "name": "codecard_video",
+        "arguments": {
+          "action": "render",
+          "path": seq_fixture.to_str().expect("str"),
+          "format": "png-seq",
+          "out_path": tmp_frames.to_str().expect("str"),
+          "fps": 2,
+          "scale": 0.25,
+          "include_keyframe_preview": true
+        }
+      }
+    });
+    let mut out3 = Vec::new();
+    serve_stdio(
+      Cursor::new(format!("{video_req}\n").into_bytes()),
+      &mut out3,
+      TextEngine::with_default_fonts(),
+    )
+    .expect("video mcp stdio");
+    let vresp: Value = serde_json::from_slice(&out3).expect("parse video mcp resp");
+    let vcontent = vresp["result"]["content"]
+      .as_array()
+      .expect("video content array");
+    assert_eq!(vcontent.len(), 2, "expected summary + keyframe PNG preview");
+    assert_eq!(vcontent[1]["type"], "image");
+    assert!(tmp_frames.join("00001.png").exists());
+    let _ = fs::remove_dir_all(&tmp_frames);
   }
 }

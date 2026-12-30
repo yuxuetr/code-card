@@ -77,3 +77,9 @@ annotations:
 ## Whitelisted `theme.tokens` Keys
 
 `canvas_bg`, `card_bg`, `chrome_bg`, `terminal_bg`, `border`, `text_fg`, `gutter_fg`, `title_fg`, `subtitle_fg`, `accent`, `info`, `warning`, `danger`, `success`, `comment`, `keyword`, `string`, `number`, `function`, `type_name`, `constant`, `operator`, `variable`, `attribute`, `macro_name`, `punctuation`, `tag`.
+
+## External Timeline Sync (`--srt` / `--tts-json`)
+
+- **SRT (`--srt narration.srt`)**: Standard SubRip (`HH:MM:SS,mmm --> HH:MM:SS,mmm`). Optional inline `[step:<step_id>]` tags bind cues directly to matching `sequence.steps[].id`; otherwise cues map monotonically across steps.
+- **TTS / ASR JSON (`--tts-json words.json`)**: Accepts Whisper `{ "words": [{ "word", "start", "end" }] }` or `{ "segments": [...] }` (seconds), Edge-TTS arrays `[{ "text", "start_ms", "end_ms" }]`, or explicit `{ "cues": [{ "id", "start_ms", "end_ms", "text" }] }`.
+- **Readability floor**: Steps `< 600 ms` emit an `INVALID_TIMELINE` warning; overlapping/backwards timestamps or `transition_ms >= duration_ms` emit an error.

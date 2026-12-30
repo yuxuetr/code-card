@@ -1433,16 +1433,19 @@ fn emit_crossfaded_subtitle(
     return;
   }
 
-  if let Some(ref hdr) = from_layout.header
+  // Stagger subtitle fade-out [0.0..0.40] and fade-in [0.45..1.0] so two subtitles never collide.
+  if fade_t < 0.42
+    && let Some(ref hdr) = from_layout.header
     && let Some(sy) = hdr.subtitle_y
   {
-    let op = 1.0 - fade_t;
+    let u = (fade_t / 0.42).clamp(0.0, 1.0);
+    let op = 1.0 - ease_in_out_cubic(u);
     if op > 0.01 {
       emit_text_runs(
         svg,
         &hdr.subtitle_runs,
         hdr.title_x,
-        sy,
+        sy - 2.0 * u,
         op,
         true,
         text_mode,
@@ -1450,20 +1453,24 @@ fn emit_crossfaded_subtitle(
       );
     }
   }
-  if let Some(ref hdr) = to_layout.header
+  if fade_t > 0.46
+    && let Some(ref hdr) = to_layout.header
     && let Some(sy) = hdr.subtitle_y
-    && fade_t > 0.01
   {
-    emit_text_runs(
-      svg,
-      &hdr.subtitle_runs,
-      hdr.title_x,
-      sy,
-      fade_t,
-      true,
-      text_mode,
-      "    ",
-    );
+    let u = ((fade_t - 0.46) / 0.54).clamp(0.0, 1.0);
+    let op = ease_in_out_cubic(u);
+    if op > 0.01 {
+      emit_text_runs(
+        svg,
+        &hdr.subtitle_runs,
+        hdr.title_x,
+        sy + 2.0 * (1.0 - u),
+        op,
+        true,
+        text_mode,
+        "    ",
+      );
+    }
   }
 }
 

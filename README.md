@@ -12,11 +12,11 @@
 - **零 `<foreignObject>` 纯 Rust 像素级渲染**：`syntect (regex-fancy)` + `two-face`（199 种语法 + ANSI 终端解析）+ `cosmic-text` 精确中英混排测量 + 内置 SIL OFL 1.1 字体（`JetBrains Mono` + `Inter` + `Noto Sans SC`，并支持 `--font-dir` 外挂 `Maple Mono CN`），零外部动态库依赖，稳定输出：
   - **SVG / 高清透明 PNG**（`resvg`）
   - **0 光栅图纯矢量 PDF**（`svg2pdf`，自动降级阴影为纯矢量多层软影）
-  - **独立 16:9 PPTX 幻灯片 & 已有 `.pptx` 占位框原位注入**（`codecard pptx scan` / `inject`）
-  - **（Stage 2）AI 视频辅助透明通道代码动画**（Token 级 Magic Move + 聚光灯滑移 + 推镜头 + SRT 时间戳绑定 + ProRes 4444 / WebM VP9 Alpha）
-- **AI 自愈闭环**：单文件 CLI（15 MB 零外部动态库）+ stdio MCP Server（支持 `include_png_preview: true` 多模态视觉自检）+ 开源 AI Agent Skill（[skills/codecard/](skills/codecard/)），内置 13 项确定性可读性与视觉质检门禁与无损 `--fix`。
+  - **独立 16:9 PPTX 幻灯片 & 已有 `.pptx` 占位框原位注入**（`codecard pptx scan` / `inject`，`sequence` 分镜自动“一步一页”跨步零抖动对齐）
+  - **AI 视频辅助透明通道代码动画**（Token 级 Magic Move + 聚光灯滑移 + 16:9/9:16 矢量推镜头相机 + UTF-8 打字机 + SRT/TTS 词级时间戳绑定 + `rayon` 分批并行出帧 + ProRes 4444 / WebM VP9 Alpha / 零依赖 PNG 序列 + `codecard video composite` 无黑边叠底）
+- **AI 自愈闭环**：单文件 CLI（零外部动态库）+ stdio MCP Server（7 项工具，支持 `include_png_preview` / `include_keyframe_preview` 多模态视觉自检）+ 开源 AI Agent Skill（[skills/codecard/](skills/codecard/)），内置 13 项确定性可读性与视觉质检门禁与无损 `--fix`。
 
-## 快速开始 (`v0.1.0`)
+## 快速开始 (`v0.2.0`)
 
 ```bash
 # 从源码编译单文件 CLI（Rust 1.89+，零 C 工具链依赖）
@@ -25,24 +25,31 @@ cargo build --release -p codecard-cli
 # 1. 生成零告警起始模板（single | split | diff | sequence）
 codecard init single --slug tokio-mutex --preset ppt-16x9 -o card.codecard.yaml
 
-# 2. 严格运行 13 项确定性门禁（可加 --fix 自动修复溢出/碰撞/孤立覆盖项）
+# 2. 严格运行 13 项确定性门禁（可加 --fix 自动修复，或 --srt / --tts-json 校验分镜卡点）
 codecard validate card.codecard.yaml --strict --json
 
-# 3. 一次导出 SVG / 2x 透明 PNG / 零光栅矢量 PDF / 16:9 PPTX
+# 3. 一次导出 SVG / 2x 透明 PNG / 零光栅矢量 PDF / 16:9 PPTX（多步分镜可加 --all-steps）
 codecard render card.codecard.yaml --format svg,png,pdf,pptx --scale 2.0 -o ./out --strict
 
 # 4. 扫描并向已有 .pptx 模板原位注入 300 DPI 代码卡片
 codecard pptx scan deck.pptx --json
 codecard pptx inject deck.pptx card.codecard.yaml -o deck-filled.pptx --scale 3.0
 
-# 5. 启动零依赖 stdio MCP Server（供 AI Agent 调用）
+# 5. 渲染 1080p 透明通道代码动画（支持 webm-alpha | prores-alpha | mp4 | gif | png-seq）
+codecard video render fixtures/video-auth-refactor.codecard.json --format webm-alpha -o code.webm --strict
+codecard video render fixtures/video-auth-refactor.codecard.json --format prores-alpha -o code.mov --strict
+
+# 6. 将透明代码动画无黑边叠合到底层口播/录屏视频（保留原音轨）
+codecard video composite --base speaker.mp4 --overlay code.webm --position center -o final.mp4
+
+# 7. 启动零依赖 stdio MCP Server（供 AI Agent 调用 7 项工具）
 codecard mcp
 ```
 
 ## 当前状态
 
-- **Stage 0 & Stage 1 (`v0.1.0`) 已全部交付并合入 `main`**（`14/28` 任务完成）：核心引擎、13 项红→绿门禁、SVG/PNG/PDF/PPTX 导出与原位注入、单文件 CLI、stdio MCP Server 与开源 AI Agent Skill 均已通过回归验收。
-- **下一阶段（Stage 2 `v0.2`）**：AI 视频辅助代码动画引擎（`sequence` Token 级 Magic Move、聚光灯滑移、推镜头相机、SRT 卡点与并行透明通道视频管道）。
+- **Stage 0、Stage 1 (`v0.1.0`) 与 Stage 2 (`v0.2.0`) 已全部交付并合入 `main`**（`20/28` 任务完成）：核心引擎、13 项红→绿门禁、SVG/PNG/PDF/PPTX 导出与原位注入、`sequence` 跨步对齐分镜、Token 级 Magic Move、矢量推镜头/聚光灯滑移/打字机动效、SRT/TTS 时间戳绑定、`rayon` 并行透明通道视频管道与叠底合成、单文件 CLI、7 工具 stdio MCP Server 与开源 AI Agent Skill 均已通过实机性能与视觉验收。
+- **下一阶段（Stage 3 `v0.3`）**：可选 Dioxus 0.7 + `dioxus-shadcn` 桌面工作台（`codecard-studio`）、`codecard md` Markdown 增量渲染管线与 `codecard_core.wasm` 浏览器 Playground。
 
 ## 文档与资源索引
 

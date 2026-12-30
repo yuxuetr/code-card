@@ -107,27 +107,39 @@ pub fn compute_step_camera(step: &StoryboardStep, canvas_w: f32, canvas_h: f32) 
     return CameraTransform::identity();
   }
 
-  // Blend horizontally toward focused code without throwing the left window chrome wildly
-  // off-frame; vertically center squarely on the focused block.
+  // Blend horizontally toward focused code, while preventing wide cards from drifting
+  // rightward and exposing empty left margin while clipping the card's right edge.
   let card_cx = layout.card_rect.x + layout.card_rect.w * 0.5;
   let focus_cx = focus_rect.x + focus_rect.w * 0.5;
   let focus_cy = focus_rect.y + focus_rect.h * 0.5;
-  let target_cx = lerp(card_cx, focus_cx, 0.55);
+  let target_cx = lerp(card_cx, focus_cx, 0.35);
 
   let raw_tx = canvas_w * 0.5 - target_cx * z;
   let raw_ty = canvas_h * 0.5 - focus_cy * z;
 
-  // Clamp translation so the entire focus content box stays strictly inside safe margins.
-  let min_tx = (canvas_w - safe_margin) - focus_rect.right() * z;
-  let max_tx = safe_margin - focus_rect.x * z;
+  // Keep zoomed card well-balanced horizontally: never push card left edge further right than
+  // its unzoomed position when the zoomed card already spans the viewport width.
+  let card_left_cap = layout.card_rect.x - layout.card_rect.x * z;
+  let card_right_floor = (canvas_w - layout.card_rect.x) - layout.card_rect.right() * z;
+  let balanced_tx = if card_right_floor <= card_left_cap {
+    raw_tx.clamp(card_right_floor, card_left_cap)
+  } else {
+    raw_tx
+  };
+
+  // Also ensure the focused content box stays strictly inside safe margins:
+  //   focus_rect.x * z + tx >= safe_margin                 => tx >= safe_margin - focus_rect.x * z
+  //   focus_rect.right() * z + tx <= canvas_w - safe_margin => tx <= (canvas_w - safe_margin) - focus_rect.right() * z
+  let min_tx = safe_margin - focus_rect.x * z;
+  let max_tx = (canvas_w - safe_margin) - focus_rect.right() * z;
   let tx = if min_tx <= max_tx {
-    raw_tx.clamp(min_tx, max_tx)
+    balanced_tx.clamp(min_tx, max_tx)
   } else {
     canvas_w * 0.5 - focus_cx * z
   };
 
-  let min_ty = (canvas_h - safe_margin) - focus_rect.bottom() * z;
-  let max_ty = safe_margin - focus_rect.y * z;
+  let min_ty = safe_margin - focus_rect.y * z;
+  let max_ty = (canvas_h - safe_margin) - focus_rect.bottom() * z;
   let ty = if min_ty <= max_ty {
     raw_ty.clamp(min_ty, max_ty)
   } else {
@@ -1091,7 +1103,8 @@ mod tests {
     assert!(c_out.scale < c_hold.scale && c_out.scale > 1.0);
     assert!(c_end.is_identity());
 
-    // Verify focused content box stays strictly inside the 16:9 viewport when zoomed.
+    // Verify focused content box stays strictly inside the 16:9 viewport when zoomed
+    // AND the zoomed card remains horizontally balanced instead of drifting far right.
     let focus_bounds = compute_focus_content_bounds(&compiled.storyboard.steps[1].layout);
     let (x0, y0) = compiled.cameras[1].map_point(focus_bounds.x, focus_bounds.y);
     let (x1, y1) = compiled.cameras[1].map_point(focus_bounds.right(), focus_bounds.bottom());
@@ -1099,6 +1112,13 @@ mod tests {
     assert!(
       x1 <= 1900.0 && y1 <= 1060.0,
       "clipped bottom-right: ({x1}, {y1})"
+    );
+    let card_left_mapped = compiled.cameras[1]
+      .map_point(compiled.storyboard.steps[1].layout.card_rect.x, 0.0)
+      .0;
+    assert!(
+      card_left_mapped <= 120.0,
+      "zoomed card drifted too far right: left edge at {card_left_mapped}"
     );
 
     // Hold frame for Step 1 must include the vector `<g id="camera" transform="...">`.
