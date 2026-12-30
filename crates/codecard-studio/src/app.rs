@@ -32,7 +32,7 @@ use dioxus_shadcn::{
   ResizablePanelGroup, ResizablePanelState, SonnerClose, SonnerContent, SonnerDescription,
   SonnerIcon, SonnerPlacement, SonnerTitle, SonnerToast, SonnerVariant, SonnerViewport, Switch,
   SwitchSize, Tabs, TabsContent, TabsList, TabsTrigger, Theme, ThemeController, Toolbar,
-  ToolbarGroup, ToolbarSeparator, resizable_resize_pair,
+  ToolbarButton, ToolbarGroup, ToolbarSeparator, resizable_resize_pair,
 };
 
 use crate::clipboard;
@@ -83,6 +83,7 @@ pub struct StudioLaunchConfig {
   pub initial_dark_chrome: bool,
   pub initial_selected_callout: Option<SelectedCallout>,
   pub initial_context_menu: Option<CanvasContextMenuState>,
+  pub initial_notices: Vec<StudioNotice>,
   pub font_options: StudioFontOptions,
   pub open_queue: OpenFileQueue,
 }
@@ -99,6 +100,7 @@ impl Default for StudioLaunchConfig {
       initial_dark_chrome: true,
       initial_selected_callout: None,
       initial_context_menu: None,
+      initial_notices: Vec::new(),
       font_options: StudioFontOptions::default(),
       open_queue: OpenFileQueue::default(),
     }
@@ -172,8 +174,9 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
 
   let mut editor_draft = use_signal(move || workspace.peek().raw_source.clone());
   let mut last_synced_source = use_signal(move || workspace.peek().raw_source.clone());
-  let mut notices = use_signal(Vec::<StudioNotice>::new);
-  let mut next_notice_id = use_signal(|| 1_u64);
+  let initial_notices = config.initial_notices.clone();
+  let mut notices = use_signal(move || initial_notices.clone());
+  let mut next_notice_id = use_signal(|| 100_u64);
   let mut watcher_active = use_signal(|| false);
   let mut is_playing = use_signal(|| false);
   let mut loop_playback = use_signal(|| true);
@@ -1182,14 +1185,22 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                   }
                 },
                 div {
-                  class: if show_checker() && transparent_card { "studio-stage is-checker" } else { "studio-stage" },
+                  class: if show_checker() && transparent_card && active_backdrop.is_none() {
+                    "studio-stage is-checker"
+                  } else {
+                    "studio-stage"
+                  },
                   "data-studio-stage": "{STAGE_ID}",
                   div {
                     class: "studio-transform",
                     "data-studio-transform": "true",
                     style: "transform: {cam_matrix};",
                     div {
-                      class: "studio-svg-frame",
+                      class: if transparent_card && active_backdrop.is_none() {
+                        "studio-svg-frame is-transparent"
+                      } else {
+                        "studio-svg-frame"
+                      },
                       "data-testid": "studio-svg-preview",
                       dangerous_inner_html: "{preview.svg}",
                     }
@@ -1203,10 +1214,10 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                   "data-testid": "studio-viewport-toolbar",
                   "data-studio-viewport-ignore": "true",
                   Toolbar {
+                    class: "shadow-lg".to_owned(),
+                    "aria-label": "Viewport zoom controls",
                     ToolbarGroup {
-                      Button {
-                        variant: ButtonVariant::Ghost,
-                        size: ButtonSize::Xs,
+                      ToolbarButton {
                         disabled: cur_cam.zoom <= MIN_ZOOM + 0.001,
                         title: "Zoom out (Cmd/Ctrl -)",
                         "aria-label": "Zoom out",
@@ -1217,9 +1228,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                         "−"
                       }
                       span { class: "studio-zoom-readout", "{zoom_pct}%" }
-                      Button {
-                        variant: ButtonVariant::Ghost,
-                        size: ButtonSize::Xs,
+                      ToolbarButton {
                         disabled: cur_cam.zoom >= MAX_ZOOM - 0.001,
                         title: "Zoom in (Cmd/Ctrl +)",
                         "aria-label": "Zoom in",
@@ -1232,23 +1241,17 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                     }
                     ToolbarSeparator {}
                     ToolbarGroup {
-                      Button {
-                        variant: ButtonVariant::Ghost,
-                        size: ButtonSize::Xs,
+                      ToolbarButton {
                         title: "Fit card to viewport (Cmd/Ctrl 0)",
                         onclick: move |_| fit_stage_camera(),
                         "Fit"
                       }
-                      Button {
-                        variant: ButtonVariant::Ghost,
-                        size: ButtonSize::Xs,
+                      ToolbarButton {
                         title: "Zoom to 100% (Cmd/Ctrl 1)",
                         onclick: move |_| center_100_camera(),
                         "100%"
                       }
-                      Button {
-                        variant: ButtonVariant::Ghost,
-                        size: ButtonSize::Xs,
+                      ToolbarButton {
                         onclick: move |_| {
                           let c = camera();
                           match workspace.write().set_viewport_override(
@@ -2849,6 +2852,212 @@ mod tests {
     assert!(
       ctx_pos > main_end,
       "context menu MUST be mounted outside ResizablePanelGroup (<main>) and CSS transform"
+    );
+  }
+
+  #[test]
+  fn every_rendered_ssr_class_is_defined_in_studio_css() {
+    use std::collections::BTreeSet;
+
+    fn extract_defined_classes(css: &str) -> BTreeSet<String> {
+      let mut out = BTreeSet::new();
+      let bytes = css.as_bytes();
+      let mut i = 0usize;
+      while i < bytes.len() {
+        if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+          i += 2;
+          while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+            i += 1;
+          }
+          i += 2;
+          continue;
+        }
+        if bytes[i] == b'@' && css[i..].starts_with("@media") {
+          // Enter media block body rather than skipping its nested selectors.
+          while i < bytes.len() && bytes[i] != b'{' {
+            i += 1;
+          }
+          if i < bytes.len() {
+            i += 1;
+          }
+          continue;
+        }
+        if bytes[i] == b'@'
+          && (css[i..].starts_with("@keyframes") || css[i..].starts_with("@property"))
+        {
+          while i < bytes.len() && bytes[i] != b'{' {
+            i += 1;
+          }
+          if i < bytes.len() {
+            let mut depth = 1usize;
+            i += 1;
+            while i < bytes.len() && depth > 0 {
+              if bytes[i] == b'{' {
+                depth += 1;
+              } else if bytes[i] == b'}' {
+                depth -= 1;
+              }
+              i += 1;
+            }
+          }
+          continue;
+        }
+        if bytes[i] == b'{' {
+          let mut depth = 1usize;
+          i += 1;
+          while i < bytes.len() && depth > 0 {
+            if bytes[i] == b'{' {
+              depth += 1;
+            } else if bytes[i] == b'}' {
+              depth -= 1;
+            }
+            i += 1;
+          }
+          continue;
+        }
+        if bytes[i] == b'.' {
+          i += 1;
+          let mut name = String::new();
+          while i < bytes.len() {
+            let b = bytes[i];
+            if b == b'\\' && i + 1 < bytes.len() {
+              name.push(bytes[i + 1] as char);
+              i += 2;
+            } else if b.is_ascii_alphanumeric() || b == b'-' || b == b'_' {
+              name.push(b as char);
+              i += 1;
+            } else {
+              break;
+            }
+          }
+          if !name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit()) {
+            out.insert(name);
+          }
+          continue;
+        }
+        i += 1;
+      }
+      out
+    }
+
+    fn extract_html_classes(html: &str) -> BTreeSet<String> {
+      let mut out = BTreeSet::new();
+      let mut stripped = html.to_owned();
+      for (open_tag, close_tag) in [("<style", "</style>"), ("<svg", "</svg>")] {
+        while let Some(start) = stripped.find(open_tag) {
+          let Some(rel_end) = stripped[start..].find(close_tag) else {
+            break;
+          };
+          let end = start + rel_end + close_tag.len();
+          stripped.replace_range(start..end, "");
+        }
+      }
+      let mut rest = stripped.as_str();
+      while let Some(idx) = rest.find(r#"class=""#) {
+        rest = &rest[idx + 7..];
+        let Some(end) = rest.find('"') else {
+          break;
+        };
+        for tok in rest[..end].split_whitespace() {
+          if !tok.is_empty() {
+            out.insert(tok.to_owned());
+          }
+        }
+        rest = &rest[end + 1..];
+      }
+      out
+    }
+
+    let defined = extract_defined_classes(STUDIO_CSS);
+    let configs = vec![
+      StudioLaunchConfig {
+        initial_sample: BuiltInSample::PptSingle,
+        initial_selected_callout: Some(SelectedCallout {
+          kind: CalloutEntityKind::Annotation,
+          id: "snapshot_copy".to_owned(),
+        }),
+        initial_context_menu: Some(CanvasContextMenuState {
+          client_x: 320.0,
+          client_y: 240.0,
+          target: Some(SelectedCallout {
+            kind: CalloutEntityKind::Annotation,
+            id: "snapshot_copy".to_owned(),
+          }),
+        }),
+        initial_notices: vec![
+          StudioNotice {
+            id: 1,
+            title: "Info".to_owned(),
+            description: "Info notice".to_owned(),
+            level: NoticeLevel::Info,
+          },
+          StudioNotice {
+            id: 2,
+            title: "Success".to_owned(),
+            description: "Success notice".to_owned(),
+            level: NoticeLevel::Success,
+          },
+          StudioNotice {
+            id: 3,
+            title: "Warning".to_owned(),
+            description: "Warning notice".to_owned(),
+            level: NoticeLevel::Warning,
+          },
+          StudioNotice {
+            id: 4,
+            title: "Error".to_owned(),
+            description: "Error notice".to_owned(),
+            level: NoticeLevel::Error,
+          },
+        ],
+        ..StudioLaunchConfig::default()
+      },
+      StudioLaunchConfig {
+        initial_sample: BuiltInSample::VideoSequence,
+        ..StudioLaunchConfig::default()
+      },
+      StudioLaunchConfig {
+        initial_sample: BuiltInSample::PptSingle,
+        initial_left_mode: Some("source".to_owned()),
+        ..StudioLaunchConfig::default()
+      },
+    ];
+
+    let mut missing = BTreeSet::new();
+    for cfg in configs {
+      let mut dom = VirtualDom::new_with_props(StudioApp, StudioAppProps { config: cfg });
+      dom.rebuild_in_place();
+      let html = dioxus_ssr::render(&dom);
+      assert!(html.contains("studio-svg-frame"));
+      for cls in extract_html_classes(&html) {
+        if !defined.contains(&cls) {
+          missing.insert(cls);
+        }
+      }
+    }
+
+    assert!(
+      missing.is_empty(),
+      "studio.css is missing CSS rules for rendered SSR classes: {missing:?}"
+    );
+
+    // Verify transparent canvas frame suppresses heavy outer shadow via `.is-transparent`.
+    let ppt_cfg = StudioLaunchConfig {
+      initial_sample: BuiltInSample::PptSingle,
+      ..StudioLaunchConfig::default()
+    };
+    let mut ppt_dom = VirtualDom::new_with_props(StudioApp, StudioAppProps { config: ppt_cfg });
+    ppt_dom.rebuild_in_place();
+    let ppt_html = dioxus_ssr::render(&ppt_dom);
+    assert!(ppt_html.contains("studio-svg-frame is-transparent"));
+    assert!(ppt_html.contains("data-dxui-roving-item"));
+
+    // Reverse verification: verify the audit catches a deliberately omitted class.
+    let without_sonner = STUDIO_CSS.replace(".bg-popover", ".bg-popover-removed");
+    let broken_defined = extract_defined_classes(&without_sonner);
+    assert!(
+      !broken_defined.contains("bg-popover"),
+      "reverse check: removing .bg-popover must be caught"
     );
   }
 }
