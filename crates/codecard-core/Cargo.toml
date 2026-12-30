@@ -14,7 +14,7 @@ crate-type = ["cdylib", "rlib"]
 default = ["bundled-fonts", "export-raster", "export-pdf", "export-pptx", "schema"]
 bundled-fonts = []
 export-raster = ["dep:resvg"]
-export-pdf = ["export-raster", "dep:svg2pdf"]
+export-pdf = ["export-raster", "dep:svg2pdf", "dep:lopdf"]
 export-pptx = ["export-raster", "dep:crc32fast", "dep:flate2", "dep:roxmltree"]
 schema = ["dep:schemars"]
 animate = ["export-raster", "dep:rayon"]
@@ -24,6 +24,7 @@ wasm = []
 cosmic-text.workspace = true
 crc32fast = { workspace = true, optional = true }
 flate2 = { workspace = true, optional = true }
+lopdf = { workspace = true, optional = true }
 rayon = { workspace = true, optional = true }
 resvg = { workspace = true, optional = true }
 roxmltree = { workspace = true, optional = true }

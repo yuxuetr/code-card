@@ -21,6 +21,7 @@ codecard-core = { version = "0.1.0", path = "crates/codecard-core" }
 cosmic-text = { version = "0.19", default-features = false, features = ["std"] }
 crc32fast = "1.5"
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+lopdf = { version = "0.34", default-features = false, features = ["nom_parser"] }
 rayon = "1.11"
 resvg = { version = "0.45", default-features = false, features = ["text"] }
 roxmltree = "0.21"

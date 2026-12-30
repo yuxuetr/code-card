@@ -18,6 +18,9 @@ use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use clap_complete::Shell;
 use codecard_core::animate::{bind_cues_to_document, build_storyboard, parse_srt, parse_tts_json};
 use codecard_core::diagnostics::{Diagnostic, DiagnosticCode, ValidationReport};
+use codecard_core::export::pdf::{
+  PdfCoordOrigin, PdfOverlayPlacement, inspect_pdf_pages, overlay_document_on_pdf,
+};
 use codecard_core::export::pptx::{
   export_document_pptx, export_pptx_slides, inject_pptx_placeholders, render_document_slides,
   render_document_step_payload, scan_pptx_placeholders,
@@ -174,6 +177,11 @@ enum Command {
     #[command(subcommand)]
     action: PptxCommand,
   },
+  /// Pure-Rust existing PDF page inspection and lossless vector code-card overlay.
+  Pdf {
+    #[command(subcommand)]
+    action: PdfCommand,
+  },
   /// Parallel transparent video animation rendering and background video compositing.
   Video {
     #[command(subcommand)]
@@ -267,6 +275,68 @@ enum PptxCommand {
     #[arg(long, default_value_t = 3.0)]
     scale: f32,
     /// Emit JSON injection summary.
+    #[arg(long)]
+    json: bool,
+  },
+}
+
+#[derive(Debug, Clone, Copy, Default, ValueEnum)]
+enum PdfOriginArg {
+  #[default]
+  TopLeft,
+  BottomLeft,
+}
+
+impl From<PdfOriginArg> for PdfCoordOrigin {
+  fn from(value: PdfOriginArg) -> Self {
+    match value {
+      PdfOriginArg::TopLeft => Self::TopLeft,
+      PdfOriginArg::BottomLeft => Self::BottomLeft,
+    }
+  }
+}
+
+#[derive(Debug, Subcommand)]
+enum PdfCommand {
+  /// Inspects an existing PDF and prints 1-based page numbers and MediaBox dimensions (pt).
+  Info {
+    /// Existing `.pdf` document path.
+    input: PathBuf,
+    /// Emit machine-readable JSON.
+    #[arg(long)]
+    json: bool,
+  },
+  /// Overlays a CodeCard IR document losslessly as a pure-vector Form XObject onto a PDF page.
+  Overlay {
+    /// Existing `.pdf` document path.
+    base_pdf: PathBuf,
+    /// CodeCard `.codecard.yaml` / `.codecard.json` file.
+    card: PathBuf,
+    /// 1-based target page number (default `1`).
+    #[arg(long, default_value_t = 1)]
+    page: u32,
+    /// Left offset in PDF points (`1 pt = 1/72 in`).
+    #[arg(long)]
+    x: f32,
+    /// Vertical offset in PDF points (from top edge by default; see `--origin`).
+    #[arg(long)]
+    y: f32,
+    /// Target whitespace box width in PDF points.
+    #[arg(long)]
+    width: f32,
+    /// Optional target whitespace box height in PDF points (defaults to card aspect ratio).
+    #[arg(long)]
+    height: Option<f32>,
+    /// Coordinate origin (`top-left` or `bottom-left`).
+    #[arg(long, value_enum, default_value_t = PdfOriginArg::TopLeft)]
+    origin: PdfOriginArg,
+    /// 0-based step index when overlaying a `sequence` card.
+    #[arg(long, default_value_t = 0)]
+    step: usize,
+    /// Output `.pdf` file path.
+    #[arg(short, long)]
+    output: PathBuf,
+    /// Emit machine-readable JSON placement summary.
     #[arg(long)]
     json: bool,
   },
@@ -445,6 +515,10 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
     Command::Pptx { action } => {
       let mut engine = build_text_engine(font_dir)?;
       run_pptx(action, &mut engine)
+    }
+    Command::Pdf { action } => {
+      let mut engine = build_text_engine(font_dir)?;
+      run_pdf(action, &mut engine)
     }
     Command::Video { action } => {
       let mut engine = build_text_engine(font_dir)?;
@@ -837,6 +911,92 @@ fn run_pptx(action: PptxCommand, engine: &mut TextEngine) -> Result<Option<Strin
           output.display(),
           res.unmatched_placeholders.len(),
           res.unused_cards.len()
+        )))
+      }
+    }
+  }
+}
+
+fn run_pdf(action: PdfCommand, engine: &mut TextEngine) -> Result<Option<String>, String> {
+  match action {
+    PdfCommand::Info {
+      input,
+      json: as_json,
+    } => {
+      let bytes =
+        fs::read(&input).map_err(|e| format!("failed to read '{}': {e}", input.display()))?;
+      let pages = inspect_pdf_pages(&bytes).map_err(|e| e.to_string())?;
+      if as_json {
+        Ok(Some(
+          serde_json::to_string_pretty(&json!({
+            "ok": true,
+            "input": input.display().to_string(),
+            "page_count": pages.len(),
+            "pages": pages,
+          }))
+          .map_err(|e| e.to_string())?,
+        ))
+      } else {
+        let mut lines = vec![format!("{}: {} page(s)", input.display(), pages.len())];
+        for p in pages {
+          lines.push(format!(
+            "  page {}: {:.1} × {:.1} pt",
+            p.page, p.width_pt, p.height_pt
+          ));
+        }
+        Ok(Some(lines.join("\n")))
+      }
+    }
+    PdfCommand::Overlay {
+      base_pdf,
+      card,
+      page,
+      x,
+      y,
+      width,
+      height,
+      origin,
+      step,
+      output,
+      json: as_json,
+    } => {
+      let base_bytes =
+        fs::read(&base_pdf).map_err(|e| format!("failed to read '{}': {e}", base_pdf.display()))?;
+      let raw = read_input(&card)?;
+      let doc = Document::parse_with_diagnostics(&raw).map_err(|r| format_report_human(&r))?;
+      let placement = PdfOverlayPlacement {
+        page,
+        x_pt: x,
+        y_pt: y,
+        width_pt: width,
+        height_pt: height,
+        origin: PdfCoordOrigin::from(origin),
+      };
+      let (out_bytes, summary) =
+        overlay_document_on_pdf(&base_bytes, &doc, step, engine, &placement)
+          .map_err(|e| e.to_string())?;
+      write_file_creating_parents(&output, &out_bytes)?;
+      if as_json {
+        Ok(Some(
+          serde_json::to_string_pretty(&json!({
+            "ok": true,
+            "output": output.display().to_string(),
+            "bytes": out_bytes.len(),
+            "overlay": summary,
+          }))
+          .map_err(|e| e.to_string())?,
+        ))
+      } else {
+        Ok(Some(format!(
+          "overlaid pure-vector {} onto page {} of {} -> {} ({:.1}×{:.1} pt at ({:.1}, {:.1}))",
+          summary.form_xobject_name,
+          summary.page,
+          base_pdf.display(),
+          output.display(),
+          summary.placed_width_pt,
+          summary.placed_height_pt,
+          summary.placed_x_pt,
+          summary.placed_y_pt,
         )))
       }
     }
