@@ -1,4 +1,4 @@
-# CodeCard (`v0.4.0`)
+# CodeCard (`v0.5.0`)
 
 **AI-Native Declarative Code Card & Code Animation Engine (Pure Rust)**
 
@@ -10,14 +10,14 @@
 
 不要让概率型图像/视频大模型去“画”代码像素。**CodeCard** 采用“**AI 产出声明式语义 IR，纯 Rust 引擎做 100% 确定性渲染与注入**”的架构：
 
-- **统一声明式 IR（`.codecard.yaml` / `.codecard.json` / `.codecard`）**：一份真相源覆盖单卡（`single`）、对比卡（`split`）、差异卡（`diff`）与多步分镜演进（`sequence`）；内置代码子串**语义锚点**防 AI 数错行，内置单行/多行/多组非连续重点行着重提示（`spotlight` / `band` / `box` / `popout` + `context_lines` 自动折叠 + Token 标注）。
+- **统一声明式 IR（`.codecard.yaml` / `.codecard.json` / `.codecard`）**：一份真相源覆盖单卡（`single`）、对比卡（`split`）、差异卡（`diff`）与多步分镜演进（`sequence`）；内置代码子串**语义锚点**防 AI 数错行，内置单行/多行/多组非连续重点行着重提示（`spotlight` / `band` / `box` / `popout` + `context_lines` 自动折叠 + Token 标注 + `meta.watermark` 创作者署名角标），支持 **20 套 WCAG-AA 内置主题**与 **10 套纯矢量渐变壁纸**（及自定义角度/色标线性渐变）。
 - **零 `<foreignObject>` 纯 Rust 像素级渲染**：`syntect (regex-fancy)` + `two-face`（199 门语法 + ANSI 终端解析）+ `cosmic-text 0.19` + 内置 7 份 SIL OFL 1.1 字体（`JetBrains Mono` + `Inter` + `Noto Sans SC`，支持 `--font-dir` 外挂 `Maple Mono CN`），零 C 工具链依赖、零外部动态库依赖，精准输出：
   - **SVG / 高清透明 PNG**（`resvg 0.45`）
   - **0 光栅纯矢量 PDF & 已有 PDF 留白坐标无损矢量叠图**（`svg2pdf 0.13` + `lopdf 0.34`，标准 PDF Form XObject）
   - **16:9 原生 PPTX 幻灯片 & 已有 `.pptx` 占位框原位注入**（`codecard pptx scan` / `inject`，`sequence` 自动一步一页跨步零抖动对齐）
   - **AI 视频辅助透明通道代码动画**（Token 级 Magic Move + 聚光灯滑移 + 16:9/9:16 矢量推镜头相机 + UTF-8 打字机 + SRT/TTS 时间戳绑定 + `rayon` 并行出帧 + ProRes 4444 / WebM VP9 Alpha / 零依赖 PNG 序列 + `codecard video composite`）
 - **AI 自愈闭环 + 真实源码直取**：单文件 CLI + 8 工具 stdio MCP Server（支持 `include_png_preview` / `include_keyframe_preview` 多模态自检 + `codecard_from_file` 真实文件/Git 提取）+ 开源 AI Agent Skill（[skills/codecard/](skills/codecard/)）+ 13 项确定性红→绿门禁与无损 `--fix`。
-- **完整生态出口**：Dioxus 0.7 + `dioxus-shadcn` 原生桌面工作台（`codecard-studio`，60fps 零逐帧 IPC、空闲 CPU `0.0%`、macOS 纯 PNG 剪贴板）、`codecard md --write/--check` Markdown/Slidev/Marp 增量管线，以及 `3.70 MiB` 零 `'unsafe-eval'` 浏览器 WASM Playground。
+- **完整生态出口**：Dioxus 0.7 + `dioxus-shadcn` 原生桌面应用（`CodeCard.app`，Visual/IR 双模式编辑器、序列实时播放、Finder 双击/拖放打开与源码导入、自定义渐变/版式/Token/折叠可视化、60fps 零逐帧 IPC、空闲 CPU `0.0%`、macOS 纯 PNG 剪贴板）、`codecard md --write/--check` Markdown/Slidev/Marp 增量管线，以及 `3.76 MiB` 零 `'unsafe-eval'` 浏览器 WASM Playground。
 
 ---
 
@@ -27,9 +27,13 @@
 | :---: | :---: |
 | ![PPT Tokio Mutex](docs/showcase/ppt-tokio-mutex.svg) | ![PDF Split Comparison](docs/showcase/pdf-lock-comparison.svg) |
 
-| 词级 LCS Diff 差异卡 | 多步分镜演进 Step 2（同源生成 PPTX 与 1080p Alpha 视频） |
+| 词级 LCS Diff 差异卡 | Dracula + Sunset 纯矢量渐变壁纸与署名角标（0 光栅 PDF） |
 | :---: | :---: |
-| ![Diff Auth Constant-Time](docs/showcase/diff-auth-constant-time.svg) | ![Video Sequence Step 2](docs/showcase/auth-refactor-video-step-02.svg) |
+| ![Diff Auth Constant-Time](docs/showcase/diff-auth-constant-time.svg) | ![Social Gradient Dracula](docs/showcase/social-gradient-dracula.svg) |
+
+| 多步分镜演进 Step 2（同源生成 PPTX 与 1080p Alpha 视频） |
+| :---: |
+| ![Video Sequence Step 2](docs/showcase/auth-refactor-video-step-02.svg) |
 
 > 本地一键复现全部 SVG + 300 DPI `.pptx` + 0 光栅矢量 `.pdf` + 1080p WebM VP9 Alpha `.webm` 展示包与 `SHA256SUMS`：
 > ```bash
@@ -94,9 +98,9 @@ codecard pptx inject deck.pptx card.codecard.yaml -o deck-filled.pptx --scale 3.
 codecard pdf info report.pdf
 codecard pdf overlay report.pdf card.codecard.yaml --page 1 --x 48 --y 100 --width 499 -o report-with-code.pdf
 
-# 7. 渲染 1080p 透明通道代码动画并无黑边叠合到底层口播/录屏视频
+# 7. 渲染 1080p 透明通道代码动画（支持 --srt + --write-timeline 字幕回写）并无黑边叠合到底层视频
 codecard video render fixtures/video-auth-refactor.codecard.json --format webm-alpha -o code.webm --strict
-codecard video render fixtures/video-auth-refactor.codecard.json --format prores-alpha -o code.mov --strict
+codecard video render fixtures/video-auth-refactor.codecard.json --srt narration.srt --write-timeline --format prores-alpha -o code.mov --strict
 codecard video composite --base speaker.mp4 --overlay code.webm --position center -o final.mp4
 
 # 8. Markdown / Slidev / Marp 围栏 codecard 增量渲染与 CI 新鲜度门禁
@@ -111,11 +115,11 @@ codecard themes list
 codecard themes set dracula
 codecard fonts set Monaco
 
-# 11. 启动或一键安装原生桌面 Studio（Dioxus 0.7 + Visual/IR 双模式编辑器，空闲 CPU 0.0%）
+# 11. 启动或一键安装原生桌面应用 CodeCard.app（Dioxus 0.7 + Visual/IR 双模式编辑器，空闲 CPU 0.0%）
 codecard-studio fixtures/ppt-tokio-mutex.codecard.yaml
 ./scripts/install-studio-app.sh
 
-# 12. 构建零 'unsafe-eval'、3.70 MiB 浏览器 WASM Playground
+# 12. 构建零 'unsafe-eval'、3.76 MiB 浏览器 WASM Playground（含 20 主题与 10 渐变壁纸）
 ./examples/wasm-playground/build.sh
 ```
 
@@ -128,20 +132,21 @@ codecard-studio fixtures/ppt-tokio-mutex.codecard.yaml
 | 单文件 `codecard` CLI 体积 & 外部库 | `16 MB` / 0 第三方动态库 / 0 `onig` | 零外部动态库 |
 | 静态卡片渲染耗时（SVG / 0 光栅 PDF / 2× PNG） | `0.5–8.5 ms` / `4.7–17.8 ms` / `42.9 ms` | `< 50 ms` |
 | 10s @ 30fps 1080p 300 帧渲染（PNG 序列 / WebM VP9 Alpha / ProRes 4444） | `0.26 s` / `2.21 s` / `4.01 s` | `< 5.0 s` |
-| `codecard_core.wasm` 浏览器引擎（199 语法） | `3.70 MiB` / 0 `'unsafe-eval'` | `< 4.0 MiB` |
+| `codecard_core.wasm` 浏览器引擎（199 语法 + 20 主题 + 10 渐变） | `3.76 MiB` / 0 `'unsafe-eval'` | `< 4.0 MiB` |
 | Release `codecard-studio` 带活跃文件监听空闲功耗 | `0.0%` CPU / 0 `backdrop-filter` / 0 逐帧 IPC | `0.0%` CPU |
 | 已有 PDF 矢量叠图光栅数 | `0` `/Subtype /Image`（纯 `/Subtype /Form`） | `0` 光栅图 |
 
 ---
 
-## 里程碑进度（`34/34` 全部达成）
+## 里程碑进度（`39/39` 全部达成）
 
 - **Stage 0**（技术选型 Spike、IR v0.1 规格与 Workspace 脚手架）✅
 - **Stage 1 `v0.1`**（Pure-Rust 核心引擎、13 项红→绿门禁、SVG/PNG/PDF/PPTX 导出与占位注入、CLI/MCP 与 AI Skill）✅
 - **Stage 2 `v0.2`**（`sequence` 分镜对齐、Token 级 Magic Move、矢量推镜头/打字机/聚光灯动效、SRT/TTS 绑定、`rayon` 并行透明视频与叠底合成）✅
-- **Stage 3 `v0.3`**（Dioxus 0.7 + `dioxus-shadcn` 桌面 Studio、60fps JS 视口零逐帧 IPC、macOS 纯 PNG 剪贴板、`codecard md` 管线与 `3.70 MiB` WASM Playground）✅
+- **Stage 3 `v0.3`**（Dioxus 0.7 + `dioxus-shadcn` 桌面 Studio、60fps JS 视口零逐帧 IPC、macOS 纯 PNG 剪贴板、`codecard md` 管线与 `< 4 MiB` WASM Playground）✅
 - **Stage 4 `v0.4`**（`codecard from-file` / `--git <range>` 真实代码与 Git 历史提取、已有 PDF 留白纯矢量 Form XObject 叠图、多平台 Release 分发与开源首发材料）✅
-- **Stage 5 `v0.5`**（20 套 WCAG-AA 深/浅主题全家桶、10 套纯矢量渐变壁纸背景 `canvas.backdrop`、`codecard themes` 5 级主题记忆、Studio Visual/IR 双模式编辑 + 所见即所得语义锚点聚焦/标注/分镜步骤编辑器与 macOS `.app` 一键安装脚本）✅
+- **Stage 5 `v0.5`**（20 套 WCAG-AA 深/浅主题全家桶、10 套纯矢量渐变壁纸背景 `canvas.backdrop`、`codecard themes` 5 级主题记忆、Visual/IR 双模式编辑 + 所见即所得语义锚点聚焦/标注/分镜步骤编辑器与原生 macOS `CodeCard.app` 安装脚本）✅
+- **Stage 6 `v0.5.0`**（创作者署名角标 `meta.watermark` 全管线、桌面端实时播放控制 + macOS Finder 双击/拖放打开 + 新建与任意源码导入 + 自定义渐变/版式滑块/行内 Token 与代码折叠可视化、视频 `--write-timeline` 字幕回写、展示集与 WASM Playground 全面升级及 `v0.5.0` 正式发版）✅
 
 ## 文档与资源索引
 
