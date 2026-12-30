@@ -8,7 +8,9 @@ pub mod app;
 pub mod fonts;
 pub mod highlight;
 pub mod state;
+pub mod viewport;
 pub mod watcher;
 
 pub use app::{StudioApp, StudioLaunchConfig};
 pub use state::{BuiltInSample, HistoryStack, NoticeLevel, ReloadOutcome, StudioWorkspace};
+pub use viewport::{CalloutEntityKind, ViewportCamera, ViewportCommand, ViewportEvent};

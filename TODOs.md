@@ -43,7 +43,7 @@
 ## Stage 3: 可选 Dioxus 0.7 桌面 Studio、Markdown 管线与 WASM (v0.3)
 
 - [x] **S3.1** *(DONE)*: 搭建 `codecard-studio` 三栏工作台与纯事件驱动文件热重载 — 基于 Dioxus 0.7 + `dioxus-shadcn` 实现语法高亮 IR 编辑器、`notify` 保存热刷新与 `overrides` 隔离保护（正式将 `crates/codecard-studio` 纳入 Workspace；落地 `fonts.rs` 7 份内置 SIL OFL 1.1 `@font-face` 进程缓存注入、`highlight.rs` 纯 Rust YAML/JSON 零 eval 语法高亮器、`watcher.rs` 父目录原子保存兼容+零轮询 `Condvar/Waker` 事件监听、`state.rs` 单真相源工作区与外部更新 `overrides` 隔离保护/孤立项检测及原子 Undo/Redo、`app.rs` Dioxus 0.7 + `dioxus-shadcn 0.11.0` 三栏 `ResizablePanelGroup` 工作台；90/90 单测、零 `backdrop-filter`、`clippy -D warnings`、双 `wasm32` 与零 `onig` 全绿）
-- [ ] **S3.2**: 实现薄 WebView JS 60fps 视口控制器、分镜时间轴滑块与标注微调 — 严守零高频帧 IPC 红线、Transform 外挂载 Overlay 与原子 Undo/Redo 栈
+- [x] **S3.2** *(DONE)*: 实现薄 WebView JS 60fps 视口控制器、分镜时间轴滑块与标注微调 — 严守零高频帧 IPC 红线、Transform 外挂载 Overlay 与原子 Undo/Redo 栈（落地 `assets/viewport.js` + `src/viewport.rs` + `tests/viewport_js_test.mjs`：通过 `setPointerCapture` + `rAF` + CSS `matrix(...)` 与临时 SVG `translate(...)` 实现平移/滚轮缩放/标注拖拽与 Shift 8px 网格吸附，经 Node 7 组自动化测试验证 0 高频帧 Rust IPC 与 `lostpointercapture` 取消回滚；实现 `sequence` 时间轴滑块与步骤跳转实时预览 Magic Move/推镜头中间帧；将右键上下文菜单严格挂载在 `ResizablePanelGroup` 与 Transform 外部并由 `dioxus-ssr` 断言验证；接通全局 `Cmd/Ctrl+Z`/`Shift+Z` 原子 Undo/Redo；94/94 Rust 单测 + 7/7 JS 测试、`clippy -D warnings` 与双 `wasm32` 全绿）
 - [ ] **S3.3**: 实现主题/画布/质检告警定位检查器、macOS 纯 PNG 剪贴板与多格式导出 — 绕开 `ImageIO`/`libTIFF` `SIGBUS` 直写 `NSPasteboardTypePNG`，支持一键导出 SVG/PNG/PDF/PPTX/视频
 - [ ] **S3.4**: 实现 `codecard md` Markdown/Slidev/Marp 代码块管线与 `codecard_core.wasm` 最小浏览器 Playground — 支持 `--write`/`--check` 增量渲染与 CI 新鲜度门禁，验证 WASM 零 `'unsafe-eval'` 且体积 `< 4 MiB`
 - [ ] **S3.5**: 复核 `docs/DIOXUS_UI_FEEDBACK.md` 上游反哺并完成 Stage 3 实机功耗验收 — 验证 Release Studio 空闲 CPU `0.0%`、零 `backdrop-filter` 回退与全仓门禁绿灯

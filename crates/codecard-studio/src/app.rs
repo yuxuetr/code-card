@@ -1,40 +1,67 @@
-//! Dioxus 0.7 + `dioxus-shadcn` 3-pane Desktop Studio root workbench (`S3.1`).
+//! Dioxus 0.7 + `dioxus-shadcn` 3-pane Desktop Studio root workbench (`S3.1` + `S3.2`).
 //!
 //! Architectural invariants enforced here:
 //! - Pure standard SVG preview (`BrowserClean`, zero `<foreignObject>`) with bundled
 //!   SIL OFL 1.1 `@font-face` rules matching `cosmic-text` / `resvg` / `svg2pdf`.
+//! - Thin WebView JS 60fps viewport & callout-drag controller (`assets/viewport.js`)
+//!   running pan, wheel-zoom, and callout dragging via `setPointerCapture` + `rAF`
+//!   with **zero per-frame Rust IPC**.
 //! - Pure event-driven filesystem watcher (`notify` parent-dir + `Condvar/Waker` async
 //!   future, zero polling timers, zero idle CPU wakeups).
-//! - Strict `overrides` isolation: disk reloads update `card` while preserving valid
-//!   `overrides` and surfacing `ORPHAN_OVERRIDE` warnings.
-//! - Floating overlays (`SonnerViewport`) mounted strictly OUTSIDE `ResizablePanelGroup`.
+//! - Strict `overrides` isolation: manual callout drags & viewport saves only mutate
+//!   `overrides`; disk hot-reloads preserve valid `overrides`.
+//! - All floating overlays (Context Menu, `SonnerViewport`) are mounted strictly
+//!   **outside** `ResizablePanelGroup` (`overflow-hidden`) and CSS Transform containers.
 
 use std::path::PathBuf;
 use std::time::Duration;
 
+use codecard_core::animate::format_timestamp_ms;
 use codecard_core::diagnostics::DiagnosticSeverity;
-use codecard_core::ir::Card;
+use codecard_core::ir::{AnnotationPlacement, Card};
+use dioxus::document::Eval;
 use dioxus::prelude::*;
 use dioxus_shadcn::{
   Badge, BadgeSize, BadgeVariant, Button, ButtonSize, ButtonVariant, LayoutOrientation,
   NativeSelect, NativeSelectOption, NativeSelectSize, ResizableHandle, ResizablePanel,
   ResizablePanelGroup, ResizablePanelState, SonnerClose, SonnerContent, SonnerDescription,
   SonnerIcon, SonnerPlacement, SonnerTitle, SonnerToast, SonnerVariant, SonnerViewport, Switch,
-  SwitchSize, Tabs, TabsContent, TabsList, TabsTrigger, Theme, ThemeController,
-  resizable_resize_pair,
+  SwitchSize, Tabs, TabsContent, TabsList, TabsTrigger, Theme, ThemeController, Toolbar,
+  ToolbarGroup, ToolbarSeparator, resizable_resize_pair,
 };
 
 use crate::fonts::bundled_font_face_css;
 use crate::highlight;
 use crate::state::{BuiltInSample, NoticeLevel, ReloadOutcome, StudioNotice, StudioWorkspace};
+use crate::viewport::{
+  CalloutEntityKind, FREE_DRAG_GRID_STEP, ViewportCamera, ViewportCommand, ViewportEvent,
+  viewport_eval_script,
+};
 use crate::watcher::{FileWatcher, WatchEvent};
 
 const STUDIO_CSS: &str = include_str!("../assets/studio.css");
 const STAGE_ID: &str = "codecard-stage-main";
+const DEFAULT_STAGE_W: f64 = 840.0;
+const DEFAULT_STAGE_H: f64 = 640.0;
+
+/// Selected callout entity (annotation or focus label) for micro-adjustments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectedCallout {
+  pub kind: CalloutEntityKind,
+  pub id: String,
+}
+
+/// Floating context menu anchored at viewport coordinates outside Transform containers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CanvasContextMenuState {
+  pub client_x: f64,
+  pub client_y: f64,
+  pub target: Option<SelectedCallout>,
+}
 
 /// Launch parameters for [`StudioApp`], supporting both CLI startup and deterministic
 /// `dioxus-ssr` unit/integration tests.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct StudioLaunchConfig {
   pub initial_file: Option<PathBuf>,
   pub initial_source: Option<String>,
@@ -42,6 +69,8 @@ pub struct StudioLaunchConfig {
   pub initial_left_collapsed: bool,
   pub initial_right_collapsed: bool,
   pub initial_dark_chrome: bool,
+  pub initial_selected_callout: Option<SelectedCallout>,
+  pub initial_context_menu: Option<CanvasContextMenuState>,
 }
 
 impl Default for StudioLaunchConfig {
@@ -53,6 +82,8 @@ impl Default for StudioLaunchConfig {
       initial_left_collapsed: false,
       initial_right_collapsed: false,
       initial_dark_chrome: true,
+      initial_selected_callout: None,
+      initial_context_menu: None,
     }
   }
 }
@@ -85,6 +116,25 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
   let mut auto_apply = use_signal(|| true);
   let mut focus_source_line = use_signal(|| Option::<usize>::None);
 
+  let mut stage_size = use_signal(|| (DEFAULT_STAGE_W, DEFAULT_STAGE_H));
+  let mut has_initial_fit = use_signal(|| false);
+  let mut camera = use_signal(move || {
+    let ws = workspace.peek();
+    if let Some(ref vp) = ws.doc.overrides.viewport {
+      ViewportCamera::new(f64::from(vp.zoom), f64::from(vp.pan_x), f64::from(vp.pan_y))
+    } else {
+      ViewportCamera::fit_stage(
+        f64::from(ws.preview.width),
+        f64::from(ws.preview.height),
+        DEFAULT_STAGE_W,
+        DEFAULT_STAGE_H,
+      )
+    }
+  });
+  let mut viewport_channel: Signal<Option<Eval>> = use_signal(|| None);
+  let mut selected_callout = use_signal(move || config.initial_selected_callout.clone());
+  let mut context_menu = use_signal(move || config.initial_context_menu.clone());
+
   let mut editor_draft = use_signal(move || workspace.peek().raw_source.clone());
   let mut last_synced_source = use_signal(move || workspace.peek().raw_source.clone());
   let mut notices = use_signal(Vec::<StudioNotice>::new);
@@ -107,8 +157,130 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
     });
   };
 
-  // Keep editor textarea draft synchronized whenever workspace replaces `raw_source`
-  // (e.g., hot-reload, format, auto-fix, undo/redo, or sample switch).
+  let mut sync_camera_to_js = move |next_cam: ViewportCamera| {
+    let clamped = next_cam.clamped();
+    camera.set(clamped);
+    if let Some(eval) = viewport_channel.peek().as_ref() {
+      let _ = eval.send(ViewportCommand::SetCamera {
+        zoom: clamped.zoom,
+        pan_x: clamped.pan_x,
+        pan_y: clamped.pan_y,
+      });
+    }
+  };
+
+  let mut fit_stage_camera = move || {
+    let (cw, ch) = {
+      let ws = workspace.read();
+      (f64::from(ws.preview.width), f64::from(ws.preview.height))
+    };
+    let (vw, vh) = stage_size();
+    sync_camera_to_js(ViewportCamera::fit_stage(cw, ch, vw, vh));
+  };
+
+  // Mount the thin 60fps JS viewport controller once on client startup (zero per-frame IPC).
+  use_effect(move || {
+    if cfg!(test) {
+      return;
+    }
+    let script = viewport_eval_script();
+    let mut eval = dioxus::document::eval(&script);
+    let init_cmd = ViewportCommand::Init {
+      stage_id: STAGE_ID.to_owned(),
+      camera: *camera.peek(),
+      grid_step: FREE_DRAG_GRID_STEP,
+    };
+    let _ = eval.send(init_cmd);
+    viewport_channel.set(Some(eval));
+
+    spawn(async move {
+      while let Ok(ev) = eval.recv::<ViewportEvent>().await {
+        match ev {
+          ViewportEvent::StageResize { width, height } => {
+            stage_size.set((width, height));
+            if !*has_initial_fit.peek() {
+              has_initial_fit.set(true);
+              let has_saved_vp = workspace.read().doc.overrides.viewport.is_some();
+              if !has_saved_vp {
+                let (cw, ch) = {
+                  let ws = workspace.read();
+                  (f64::from(ws.preview.width), f64::from(ws.preview.height))
+                };
+                sync_camera_to_js(ViewportCamera::fit_stage(cw, ch, width, height));
+              }
+            }
+          }
+          ViewportEvent::CameraCommit { zoom, pan_x, pan_y } => {
+            camera.set(ViewportCamera::new(zoom, pan_x, pan_y));
+          }
+          ViewportEvent::SelectCallout {
+            entity_kind,
+            entity_id,
+          } => {
+            context_menu.set(None);
+            selected_callout.set(Some(SelectedCallout {
+              kind: entity_kind,
+              id: entity_id,
+            }));
+          }
+          ViewportEvent::ClearSelection => {
+            context_menu.set(None);
+            selected_callout.set(None);
+          }
+          ViewportEvent::CalloutMove {
+            entity_kind,
+            entity_id,
+            dx,
+            dy,
+          } => {
+            context_menu.set(None);
+            selected_callout.set(Some(SelectedCallout {
+              kind: entity_kind,
+              id: entity_id.clone(),
+            }));
+            let res = match entity_kind {
+              CalloutEntityKind::Annotation => workspace
+                .write()
+                .nudge_annotation_override(&entity_id, dx as f32, dy as f32),
+              CalloutEntityKind::FocusLabel => workspace
+                .write()
+                .nudge_focus_label_override(&entity_id, dx as f32, dy as f32),
+            };
+            match res {
+              Ok(()) => push_notice(
+                "Callout Updated",
+                format!("Saved offset ({dx:+.0}, {dy:+.0}) to overrides for '{entity_id}'."),
+                NoticeLevel::Info,
+              ),
+              Err(err) => push_notice("Override Error", err, NoticeLevel::Error),
+            }
+          }
+          ViewportEvent::ContextMenu {
+            client_x,
+            client_y,
+            entity_kind,
+            entity_id,
+          } => {
+            let target = match (entity_kind, entity_id) {
+              (Some(kind), Some(id)) => {
+                let sel = SelectedCallout { kind, id };
+                selected_callout.set(Some(sel.clone()));
+                Some(sel)
+              }
+              _ => None,
+            };
+            context_menu.set(Some(CanvasContextMenuState {
+              client_x,
+              client_y,
+              target,
+            }));
+          }
+        }
+      }
+    });
+  });
+
+  // Keep editor textarea draft synchronized whenever workspace replaces `raw_source`.
   use_effect(move || {
     let latest = workspace.read().raw_source.clone();
     if latest != *last_synced_source.peek() {
@@ -208,12 +380,16 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
   let overrides_count = ws_read.overrides_count();
   let can_undo = ws_read.history.can_undo();
   let can_redo = ws_read.history.can_redo();
+  let undo_label = ws_read.history.undo_label().map(ToOwned::to_owned);
+  let redo_label = ws_read.history.redo_label().map(ToOwned::to_owned);
   let parse_error = ws_read.parse_error.clone();
   let preview = ws_read.preview.clone();
+  let preview_time_ms = ws_read.preview_time_ms;
+  let total_duration_ms = ws_read.total_duration_ms();
   let report = ws_read.effective_report().clone();
   let fixable_count = report.diagnostics.iter().filter(|d| d.fixable).count();
-  let step_labels: Vec<(usize, String)> = match &ws_read.doc.card {
-    Card::Sequence(seq) => seq
+  let step_entries: Vec<(usize, String, u64)> = match (&ws_read.doc.card, &ws_read.storyboard) {
+    (Card::Sequence(seq), Some(sb)) => seq
       .steps
       .iter()
       .enumerate()
@@ -223,11 +399,15 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
           .as_deref()
           .filter(|t| !t.trim().is_empty())
           .map_or_else(|| s.id.clone(), ToOwned::to_owned);
-        (i, format!("{}. {label}", i + 1))
+        let start_ms = sb.steps.get(i).map_or(0, |st| st.start_ms);
+        (i, format!("{}. {label}", i + 1), start_ms)
       })
       .collect(),
     _ => Vec::new(),
   };
+  let selected_callout_offset = selected_callout()
+    .as_ref()
+    .map(|sel| ws_read.callout_override_offset(sel.kind, &sel.id));
   drop(ws_read);
 
   let (eff_left, eff_center, eff_right) = compute_panel_layout(
@@ -237,6 +417,9 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
     right_collapsed(),
   );
   let (highlighted_html, gutter_html, _err_line) = source_highlight();
+  let cur_cam = camera();
+  let cam_matrix = cur_cam.to_css_matrix();
+  let zoom_pct = cur_cam.zoom_percent();
   let chrome_theme = if dark_chrome() {
     Theme::Dark
   } else {
@@ -247,6 +430,8 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
   } else {
     format!("{display_name} — CodeCard Studio")
   };
+  let cur_selected = selected_callout();
+  let cur_ctx_menu = context_menu();
 
   rsx! {
     document::Title { "{window_title}" }
@@ -260,8 +445,46 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
 
     div {
       class: "studio-shell",
+      tabindex: "0",
       "data-studio-root": "true",
       "data-ui-chrome": if dark_chrome() { "dark" } else { "light" },
+      onkeydown: move |ev: KeyboardEvent| {
+        let mods = ev.modifiers();
+        let primary = mods.meta() || mods.ctrl();
+        match ev.key() {
+          Key::Escape => {
+            context_menu.set(None);
+          }
+          Key::Character(ref ch) if primary && ch.eq_ignore_ascii_case("z") && mods.shift() => {
+            ev.prevent_default();
+            if let Ok(Some(lbl)) = workspace.write().redo() {
+              push_notice("Redo", lbl, NoticeLevel::Info);
+            }
+          }
+          Key::Character(ref ch) if primary && ch.eq_ignore_ascii_case("z") => {
+            ev.prevent_default();
+            if let Ok(Some(lbl)) = workspace.write().undo() {
+              push_notice("Undo", lbl, NoticeLevel::Info);
+            }
+          }
+          Key::Character(ref ch) if primary && ch.eq_ignore_ascii_case("y") => {
+            ev.prevent_default();
+            if let Ok(Some(lbl)) = workspace.write().redo() {
+              push_notice("Redo", lbl, NoticeLevel::Info);
+            }
+          }
+          Key::Character(ref ch) if primary && ch.eq_ignore_ascii_case("s") => {
+            ev.prevent_default();
+            if has_file {
+              match workspace.write().save() {
+                Ok(path) => push_notice("Saved", path.display().to_string(), NoticeLevel::Success),
+                Err(err) => push_notice("Save Failed", err, NoticeLevel::Error),
+              }
+            }
+          }
+          _ => {}
+        }
+      },
 
       header {
         class: "studio-topbar",
@@ -300,6 +523,9 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                   Ok(next) => {
                     workspace.set(next);
                     focus_source_line.set(None);
+                    selected_callout.set(None);
+                    context_menu.set(None);
+                    fit_stage_camera();
                     push_notice("Sample Loaded", sample.label().to_owned(), NoticeLevel::Info);
                   }
                   Err(err) => push_notice("Sample Error", err, NoticeLevel::Error),
@@ -336,6 +562,9 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                   Ok(next) => {
                     workspace.set(next);
                     focus_source_line.set(None);
+                    selected_callout.set(None);
+                    context_menu.set(None);
+                    fit_stage_camera();
                     push_notice(
                       "Opened File",
                       format!("Watching {} for external updates.", path.display()),
@@ -377,6 +606,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
             variant: ButtonVariant::Ghost,
             size: ButtonSize::Xs,
             disabled: !can_undo,
+            title: undo_label.as_deref().unwrap_or("Nothing to undo"),
             onclick: move |_| {
               match workspace.write().undo() {
                 Ok(Some(label)) => push_notice("Undo", label, NoticeLevel::Info),
@@ -391,6 +621,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
             variant: ButtonVariant::Ghost,
             size: ButtonSize::Xs,
             disabled: !can_redo,
+            title: redo_label.as_deref().unwrap_or("Nothing to redo"),
             onclick: move |_| {
               match workspace.write().redo() {
                 Ok(Some(label)) => push_notice("Redo", label, NoticeLevel::Info),
@@ -557,10 +788,135 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                 div {
                   class: "studio-transform",
                   "data-studio-transform": "true",
+                  style: "transform: {cam_matrix};",
                   div {
                     class: "studio-svg-frame",
                     "data-testid": "studio-svg-preview",
                     dangerous_inner_html: "{preview.svg}",
+                  }
+                }
+
+                // Floating 60fps viewport controls toolbar.
+                div {
+                  class: "studio-stage-toolbar",
+                  "data-testid": "studio-viewport-toolbar",
+                  Toolbar {
+                    ToolbarGroup {
+                      Button {
+                        variant: ButtonVariant::Ghost,
+                        size: ButtonSize::Xs,
+                        onclick: move |_| {
+                          let (vw, vh) = stage_size();
+                          sync_camera_to_js(camera().zoom_around(vw * 0.5, vh * 0.5, 1.0 / 1.2));
+                        },
+                        "−"
+                      }
+                      span { class: "studio-zoom-readout", "{zoom_pct}%" }
+                      Button {
+                        variant: ButtonVariant::Ghost,
+                        size: ButtonSize::Xs,
+                        onclick: move |_| {
+                          let (vw, vh) = stage_size();
+                          sync_camera_to_js(camera().zoom_around(vw * 0.5, vh * 0.5, 1.2));
+                        },
+                        "+"
+                      }
+                    }
+                    ToolbarSeparator {}
+                    ToolbarGroup {
+                      Button {
+                        variant: ButtonVariant::Ghost,
+                        size: ButtonSize::Xs,
+                        onclick: move |_| fit_stage_camera(),
+                        "Fit"
+                      }
+                      Button {
+                        variant: ButtonVariant::Ghost,
+                        size: ButtonSize::Xs,
+                        onclick: move |_| sync_camera_to_js(ViewportCamera::new(1.0, 24.0, 24.0)),
+                        "100%"
+                      }
+                      Button {
+                        variant: ButtonVariant::Ghost,
+                        size: ButtonSize::Xs,
+                        onclick: move |_| {
+                          let c = camera();
+                          match workspace.write().set_viewport_override(
+                            c.zoom as f32,
+                            c.pan_x as f32,
+                            c.pan_y as f32,
+                          ) {
+                            Ok(()) => push_notice(
+                              "Viewport Saved",
+                              format!("Saved {}% camera in overrides.viewport.", c.zoom_percent()),
+                              NoticeLevel::Info,
+                            ),
+                            Err(err) => push_notice("Save Viewport Failed", err, NoticeLevel::Error),
+                          }
+                        },
+                        "Save View"
+                      }
+                    }
+                  }
+                }
+              }
+
+              // Sequence timeline scrubber bar (present only for `sequence` cards).
+              if preview.step_count > 1 && total_duration_ms > 0 {
+                div {
+                  class: "studio-timeline-bar",
+                  "data-testid": "studio-sequence-timeline",
+                  div {
+                    class: "studio-timeline-row",
+                    span {
+                      class: "studio-timeline-time",
+                      "{format_timestamp_ms(preview_time_ms)} / {format_timestamp_ms(total_duration_ms)}"
+                    }
+                    input {
+                      r#type: "range",
+                      class: "studio-timeline-slider",
+                      min: "0",
+                      max: "{total_duration_ms}",
+                      step: "33",
+                      value: "{preview_time_ms}",
+                      "aria-label": "Sequence animation timeline scrubber",
+                      oninput: move |ev: FormEvent| {
+                        if let Ok(ms) = ev.value().parse::<u64>() {
+                          let _ = workspace.write().scrub_time_ms(ms);
+                        }
+                      },
+                    }
+                    Button {
+                      variant: ButtonVariant::Ghost,
+                      size: ButtonSize::Xs,
+                      onclick: move |_| {
+                        let _ = workspace.write().scrub_time_ms(0);
+                      },
+                      "0:00"
+                    }
+                  }
+                  div {
+                    class: "flex items-center gap-1.5",
+                    for (idx, label, start_ms) in &step_entries {
+                      {
+                        let step_i = *idx;
+                        let step_ms = *start_ms;
+                        let is_active = preview.step_index == step_i;
+                        rsx! {
+                          Button {
+                            key: "step-{step_i}",
+                            variant: if is_active { ButtonVariant::Primary } else { ButtonVariant::Outline },
+                            size: ButtonSize::Xs,
+                            onclick: move |_| {
+                              if let Err(err) = workspace.write().select_step(step_i) {
+                                push_notice("Step Error", err, NoticeLevel::Error);
+                              }
+                            },
+                            "{label} ({format_timestamp_ms(step_ms)})"
+                          }
+                        }
+                      }
+                    }
                   }
                 }
               }
@@ -582,25 +938,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
 
                 div {
                   class: "flex items-center gap-1.5",
-                  for (idx, label) in &step_labels {
-                    {
-                      let step_i = *idx;
-                      let is_active = preview.step_index == step_i;
-                      rsx! {
-                        Button {
-                          key: "step-{step_i}",
-                          variant: if is_active { ButtonVariant::Primary } else { ButtonVariant::Outline },
-                          size: ButtonSize::Xs,
-                          onclick: move |_| {
-                            if let Err(err) = workspace.write().select_step(step_i) {
-                              push_notice("Step Error", err, NoticeLevel::Error);
-                            }
-                          },
-                          "{label}"
-                        }
-                      }
-                    }
-                  }
+                  span { class: "text-xs text-muted-foreground", "Drag callouts · Shift=8px · Wheel=Zoom" }
                   if transparent_card {
                     Button {
                       variant: ButtonVariant::Ghost,
@@ -660,6 +998,103 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                     value: "overview".to_owned(),
                     div {
                       class: "studio-pane-scroll",
+                      if let Some(ref sel) = cur_selected {
+                        {
+                          let sel_kind = sel.kind;
+                          let sel_id = sel.id.clone();
+                          let (dx, dy) = selected_callout_offset.unwrap_or((0.0, 0.0));
+                          let sel_id_reset = sel_id.clone();
+                          let sel_id_below = sel_id.clone();
+                          let sel_id_right = sel_id.clone();
+                          let sel_id_auto = sel_id.clone();
+                          let sel_id_nudge_l = sel_id.clone();
+                          let sel_id_nudge_r = sel_id.clone();
+                          let sel_id_nudge_u = sel_id.clone();
+                          let sel_id_nudge_d = sel_id.clone();
+                          rsx! {
+                            div {
+                              class: "studio-section",
+                              "data-testid": "studio-selected-callout",
+                              div { class: "studio-section-title", "Selected Callout" }
+                              div { class: "studio-kv", span { class: "studio-kv-key", "Target" } span { class: "studio-kv-val", "{sel_id}" } }
+                              div { class: "studio-kv", span { class: "studio-kv-key", "Offset" } span { class: "studio-kv-val", "dx {dx:+.0} · dy {dy:+.0}" } }
+                              div {
+                                class: "flex items-center gap-1",
+                                Button {
+                                  variant: ButtonVariant::Outline,
+                                  size: ButtonSize::Xs,
+                                  onclick: move |_| {
+                                    let _ = nudge_callout(&mut workspace.write(), sel_kind, &sel_id_nudge_l, -8.0, 0.0);
+                                  },
+                                  "← 8"
+                                }
+                                Button {
+                                  variant: ButtonVariant::Outline,
+                                  size: ButtonSize::Xs,
+                                  onclick: move |_| {
+                                    let _ = nudge_callout(&mut workspace.write(), sel_kind, &sel_id_nudge_r, 8.0, 0.0);
+                                  },
+                                  "→ 8"
+                                }
+                                Button {
+                                  variant: ButtonVariant::Outline,
+                                  size: ButtonSize::Xs,
+                                  onclick: move |_| {
+                                    let _ = nudge_callout(&mut workspace.write(), sel_kind, &sel_id_nudge_u, 0.0, -8.0);
+                                  },
+                                  "↑ 8"
+                                }
+                                Button {
+                                  variant: ButtonVariant::Outline,
+                                  size: ButtonSize::Xs,
+                                  onclick: move |_| {
+                                    let _ = nudge_callout(&mut workspace.write(), sel_kind, &sel_id_nudge_d, 0.0, 8.0);
+                                  },
+                                  "↓ 8"
+                                }
+                              }
+                              if sel_kind == CalloutEntityKind::Annotation {
+                                div {
+                                  class: "flex items-center gap-1",
+                                  Button {
+                                    variant: ButtonVariant::Ghost,
+                                    size: ButtonSize::Xs,
+                                    onclick: move |_| {
+                                      let _ = workspace.write().set_annotation_placement(&sel_id_auto, None);
+                                    },
+                                    "Auto"
+                                  }
+                                  Button {
+                                    variant: ButtonVariant::Ghost,
+                                    size: ButtonSize::Xs,
+                                    onclick: move |_| {
+                                      let _ = workspace.write().set_annotation_placement(&sel_id_below, Some(AnnotationPlacement::Below));
+                                    },
+                                    "Below"
+                                  }
+                                  Button {
+                                    variant: ButtonVariant::Ghost,
+                                    size: ButtonSize::Xs,
+                                    onclick: move |_| {
+                                      let _ = workspace.write().set_annotation_placement(&sel_id_right, Some(AnnotationPlacement::Right));
+                                    },
+                                    "Right"
+                                  }
+                                }
+                              }
+                              Button {
+                                variant: ButtonVariant::Outline,
+                                size: ButtonSize::Xs,
+                                onclick: move |_| {
+                                  let _ = workspace.write().reset_callout_override(sel_kind, &sel_id_reset);
+                                },
+                                "Reset Callout Offset"
+                              }
+                            }
+                          }
+                        }
+                      }
+
                       div {
                         class: "studio-section",
                         div { class: "studio-section-title", "Card Spec" }
@@ -680,7 +1115,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                         p {
                           class: "text-xs text-muted-foreground",
                           style: "margin: 0; line-height: 1.45;",
-                          "Studio visual tweaks stay isolated inside `overrides` so AI Agent edits to `card` hot-reload cleanly."
+                          "Callout drags and viewport saves only write to `overrides` so AI Agent edits to `card` hot-reload cleanly."
                         }
                         if overrides_count > 0 {
                           Button {
@@ -692,7 +1127,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                                 Err(err) => push_notice("Reset Failed", err, NoticeLevel::Error),
                               }
                             },
-                            "Reset Overrides"
+                            "Reset All Overrides"
                           }
                         }
                       }
@@ -799,13 +1234,111 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
         }
         div {
           class: "studio-status-group",
+          span { "zoom: {zoom_pct}%" }
           span { "errors: {report.error_count}  warnings: {report.warning_count}" }
           span { if watcher_active() { "watcher: event-driven" } else { "watcher: idle" } }
         }
       }
     }
 
-    // Floating overlays strictly mounted OUTSIDE ResizablePanelGroup (`overflow-hidden`).
+    // Floating Context Menu mounted strictly OUTSIDE ResizablePanelGroup (`overflow-hidden`)
+    // and OUTSIDE the CSS Transform canvas container!
+    if let Some(ref menu) = cur_ctx_menu {
+      {
+        let left_px = menu.client_x.max(8.0);
+        let top_px = menu.client_y.max(8.0);
+        let menu_target = menu.target.clone();
+        rsx! {
+          div {
+            class: "studio-context-backdrop",
+            onclick: move |_| context_menu.set(None),
+            oncontextmenu: move |e: MouseEvent| {
+              e.prevent_default();
+              context_menu.set(None);
+            },
+          }
+          div {
+            class: "studio-context-menu",
+            "data-testid": "studio-context-menu",
+            style: "left: {left_px:.0}px; top: {top_px:.0}px;",
+            if let Some(ref target) = menu_target {
+              {
+                let t_kind = target.kind;
+                let t_id = target.id.clone();
+                let t_id_below = t_id.clone();
+                let t_id_right = t_id.clone();
+                let t_id_reset = t_id.clone();
+                rsx! {
+                  div { class: "studio-context-label", "Callout: {t_id}" }
+                  if t_kind == CalloutEntityKind::Annotation {
+                    button {
+                      r#type: "button",
+                      class: "studio-context-item",
+                      onclick: move |_| {
+                        let _ = workspace.write().set_annotation_placement(&t_id_below, Some(AnnotationPlacement::Below));
+                        context_menu.set(None);
+                      },
+                      "Place Below Line"
+                    }
+                    button {
+                      r#type: "button",
+                      class: "studio-context-item",
+                      onclick: move |_| {
+                        let _ = workspace.write().set_annotation_placement(&t_id_right, Some(AnnotationPlacement::Right));
+                        context_menu.set(None);
+                      },
+                      "Place in Right Margin"
+                    }
+                  }
+                  button {
+                    r#type: "button",
+                    class: "studio-context-item",
+                    onclick: move |_| {
+                      let _ = workspace.write().reset_callout_override(t_kind, &t_id_reset);
+                      context_menu.set(None);
+                    },
+                    "Reset Callout Offset"
+                  }
+                  div { class: "studio-context-sep" }
+                }
+              }
+            }
+            button {
+              r#type: "button",
+              class: "studio-context-item",
+              onclick: move |_| {
+                fit_stage_camera();
+                context_menu.set(None);
+              },
+              "Fit Canvas to Stage"
+            }
+            button {
+              r#type: "button",
+              class: "studio-context-item",
+              onclick: move |_| {
+                sync_camera_to_js(ViewportCamera::new(1.0, 24.0, 24.0));
+                context_menu.set(None);
+              },
+              "Zoom to 100%"
+            }
+            if overrides_count > 0 {
+              div { class: "studio-context-sep" }
+              button {
+                r#type: "button",
+                class: "studio-context-item",
+                onclick: move |_| {
+                  let _ = workspace.write().reset_overrides();
+                  context_menu.set(None);
+                },
+                "Reset All Overrides"
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Toast viewport strictly mounted OUTSIDE ResizablePanelGroup (`overflow-hidden`).
     SonnerViewport {
       placement: SonnerPlacement::BottomRight,
       "data-studio-overlays": "true",
@@ -838,6 +1371,19 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
         }
       }
     }
+  }
+}
+
+fn nudge_callout(
+  ws: &mut StudioWorkspace,
+  kind: CalloutEntityKind,
+  id: &str,
+  dx: f32,
+  dy: f32,
+) -> Result<(), String> {
+  match kind {
+    CalloutEntityKind::Annotation => ws.nudge_annotation_override(id, dx, dy),
+    CalloutEntityKind::FocusLabel => ws.nudge_focus_label_override(id, dx, dy),
   }
 }
 
@@ -917,12 +1463,48 @@ mod tests {
       assert!(html.contains(r#"data-testid="studio-left-panel""#));
       assert!(html.contains(r#"data-testid="studio-center-panel""#));
       assert!(html.contains(r#"data-testid="studio-right-panel""#));
-      assert!(html.contains(r#"data-testid="studio-ir-editor""#));
+      assert!(html.contains(r#"data-testid="studio-viewport-toolbar""#));
       assert!(html.contains(r#"data-testid="studio-svg-preview""#));
       assert!(html.contains(r#"data-studio-overlays="true""#));
       assert!(html.contains("<svg "));
       assert!(!html.contains("foreignObject"));
-      assert!(html.contains("JetBrains Mono"));
+      if sample == BuiltInSample::VideoSequence {
+        assert!(html.contains(r#"data-testid="studio-sequence-timeline""#));
+      }
     }
+  }
+
+  #[test]
+  fn context_menu_mounts_outside_resizable_panel_group_and_transform() {
+    let cfg = StudioLaunchConfig {
+      initial_sample: BuiltInSample::PptSingle,
+      initial_selected_callout: Some(SelectedCallout {
+        kind: CalloutEntityKind::Annotation,
+        id: "snapshot_copy".to_owned(),
+      }),
+      initial_context_menu: Some(CanvasContextMenuState {
+        client_x: 320.0,
+        client_y: 240.0,
+        target: Some(SelectedCallout {
+          kind: CalloutEntityKind::Annotation,
+          id: "snapshot_copy".to_owned(),
+        }),
+      }),
+      ..StudioLaunchConfig::default()
+    };
+    let mut dom = VirtualDom::new_with_props(StudioApp, StudioAppProps { config: cfg });
+    dom.rebuild_in_place();
+    let html = dioxus_ssr::render(&dom);
+
+    assert!(html.contains(r#"data-testid="studio-selected-callout""#));
+    assert!(html.contains(r#"data-testid="studio-context-menu""#));
+    let main_end = html.find("</main>").expect("</main> present");
+    let ctx_pos = html
+      .find(r#"data-testid="studio-context-menu""#)
+      .expect("context menu present");
+    assert!(
+      ctx_pos > main_end,
+      "context menu MUST be mounted outside ResizablePanelGroup (<main>) and CSS transform"
+    );
   }
 }

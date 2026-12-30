@@ -16,7 +16,8 @@ use std::time::{Duration, Instant};
 use codecard_core::animate::{CompiledStoryboard, Storyboard, build_storyboard};
 use codecard_core::diagnostics::ValidationReport;
 use codecard_core::ir::{
-  AnnotationOverride, Card, Document, OffsetOverride, Overrides, ViewportOverride,
+  AnnotationOverride, AnnotationPlacement, Card, Document, OffsetOverride, Overrides,
+  ViewportOverride,
 };
 use codecard_core::lint::{FixResult, fix_document, validate_document};
 use codecard_core::render::{SvgTarget, render_document_step_svg};
@@ -438,6 +439,65 @@ impl StudioWorkspace {
       entry.dx = (entry.dx + delta_dx).round();
       entry.dy = (entry.dy + delta_dy).round();
     })
+  }
+
+  /// Sets an annotation's placement override (`Auto`/`Below`/`Right`) inside `overrides`.
+  pub fn set_annotation_placement(
+    &mut self,
+    annotation_id: &str,
+    placement: Option<AnnotationPlacement>,
+  ) -> Result<(), String> {
+    let id = annotation_id.to_owned();
+    self.mutate_overrides(&format!("Set placement for '{id}'"), |ov| {
+      let entry = ov
+        .annotations
+        .entry(id.clone())
+        .or_insert_with(AnnotationOverride::default);
+      entry.placement = placement;
+      if entry.dx == 0.0 && entry.dy == 0.0 && entry.placement.is_none() {
+        ov.annotations.remove(&id);
+      }
+    })
+  }
+
+  /// Clears a single annotation or focus-label entry from `overrides`.
+  pub fn reset_callout_override(
+    &mut self,
+    kind: crate::viewport::CalloutEntityKind,
+    id: &str,
+  ) -> Result<(), String> {
+    let key = id.to_owned();
+    self.mutate_overrides(&format!("Reset callout '{key}'"), |ov| match kind {
+      crate::viewport::CalloutEntityKind::Annotation => {
+        ov.annotations.remove(&key);
+      }
+      crate::viewport::CalloutEntityKind::FocusLabel => {
+        ov.focus_labels.remove(&key);
+      }
+    })
+  }
+
+  /// Returns the current `(dx, dy)` override offset for an annotation or focus label.
+  #[must_use]
+  pub fn callout_override_offset(
+    &self,
+    kind: crate::viewport::CalloutEntityKind,
+    id: &str,
+  ) -> (f32, f32) {
+    match kind {
+      crate::viewport::CalloutEntityKind::Annotation => self
+        .doc
+        .overrides
+        .annotations
+        .get(id)
+        .map_or((0.0, 0.0), |o| (o.dx, o.dy)),
+      crate::viewport::CalloutEntityKind::FocusLabel => self
+        .doc
+        .overrides
+        .focus_labels
+        .get(id)
+        .map_or((0.0, 0.0), |o| (o.dx, o.dy)),
+    }
   }
 
   /// Saves the viewport camera in `overrides.viewport` without altering `card`.

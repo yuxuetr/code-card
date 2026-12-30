@@ -18,12 +18,14 @@ dioxus = { version = "0.7", features = ["desktop"] }
 dioxus-shadcn = { version = "0.11.0", features = [
   "badge",
   "button",
+  "kbd",
   "native-select",
   "resizable",
   "sonner",
   "switch",
   "tabs",
   "theme-controller",
+  "toolbar",
 ] }
 notify = "8"
 rfd = "0.17"
