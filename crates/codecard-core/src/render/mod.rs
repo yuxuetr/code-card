@@ -1026,22 +1026,20 @@ pub(crate) fn emit_inline_callout(
   let ptr_y = pill.y;
   let _ = writeln!(
     svg,
-    r##"      <path d="M {:.1} {:.1} L {:.1} {:.1} L {:.1} {:.1} Z" fill="{stroke}" fill-opacity="0.85"/>"##,
-    ptr_x - 5.0,
+    r##"      <path d="M {:.1} {:.1} L {:.1} {:.1} L {:.1} {:.1} Z" fill="{stroke}" fill-opacity="0.9"/>"##,
+    ptr_x - 4.8,
     ptr_y + 0.5,
     ptr_x,
-    ptr_y - 5.5,
-    ptr_x + 5.0,
+    ptr_y - 5.0,
+    ptr_x + 4.8,
     ptr_y + 0.5
   );
 
-  // Callout pill background & border.
-  let pill_bg = pal
-    .fill
-    .blend_over(theme.card_bg, if theme.is_light { 0.11 } else { 0.18 });
+  // Callout pill background & crisp border.
+  let pill_bg = theme.callout_pill_bg(ic.tone);
   let _ = writeln!(
     svg,
-    r##"      <rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="6" fill="{}" stroke="{stroke}" stroke-opacity="0.65" stroke-width="1.1"/>"##,
+    r##"      <rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="6" fill="{}" stroke="{stroke}" stroke-opacity="0.78" stroke-width="1.2"/>"##,
     pill.x,
     pill.y,
     pill.w,
@@ -1122,12 +1120,10 @@ pub(crate) fn emit_side_callout(
     r.y
   );
 
-  let pill_bg = pal
-    .fill
-    .blend_over(theme.card_bg, if theme.is_light { 0.11 } else { 0.18 });
+  let pill_bg = theme.callout_pill_bg(sc.tone);
   let _ = writeln!(
     svg,
-    r##"      <rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="6" fill="{}" stroke="{stroke}" stroke-opacity="0.7" stroke-width="1.1"/>"##,
+    r##"      <rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="6" fill="{}" stroke="{stroke}" stroke-opacity="0.8" stroke-width="1.2"/>"##,
     r.x,
     r.y,
     r.w,

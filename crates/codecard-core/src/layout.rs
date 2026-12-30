@@ -728,7 +728,7 @@ fn build_layout_pass(
     .map(str::trim)
     .filter(|s| !s.is_empty())
     .map(|cap| {
-      let cap_size = (font_size * 0.72).clamp(11.0, 15.0);
+      let cap_size = (font_size * 0.76).clamp(12.0, 16.5);
       let span = StyledSpan {
         text: cap.to_string(),
         color: footer_ink,
@@ -739,7 +739,7 @@ fn build_layout_pass(
       };
       let shaped = text_engine.shape_spans(&[span], FontRole::Ui, cap_size, None, true, mode);
       caption_width = shaped.width;
-      let cap_y = card_rect.bottom() + 24.0;
+      let cap_y = card_rect.bottom() + 26.0;
       let cap_x = card_x + ((card_w - shaped.width) * 0.5).max(0.0);
       CaptionLayout {
         x: cap_x,
@@ -755,7 +755,7 @@ fn build_layout_pass(
     .map(str::trim)
     .filter(|s| !s.is_empty())
     .map(|wm| {
-      let wm_size = (font_size * 0.68).clamp(10.5, 14.0);
+      let wm_size = (font_size * 0.70).clamp(11.0, 14.5);
       let span = StyledSpan {
         text: wm.to_string(),
         color: footer_ink,
@@ -766,7 +766,7 @@ fn build_layout_pass(
       };
       let shaped = text_engine.shape_spans(&[span], FontRole::Ui, wm_size, None, true, mode);
       let wm_x = (card_x + card_w - shaped.width - 4.0).max(card_x);
-      let mut wm_y = card_rect.bottom() + 24.0;
+      let mut wm_y = card_rect.bottom() + 26.0;
 
       if let Some(ref mut cap) = caption
         && cap.x + caption_width + 16.0 > wm_x
@@ -1762,7 +1762,7 @@ fn layout_pane(
           last_row_bottom - first_row_y,
           code_x,
           code_max_width,
-          cursor_y + 4.0,
+          cursor_y + 7.0,
           dx,
           dy,
           font_size,
@@ -1770,7 +1770,7 @@ fn layout_pane(
           text_engine,
           mode,
         );
-        cursor_y = callout.pill_rect.bottom() + 6.0;
+        cursor_y = callout.pill_rect.bottom() + 8.0;
         rows.push(PaneRow::InlineCallout(callout));
       }
     }
@@ -1805,7 +1805,7 @@ fn layout_pane(
         last_row_bottom - first_row_y,
         code_x,
         code_max_width,
-        cursor_y + 5.0,
+        cursor_y + 9.0,
         dx,
         dy,
         font_size,
@@ -1813,7 +1813,7 @@ fn layout_pane(
         text_engine,
         mode,
       );
-      cursor_y = callout.pill_rect.bottom() + 8.0;
+      cursor_y = callout.pill_rect.bottom() + 11.0;
       rows.push(PaneRow::InlineCallout(callout));
     }
 
@@ -1961,9 +1961,10 @@ fn build_inline_callout(
   let badge_slot = if badge.is_some() { 26.0 } else { 0.0 };
   let max_text_w = (code_max_width - pad_x * 2.0 - badge_slot - 8.0).max(120.0);
 
+  let label_fg = theme.callout_label_fg(tone);
   let span = StyledSpan {
     text: label.to_string(),
-    color: pal.label_fg,
+    color: label_fg,
     bg: None,
     style: FontStyle {
       bold: false,
@@ -2058,16 +2059,16 @@ fn build_side_callout(
   mode: TextRenderMode,
   existing: &[SideCalloutLayout],
 ) -> SideCalloutLayout {
-  let pal = theme.tone(tone);
   let label_sz = (code_font_size * 0.74).clamp(11.5, 15.0);
   let label_lh = (label_sz * 1.38).round().max(label_sz + 4.0);
   let pad_x = 10.0;
   let pad_y = 6.0;
   let max_w = (avail_w - pad_x * 2.0).max(120.0);
 
+  let label_fg = theme.callout_label_fg(tone);
   let span = StyledSpan {
     text: label.to_string(),
-    color: pal.label_fg,
+    color: label_fg,
     bg: None,
     style: FontStyle::default(),
     byte_start: 0,
@@ -2522,6 +2523,33 @@ mod tests {
     assert_eq!(
       callout_count, 3,
       "expected 1 annotation + 2 focus labels placed cleanly inline"
+    );
+
+    // Focus label callout #1 (below focus group 0) must leave room for its 5px upward
+    // pointer triangle below the focus band and clear breathing space before focus group 1.
+    let fg0 = &pane.focus_groups[0];
+    let fg1 = &pane.focus_groups[1];
+    let fg0_label = pane
+      .rows
+      .iter()
+      .find_map(|r| match r {
+        PaneRow::InlineCallout(ic) if !ic.is_annotation && ic.badge.as_deref() == Some("1") => {
+          Some(ic)
+        }
+        _ => None,
+      })
+      .expect("focus label 1 present");
+    assert!(
+      fg0_label.pill_rect.y - 5.0 >= fg0.rect.bottom() + 1.0,
+      "focus label pointer must stay cleanly below focus group bottom (pill_y={}, fg0_bottom={})",
+      fg0_label.pill_rect.y,
+      fg0.rect.bottom()
+    );
+    assert!(
+      fg1.rect.y >= fg0_label.pill_rect.bottom() + 8.0,
+      "next focus group must have breathing room below preceding callout (fg1_y={}, pill_bottom={})",
+      fg1.rect.y,
+      fg0_label.pill_rect.bottom()
     );
     assert!(layout.terminal.is_some());
   }
