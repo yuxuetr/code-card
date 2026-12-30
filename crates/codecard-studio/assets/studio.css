@@ -1141,6 +1141,51 @@ html, body {
   flex-shrink: 0;
 }
 
+.studio-range-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.studio-range-input-group {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+.studio-range-input-group .studio-form-label {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.studio-range-num {
+  min-width: 48px;
+  height: 28px;
+  padding: 3px 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-range-dash {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.studio-inline-select {
+  flex: 0 0 98px;
+  min-width: 84px;
+}
+
+.studio-focus-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .studio-item-list {
   display: flex;
   flex-direction: column;

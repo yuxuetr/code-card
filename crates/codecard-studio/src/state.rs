@@ -423,6 +423,21 @@ pub fn extract_line_tokens(line: &str) -> Vec<String> {
   tokens
 }
 
+/// Resolves an [`Anchor`] to its inclusive 1-based display `(start_line, end_line)` bounds.
+#[must_use]
+pub fn resolve_anchor_line_bounds(
+  anchor: &Anchor,
+  lines: &[String],
+  line_start: u32,
+) -> Option<(u32, u32)> {
+  let first = line_start.max(1);
+  let res = resolve_anchor(anchor, lines, first).ok()?;
+  Some((
+    first.saturating_add(res.start_line as u32),
+    first.saturating_add(res.end_line as u32),
+  ))
+}
+
 /// Resolves an [`Anchor`] against current pane lines, returning a compact line badge
 /// (e.g. `L22` or `L19–L23`) on success or a brief error string when broken.
 pub fn resolve_anchor_badge(
@@ -1658,6 +1673,33 @@ impl StudioWorkspace {
     } else {
       self.mutate_document(action_label, apply)
     }
+  }
+
+  /// Updates an existing focus item's target anchor to span inclusive 1-based display lines
+  /// `start_display_line..=end_display_line`, synthesizing a semantic `match`/`range` anchor
+  /// (falling back to exact line numbers for blank/ambiguous lines) with coalesced Undo/Redo.
+  pub fn set_focus_item_line_range(
+    &mut self,
+    scope: EditorPaneScope,
+    item_idx: usize,
+    start_display_line: u32,
+    end_display_line: u32,
+  ) -> Result<(), String> {
+    let snap = self.pane_authoring_snapshot(scope);
+    if snap.lines.is_empty() {
+      return Ok(());
+    }
+    let first = snap.line_start.max(1);
+    let max_idx = snap.lines.len().saturating_sub(1);
+    let start_idx = (start_display_line.saturating_sub(first) as usize).min(max_idx);
+    let end_idx = (end_display_line.saturating_sub(first) as usize).min(max_idx);
+    let lo = start_idx.min(end_idx);
+    let hi = start_idx.max(end_idx);
+    let target = synthesize_line_anchor(&snap.lines, first, lo, hi);
+    let key = format!("focus.{item_idx}.range");
+    self.update_focus_item(scope, item_idx, Some(&key), "Edit Focus Line Range", |it| {
+      it.target = target;
+    })
   }
 
   /// Removes a focus group item (and clears `focus` when the last item is removed).
@@ -3629,6 +3671,41 @@ mod tests {
       after_focus.items.last().expect("last").target,
       Anchor::Match { .. }
     ));
+
+    // Edit existing focus item start/end line range (multi-line & reversed bounds + Undo).
+    let snap_before = ws.pane_authoring_snapshot(EditorPaneScope::Primary);
+    let first_item = &snap_before.focus.as_ref().expect("focus").items[0];
+    assert_eq!(
+      resolve_anchor_line_bounds(
+        &first_item.target,
+        &snap_before.lines,
+        snap_before.line_start
+      ),
+      Some((19, 23))
+    );
+    ws.set_focus_item_line_range(EditorPaneScope::Primary, 0, 24, 20)
+      .expect("set reversed focus line range 24..20");
+    let snap_after = ws.pane_authoring_snapshot(EditorPaneScope::Primary);
+    let updated_item = &snap_after.focus.as_ref().expect("focus").items[0];
+    assert_eq!(
+      resolve_anchor_line_bounds(
+        &updated_item.target,
+        &snap_after.lines,
+        snap_after.line_start
+      ),
+      Some((20, 24))
+    );
+    ws.undo().expect("undo focus line range edit");
+    let snap_undone = ws.pane_authoring_snapshot(EditorPaneScope::Primary);
+    let restored_item = &snap_undone.focus.as_ref().expect("focus").items[0];
+    assert_eq!(
+      resolve_anchor_line_bounds(
+        &restored_item.target,
+        &snap_undone.lines,
+        snap_undone.line_start
+      ),
+      Some((19, 23))
+    );
 
     ws.set_focus_mode(EditorPaneScope::Primary, FocusMode::Popout)
       .expect("switch focus mode");

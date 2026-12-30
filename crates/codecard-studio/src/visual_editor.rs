@@ -18,7 +18,7 @@ use dioxus_shadcn::{
 use crate::highlight;
 use crate::state::{
   EditorPaneScope, StudioWorkspace, extract_line_tokens, format_anchor_summary,
-  resolve_anchor_badge,
+  resolve_anchor_badge, resolve_anchor_line_bounds,
 };
 use crate::viewport::CalloutEntityKind;
 
@@ -1216,121 +1216,222 @@ pub fn VisualCardEditor(
           }
         }
 
-        // Clickable line picker for 1-click single-line or range semantic focus / annotation.
+        // Clickable line picker + explicit start/end line range inputs for semantic focus / annotation / fold.
         if !pane_snap.lines.is_empty() {
-          div {
-            class: "studio-line-picker",
-            "data-testid": "studio-line-picker",
-            for idx in 0..pane_snap.lines.len() {
-              {
-                let display_no = pane_snap.line_start.saturating_add(idx as u32);
-                let in_sel = sel_range.is_some_and(|(a, b)| idx >= a && idx <= b);
-                let focus_hit = focus_line_map
-                  .iter()
-                  .find(|(s, e, _, _)| idx >= *s && idx <= *e);
-                let hit_badge = focus_hit.and_then(|(_, _, _, b)| b.clone());
-                let hit_tone = focus_hit.map(|(_, _, t, _)| tone_id(*t));
-                let preview_html = picker_line_html
-                  .get(idx)
-                  .map_or(" ", String::as_str);
-                rsx! {
-                  button {
-                    key: "pick-line-{idx}",
-                    r#type: "button",
-                    class: "studio-pick-row",
-                    "data-selected": if in_sel { "true" } else { "false" },
-                    "data-focused": if focus_hit.is_some() { "true" } else { "false" },
-                    "data-tone": hit_tone.unwrap_or("none"),
-                    title: "Click to select line; Shift+click to select a line range",
-                    onclick: move |ev: MouseEvent| {
-                      if ev.modifiers().shift() && picker_anchor().is_some() {
-                        picker_end.set(Some(idx));
-                      } else if picker_anchor() == Some(idx) && picker_end().is_none() {
-                        picker_anchor.set(None);
-                      } else {
-                        picker_anchor.set(Some(idx));
-                        picker_end.set(None);
+          {
+            let min_line = pane_snap.line_start.max(1);
+            let max_line = min_line.saturating_add(total_lines.saturating_sub(1) as u32);
+            let sel_start_str = sel_range
+              .map(|(a, _)| min_line.saturating_add(a as u32).to_string())
+              .unwrap_or_default();
+            let sel_end_str = sel_range
+              .map(|(_, b)| min_line.saturating_add(b as u32).to_string())
+              .unwrap_or_default();
+            rsx! {
+              div {
+                class: "studio-line-picker",
+                "data-testid": "studio-line-picker",
+                for idx in 0..pane_snap.lines.len() {
+                  {
+                    let display_no = pane_snap.line_start.saturating_add(idx as u32);
+                    let in_sel = sel_range.is_some_and(|(a, b)| idx >= a && idx <= b);
+                    let focus_hit = focus_line_map
+                      .iter()
+                      .find(|(s, e, _, _)| idx >= *s && idx <= *e);
+                    let hit_badge = focus_hit.and_then(|(_, _, _, b)| b.clone());
+                    let hit_tone = focus_hit.map(|(_, _, t, _)| tone_id(*t));
+                    let preview_html = picker_line_html
+                      .get(idx)
+                      .map_or(" ", String::as_str);
+                    rsx! {
+                      button {
+                        key: "pick-line-{idx}",
+                        r#type: "button",
+                        class: "studio-pick-row",
+                        "data-selected": if in_sel { "true" } else { "false" },
+                        "data-focused": if focus_hit.is_some() { "true" } else { "false" },
+                        "data-tone": hit_tone.unwrap_or("none"),
+                        title: "Click to select line; Shift+click or type Start/End below for a range",
+                        onclick: move |ev: MouseEvent| {
+                          if ev.modifiers().shift() && picker_anchor().is_some() {
+                            picker_end.set(Some(idx));
+                          } else if picker_anchor() == Some(idx) && picker_end().is_none() {
+                            picker_anchor.set(None);
+                          } else {
+                            picker_anchor.set(Some(idx));
+                            picker_end.set(None);
+                          }
+                        },
+                        span { class: "studio-pick-ln", "{display_no}" }
+                        span {
+                          class: "studio-pick-code",
+                          dangerous_inner_html: "{preview_html}",
+                        }
+                        if let Some(b) = hit_badge {
+                          span { class: "studio-pick-badge", "{b}" }
+                        }
                       }
-                    },
-                    span { class: "studio-pick-ln", "{display_no}" }
-                    span {
-                      class: "studio-pick-code",
-                      dangerous_inner_html: "{preview_html}",
-                    }
-                    if let Some(b) = hit_badge {
-                      span { class: "studio-pick-badge", "{b}" }
                     }
                   }
                 }
               }
-            }
-          }
-          div {
-            class: "flex items-center flex-wrap gap-1.5",
-            NativeSelect {
-              size: NativeSelectSize::Sm,
-              "aria-label": "New highlight tone",
-              on_value_change: move |val: String| {
-                if let Some(t) = parse_tone(&val) {
-                  new_focus_tone.set(t);
+              div {
+                class: "studio-range-bar",
+                "data-testid": "studio-focus-range-picker",
+                label {
+                  class: "studio-range-input-group",
+                  span { class: "studio-form-label", "Start" }
+                  input {
+                    class: "studio-form-input studio-form-mono studio-range-num",
+                    "data-testid": "studio-focus-start-input",
+                    r#type: "number",
+                    min: "{min_line}",
+                    max: "{max_line}",
+                    placeholder: "{min_line}",
+                    value: "{sel_start_str}",
+                    oninput: move |ev: FormEvent| {
+                      let raw = ev.value();
+                      if raw.trim().is_empty() {
+                        picker_anchor.set(None);
+                        picker_end.set(None);
+                      } else if let Ok(n) = raw.trim().parse::<u32>()
+                        && n >= min_line
+                        && n <= max_line
+                      {
+                        let start_idx = n.saturating_sub(min_line) as usize;
+                        picker_anchor.set(Some(start_idx));
+                        if let Some(e) = picker_end()
+                          && e < start_idx
+                        {
+                          picker_end.set(Some(start_idx));
+                        }
+                      }
+                    },
+                    onchange: move |ev: FormEvent| {
+                      if let Ok(n) = ev.value().trim().parse::<u32>() {
+                        let clamped = n.clamp(min_line, max_line);
+                        let start_idx = clamped.saturating_sub(min_line) as usize;
+                        picker_anchor.set(Some(start_idx));
+                        if let Some(e) = picker_end()
+                          && e < start_idx
+                        {
+                          picker_end.set(Some(start_idx));
+                        }
+                      }
+                    },
+                  }
                 }
-              },
-              for (id, lbl, t) in TONE_OPTIONS {
-                NativeSelectOption {
-                  key: "new-tone-{id}",
-                  value: id.to_owned(),
-                  selected: new_focus_tone() == t,
-                  "{lbl}"
+                span { class: "studio-range-dash", "–" }
+                label {
+                  class: "studio-range-input-group",
+                  span { class: "studio-form-label", "End" }
+                  input {
+                    class: "studio-form-input studio-form-mono studio-range-num",
+                    "data-testid": "studio-focus-end-input",
+                    r#type: "number",
+                    min: "{min_line}",
+                    max: "{max_line}",
+                    placeholder: "{max_line}",
+                    value: "{sel_end_str}",
+                    oninput: move |ev: FormEvent| {
+                      let raw = ev.value();
+                      if raw.trim().is_empty() {
+                        picker_end.set(None);
+                      } else if let Ok(n) = raw.trim().parse::<u32>()
+                        && n >= min_line
+                        && n <= max_line
+                      {
+                        let end_idx = n.saturating_sub(min_line) as usize;
+                        if picker_anchor().is_none() {
+                          picker_anchor.set(Some(0));
+                        }
+                        picker_end.set(Some(end_idx));
+                      }
+                    },
+                    onchange: move |ev: FormEvent| {
+                      if let Ok(n) = ev.value().trim().parse::<u32>() {
+                        let clamped = n.clamp(min_line, max_line);
+                        let end_idx = clamped.saturating_sub(min_line) as usize;
+                        if picker_anchor().is_none() {
+                          picker_anchor.set(Some(0));
+                        }
+                        picker_end.set(Some(end_idx));
+                      }
+                    },
+                  }
+                }
+                div {
+                  class: "studio-inline-select",
+                  NativeSelect {
+                    size: NativeSelectSize::Sm,
+                    "aria-label": "New highlight tone",
+                    on_value_change: move |val: String| {
+                      if let Some(t) = parse_tone(&val) {
+                        new_focus_tone.set(t);
+                      }
+                    },
+                    for (id, lbl, t) in TONE_OPTIONS {
+                      NativeSelectOption {
+                        key: "new-tone-{id}",
+                        value: id.to_owned(),
+                        selected: new_focus_tone() == t,
+                        "{lbl}"
+                      }
+                    }
+                  }
                 }
               }
-            }
-            Button {
-              variant: ButtonVariant::Primary,
-              size: ButtonSize::Xs,
-              "data-testid": "studio-add-focus-btn",
-              onclick: move |_| {
-                let (s, e) = sel_range.unwrap_or((0, 0));
-                let _ = workspace
-                  .write()
-                  .add_focus_group_for_lines(active_scope, s, e, new_focus_tone());
-                picker_anchor.set(None);
-                picker_end.set(None);
-              },
-              if let Some((a, b)) = sel_range {
-                if a == b {
-                  "+ Highlight L{pane_snap.line_start + a as u32}"
-                } else {
-                  "+ Highlight L{pane_snap.line_start + a as u32}–{pane_snap.line_start + b as u32}"
+              div {
+                class: "studio-focus-actions",
+                Button {
+                  variant: ButtonVariant::Primary,
+                  size: ButtonSize::Xs,
+                  "data-testid": "studio-add-focus-btn",
+                  onclick: move |_| {
+                    let (s, e) = sel_range.unwrap_or((0, 0));
+                    let _ = workspace
+                      .write()
+                      .add_focus_group_for_lines(active_scope, s, e, new_focus_tone());
+                    picker_anchor.set(None);
+                    picker_end.set(None);
+                  },
+                  if let Some((a, b)) = sel_range {
+                    if a == b {
+                      "+ Highlight L{pane_snap.line_start + a as u32}"
+                    } else {
+                      "+ Highlight L{pane_snap.line_start + a as u32}–{pane_snap.line_start + b as u32}"
+                    }
+                  } else {
+                    "+ Highlight Line"
+                  }
                 }
-              } else {
-                "+ Highlight Line"
-              }
-            }
-            Button {
-              variant: ButtonVariant::Outline,
-              size: ButtonSize::Xs,
-              "data-testid": "studio-add-ann-btn",
-              onclick: move |_| {
-                let target_line = sel_range.map_or(0, |(a, _)| a);
-                let _ = workspace
-                  .write()
-                  .add_annotation_for_line(active_scope, target_line, new_focus_tone());
-              },
-              "+ Annotate"
-            }
-            if pane_snap.supports_fold {
-              Button {
-                variant: ButtonVariant::Ghost,
-                size: ButtonSize::Xs,
-                "data-testid": "studio-add-fold-btn",
-                title: "Collapse selected line(s) behind a semantic fold placeholder",
-                onclick: move |_| {
-                  let (s, e) = sel_range.unwrap_or((0, 0));
-                  let _ = workspace.write().add_fold_for_lines(active_scope, s, e, None);
-                  picker_anchor.set(None);
-                  picker_end.set(None);
-                },
-                "+ Fold"
+                Button {
+                  variant: ButtonVariant::Outline,
+                  size: ButtonSize::Xs,
+                  "data-testid": "studio-add-ann-btn",
+                  onclick: move |_| {
+                    let target_line = sel_range.map_or(0, |(a, _)| a);
+                    let _ = workspace
+                      .write()
+                      .add_annotation_for_line(active_scope, target_line, new_focus_tone());
+                  },
+                  "+ Annotate"
+                }
+                if pane_snap.supports_fold {
+                  Button {
+                    variant: ButtonVariant::Ghost,
+                    size: ButtonSize::Xs,
+                    "data-testid": "studio-add-fold-btn",
+                    title: "Collapse selected line(s) behind a semantic fold placeholder",
+                    onclick: move |_| {
+                      let (s, e) = sel_range.unwrap_or((0, 0));
+                      let _ = workspace.write().add_fold_for_lines(active_scope, s, e, None);
+                      picker_anchor.set(None);
+                      picker_end.set(None);
+                    },
+                    "+ Fold"
+                  }
+                }
               }
             }
           }
@@ -1409,6 +1510,15 @@ pub fn VisualCardEditor(
                 let cur_tone = item.tone;
                 let cur_badge = item.badge.clone().unwrap_or_default();
                 let cur_label = item.label.clone().unwrap_or_default();
+                let focus_status =
+                  resolve_anchor_badge(&item.target, &pane_snap.lines, pane_snap.line_start);
+                let min_line = pane_snap.line_start.max(1);
+                let max_line = min_line.saturating_add(total_lines.saturating_sub(1) as u32);
+                let (cur_start, cur_end) =
+                  resolve_anchor_line_bounds(&item.target, &pane_snap.lines, pane_snap.line_start)
+                    .unwrap_or((min_line, min_line));
+                let cur_start_str = cur_start.to_string();
+                let cur_end_str = cur_end.to_string();
                 rsx! {
                   div {
                     key: "focus-item-{item_idx}",
@@ -1416,7 +1526,18 @@ pub fn VisualCardEditor(
                     "data-testid": "studio-focus-item-{item_idx}",
                     div {
                       class: "flex items-center justify-between gap-1",
-                      span { class: "studio-anchor-chip", "{anchor_desc}" }
+                      div {
+                        class: "flex items-center gap-1 min-w-0",
+                        span { class: "studio-anchor-chip", "{anchor_desc}" }
+                        match &focus_status {
+                          Ok(loc) => rsx! {
+                            span { class: "studio-anchor-status is-ok", "✓ {loc}" }
+                          },
+                          Err(_) => rsx! {
+                            span { class: "studio-anchor-status is-err", "! No match" }
+                          },
+                        }
+                      }
                       Button {
                         variant: ButtonVariant::Ghost,
                         size: ButtonSize::Xs,
@@ -1424,6 +1545,83 @@ pub fn VisualCardEditor(
                           let _ = workspace.write().remove_focus_item(active_scope, item_idx);
                         },
                         "×"
+                      }
+                    }
+                    if total_lines > 0 {
+                      div {
+                        class: "studio-range-bar",
+                        "data-testid": "studio-focus-item-range-{item_idx}",
+                        label {
+                          class: "studio-range-input-group",
+                          span { class: "studio-form-label", "Start" }
+                          input {
+                            class: "studio-form-input studio-form-mono studio-range-num",
+                            r#type: "number",
+                            min: "{min_line}",
+                            max: "{max_line}",
+                            value: "{cur_start_str}",
+                            oninput: move |ev: FormEvent| {
+                              if let Ok(n) = ev.value().trim().parse::<u32>()
+                                && n >= min_line
+                                && n <= max_line
+                              {
+                                let _ = workspace.write().set_focus_item_line_range(
+                                  active_scope,
+                                  item_idx,
+                                  n,
+                                  cur_end.max(n),
+                                );
+                              }
+                            },
+                            onchange: move |ev: FormEvent| {
+                              if let Ok(n) = ev.value().trim().parse::<u32>() {
+                                let clamped = n.clamp(min_line, max_line);
+                                let _ = workspace.write().set_focus_item_line_range(
+                                  active_scope,
+                                  item_idx,
+                                  clamped,
+                                  cur_end.max(clamped),
+                                );
+                              }
+                            },
+                          }
+                        }
+                        span { class: "studio-range-dash", "–" }
+                        label {
+                          class: "studio-range-input-group",
+                          span { class: "studio-form-label", "End" }
+                          input {
+                            class: "studio-form-input studio-form-mono studio-range-num",
+                            r#type: "number",
+                            min: "{min_line}",
+                            max: "{max_line}",
+                            value: "{cur_end_str}",
+                            oninput: move |ev: FormEvent| {
+                              if let Ok(n) = ev.value().trim().parse::<u32>()
+                                && n >= min_line
+                                && n <= max_line
+                              {
+                                let _ = workspace.write().set_focus_item_line_range(
+                                  active_scope,
+                                  item_idx,
+                                  cur_start.min(n),
+                                  n,
+                                );
+                              }
+                            },
+                            onchange: move |ev: FormEvent| {
+                              if let Ok(n) = ev.value().trim().parse::<u32>() {
+                                let clamped = n.clamp(min_line, max_line);
+                                let _ = workspace.write().set_focus_item_line_range(
+                                  active_scope,
+                                  item_idx,
+                                  cur_start.min(clamped),
+                                  clamped,
+                                );
+                              }
+                            },
+                          }
+                        }
                       }
                     }
                     div {

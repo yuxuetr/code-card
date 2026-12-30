@@ -2977,6 +2977,9 @@ mod tests {
       assert!(html.contains(r#"data-testid="studio-line-range-badge""#));
       assert!(html.contains(r#"data-testid="studio-visual-focus""#));
       assert!(html.contains(r#"data-testid="studio-line-picker""#));
+      assert!(html.contains(r#"data-testid="studio-focus-range-picker""#));
+      assert!(html.contains(r#"data-testid="studio-focus-start-input""#));
+      assert!(html.contains(r#"data-testid="studio-focus-end-input""#));
       assert!(html.contains(r#"data-testid="studio-add-focus-btn""#));
       assert!(html.contains(r#"data-testid="studio-add-ann-btn""#));
       assert!(html.contains(r#"data-testid="studio-visual-annotations""#));
