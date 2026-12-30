@@ -17,7 +17,7 @@ use codecard_core::animate::{CompiledStoryboard, Storyboard, build_storyboard};
 use codecard_core::config::UserConfig;
 use codecard_core::diagnostics::{Diagnostic, ValidationReport};
 use codecard_core::ir::{
-  AnnotationOverride, AnnotationPlacement, CanvasPreset, Card, ChromeStyle, Document,
+  AnnotationOverride, AnnotationPlacement, Backdrop, CanvasPreset, Card, ChromeStyle, Document,
   OffsetOverride, Overrides, ShadowStyle, ThemePreset, ViewportOverride, WrapMode,
 };
 use codecard_core::lint::{FixResult, fix_document, validate_document};
@@ -279,6 +279,7 @@ pub struct StudioWorkspace {
   pub storyboard: Option<Storyboard>,
   pub compiled_storyboard: Option<CompiledStoryboard>,
   pub history: HistoryStack,
+  pub user_default_theme: Option<ThemePreset>,
   text_engine: TextEngine,
   font_options: StudioFontOptions,
   custom_font_css: String,
@@ -340,6 +341,14 @@ impl StudioWorkspace {
       build_preview(&doc, 0, None, &mut text_engine)?;
     let custom_font_css = build_custom_font_face_css(text_engine.bundle());
     let loaded_face_count = text_engine.bundle().faces().len();
+    let user_default_theme = if cfg!(test) && std::env::var_os("CODECARD_CONFIG").is_none() {
+      None
+    } else {
+      UserConfig::env_theme()
+        .ok()
+        .flatten()
+        .or_else(|| UserConfig::load_default().ok().and_then(|c| c.theme))
+    };
 
     Ok(Self {
       file_path,
@@ -357,6 +366,7 @@ impl StudioWorkspace {
       storyboard,
       compiled_storyboard,
       history: HistoryStack::default(),
+      user_default_theme,
       text_engine,
       font_options,
       custom_font_css,
@@ -607,10 +617,33 @@ impl StudioWorkspace {
     None
   }
 
+  /// Persists the currently active `theme.preset` to `~/.config/codecard/config.yaml`
+  /// as the user's global default theme without disturbing font settings.
+  pub fn save_active_theme_as_default(&mut self) -> Result<(ThemePreset, PathBuf), String> {
+    let preset = self.doc.theme.preset;
+    let mut cfg = UserConfig::load_default().unwrap_or_default();
+    cfg.theme = Some(preset);
+    let path = cfg.save_default()?;
+    self.user_default_theme = Some(preset);
+    Ok((preset, path))
+  }
+
   /// Updates `theme.preset` with atomic Undo/Redo support.
   pub fn set_theme_preset(&mut self, preset: ThemePreset) -> Result<(), String> {
-    self.mutate_document(&format!("Theme {preset:?}"), |doc| {
+    self.mutate_document(&format!("Theme {}", preset.label()), |doc| {
       doc.theme.preset = preset;
+    })
+  }
+
+  /// Updates `canvas.backdrop` (preset gradient or `None`) with atomic Undo/Redo support.
+  pub fn set_backdrop(&mut self, backdrop: Option<Backdrop>) -> Result<(), String> {
+    let label = match backdrop {
+      Some(Backdrop::Preset(p)) => format!("Backdrop {}", p.label()),
+      Some(Backdrop::Linear(_)) => "Backdrop Custom Gradient".to_owned(),
+      None => "Backdrop None".to_owned(),
+    };
+    self.mutate_document(&label, |doc| {
+      doc.canvas.backdrop = backdrop;
     })
   }
 
@@ -1407,6 +1440,24 @@ mod tests {
     assert_eq!(ws.doc.canvas.preset, CanvasPreset::Ppt16x9);
     ws.undo().expect("undo theme");
     assert_eq!(ws.doc.theme.preset, ThemePreset::TokyoNight);
+
+    // Verify gradient backdrop switching + Undo/Redo atomicity.
+    ws.set_backdrop(Some(Backdrop::Preset(
+      codecard_core::ir::BackdropPreset::Sunset,
+    )))
+    .expect("set backdrop");
+    assert_eq!(
+      ws.doc.canvas.backdrop,
+      Some(Backdrop::Preset(codecard_core::ir::BackdropPreset::Sunset))
+    );
+    assert!(ws.preview.svg.contains("canvas-backdrop-grad"));
+    ws.undo().expect("undo backdrop");
+    assert!(ws.doc.canvas.backdrop.is_none());
+    ws.redo().expect("redo backdrop");
+    assert_eq!(
+      ws.doc.canvas.backdrop,
+      Some(Backdrop::Preset(codecard_core::ir::BackdropPreset::Sunset))
+    );
   }
 
   #[test]

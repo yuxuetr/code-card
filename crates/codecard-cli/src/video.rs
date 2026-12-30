@@ -225,7 +225,11 @@ pub fn suggested_ffmpeg_command(
 }
 
 /// Executes `codecard video render` or `codecard video composite`.
-pub fn run_video(action: VideoCommand, engine: &mut TextEngine) -> Result<Option<String>, String> {
+pub fn run_video(
+  action: VideoCommand,
+  theme_policy: crate::ThemePolicy,
+  engine: &mut TextEngine,
+) -> Result<Option<String>, String> {
   match action {
     VideoCommand::Render {
       input,
@@ -249,6 +253,8 @@ pub fn run_video(action: VideoCommand, engine: &mut TextEngine) -> Result<Option
         tts_json.as_deref(),
         batch_size,
         strict,
+        theme_policy,
+        None,
         engine,
       )?;
       if as_json {
@@ -329,6 +335,8 @@ pub fn render_video_file(
   tts_json_path: Option<&Path>,
   batch_size: usize,
   strict: bool,
+  theme_policy: crate::ThemePolicy,
+  backdrop_override: Option<codecard_core::ir::Backdrop>,
   engine: &mut TextEngine,
 ) -> Result<serde_json::Value, String> {
   let raw = read_input(input)?;
@@ -342,6 +350,8 @@ pub fn render_video_file(
     tts_json_path,
     batch_size,
     strict,
+    theme_policy,
+    backdrop_override,
     engine,
   )
 }
@@ -358,10 +368,16 @@ pub fn render_video_source(
   tts_json_path: Option<&Path>,
   batch_size: usize,
   strict: bool,
+  theme_policy: crate::ThemePolicy,
+  backdrop_override: Option<codecard_core::ir::Backdrop>,
   engine: &mut TextEngine,
 ) -> Result<serde_json::Value, String> {
   let started = Instant::now();
-  let doc = Document::parse_with_diagnostics(raw_ir).map_err(|r| format_report_human(&r))?;
+  let mut doc = Document::parse_with_diagnostics(raw_ir).map_err(|r| format_report_human(&r))?;
+  theme_policy.apply(&mut doc, raw_ir);
+  if let Some(bd) = backdrop_override {
+    doc.canvas.backdrop = Some(bd);
+  }
 
   let report = validate_document(&doc, engine);
   let passed = if strict {
@@ -819,6 +835,8 @@ mod tests {
       None,
       4,
       true,
+      crate::ThemePolicy::default(),
+      None,
       &mut engine,
     )
     .expect("render png-seq");
@@ -839,6 +857,8 @@ mod tests {
         None,
         8,
         true,
+        crate::ThemePolicy::default(),
+        None,
         &mut engine,
       )
       .expect("render webm-alpha");

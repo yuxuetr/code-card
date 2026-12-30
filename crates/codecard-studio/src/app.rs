@@ -19,10 +19,10 @@ use std::time::Duration;
 use codecard_core::animate::format_timestamp_ms;
 use codecard_core::diagnostics::DiagnosticSeverity;
 use codecard_core::ir::{
-  AnnotationPlacement, CanvasPreset, Card, ChromeStyle, ShadowStyle, ThemePreset, WrapMode,
+  AnnotationPlacement, Backdrop, CanvasPreset, Card, ChromeStyle, ShadowStyle, WrapMode,
 };
 use codecard_core::text::discover_system_monospace_fonts;
-use codecard_core::theme::builtin_themes;
+use codecard_core::theme::{ThemeCategory, builtin_backdrops, builtin_themes};
 use dioxus::document::Eval;
 use dioxus::prelude::*;
 use dioxus_shadcn::{
@@ -407,6 +407,8 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
   let card_kind = ws_read.doc.card.kind_str().to_owned();
   let doc_slug = ws_read.doc.meta.slug.clone();
   let theme_preset_enum = ws_read.doc.theme.preset;
+  let user_default_theme = ws_read.user_default_theme;
+  let active_backdrop = ws_read.doc.canvas.backdrop.clone();
   let chrome_style_enum = ws_read.doc.theme.chrome;
   let shadow_style_enum = ws_read.doc.theme.shadow;
   let line_numbers_on = ws_read.doc.theme.line_numbers;
@@ -1203,28 +1205,148 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                       div {
                         class: "studio-section",
                         "data-testid": "studio-theme-inspector",
-                        div { class: "studio-section-title", "Theme & Chrome" }
                         div {
-                          class: "studio-kv",
-                          span { class: "studio-kv-key", "Preset" }
-                          NativeSelect {
-                            size: NativeSelectSize::Sm,
-                            "aria-label": "Theme preset",
-                            on_value_change: move |val: String| {
-                              if let Some(p) = ThemePreset::parse(&val) {
-                                let _ = workspace.write().set_theme_preset(p);
+                          class: "flex items-center justify-between gap-1",
+                          div { class: "studio-section-title", "Theme ({theme_preset_enum.label()})" }
+                          Button {
+                            variant: if user_default_theme == Some(theme_preset_enum) {
+                              ButtonVariant::Secondary
+                            } else {
+                              ButtonVariant::Ghost
+                            },
+                            size: ButtonSize::Xs,
+                            "data-testid": "studio-set-default-theme-btn",
+                            onclick: move |_| {
+                              match workspace.write().save_active_theme_as_default() {
+                                Ok((preset, path)) => push_notice(
+                                  "Default Theme Saved",
+                                  format!("Saved '{}' in {}.", preset.label(), path.display()),
+                                  NoticeLevel::Success,
+                                ),
+                                Err(err) => push_notice("Config Save Failed", err, NoticeLevel::Error),
                               }
                             },
-                            for theme in builtin_themes() {
-                              NativeSelectOption {
-                                key: "{theme.id}",
-                                value: theme.id.to_owned(),
-                                selected: theme_preset_enum == theme.preset,
-                                "{theme.label}"
+                            if user_default_theme == Some(theme_preset_enum) {
+                              "Default ✓"
+                            } else {
+                              "Set Default"
+                            }
+                          }
+                        }
+
+                        div {
+                          class: "studio-theme-picker",
+                          "data-testid": "studio-theme-swatch-picker",
+                          for (group_title, category) in [
+                            ("Dark (13)", ThemeCategory::Dark),
+                            ("Light (7)", ThemeCategory::Light),
+                          ] {
+                            div {
+                              key: "{group_title}",
+                              class: "studio-theme-group",
+                              div { class: "studio-theme-group-label", "{group_title}" }
+                              div {
+                                class: "studio-theme-grid",
+                                for theme in builtin_themes().into_iter().filter(|t| t.category == category) {
+                                  {
+                                    let is_active = theme_preset_enum == theme.preset;
+                                    let preset_val = theme.preset;
+                                    let bg = theme.swatch.background.to_hex();
+                                    let fg = theme.swatch.foreground.to_hex();
+                                    let accent = theme.swatch.accent.to_hex();
+                                    let kw = theme.swatch.keyword.to_hex();
+                                    let str_c = theme.swatch.string.to_hex();
+                                    let is_default = user_default_theme == Some(theme.preset);
+                                    rsx! {
+                                      button {
+                                        key: "{theme.id}",
+                                        r#type: "button",
+                                        class: "studio-theme-swatch",
+                                        "data-testid": "studio-theme-swatch-{theme.id}",
+                                        "data-active": if is_active { "true" } else { "false" },
+                                        title: "{theme.label} — {theme.description}",
+                                        onclick: move |_| {
+                                          let _ = workspace.write().set_theme_preset(preset_val);
+                                        },
+                                        div {
+                                          class: "studio-swatch-preview",
+                                          style: "background:{bg};",
+                                          span { class: "studio-swatch-dot", style: "background:{accent};" }
+                                          span { class: "studio-swatch-dot", style: "background:{kw};" }
+                                          span { class: "studio-swatch-dot", style: "background:{str_c};" }
+                                          span { class: "studio-swatch-dot", style: "background:{fg};" }
+                                        }
+                                        span {
+                                          class: "studio-swatch-name",
+                                          "{theme.label}"
+                                          if is_default {
+                                            " ★"
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
                               }
                             }
                           }
                         }
+
+                        div {
+                          class: "studio-backdrop-block",
+                          "data-testid": "studio-backdrop-inspector",
+                          div {
+                            class: "flex items-center justify-between gap-1",
+                            span { class: "studio-theme-group-label", "Gradient Backdrop" }
+                            span {
+                              class: "studio-kv-val",
+                              match active_backdrop {
+                                Some(Backdrop::Preset(p)) => p.label(),
+                                Some(Backdrop::Linear(_)) => "Custom",
+                                None => "None",
+                              }
+                            }
+                          }
+                          div {
+                            class: "studio-backdrop-grid",
+                            button {
+                              r#type: "button",
+                              class: "studio-backdrop-chip studio-backdrop-none",
+                              "data-testid": "studio-backdrop-none",
+                              "data-active": if active_backdrop.is_none() { "true" } else { "false" },
+                              title: "No gradient backdrop (uses transparent or theme canvas_bg)",
+                              onclick: move |_| {
+                                let _ = workspace.write().set_backdrop(None);
+                              },
+                              "None"
+                            }
+                            for bd in builtin_backdrops() {
+                              {
+                                let is_active = active_backdrop == Some(Backdrop::Preset(bd.preset));
+                                let bd_preset = bd.preset;
+                                rsx! {
+                                  button {
+                                    key: "{bd.id}",
+                                    r#type: "button",
+                                    class: "studio-backdrop-chip",
+                                    "data-testid": "studio-backdrop-{bd.id}",
+                                    "data-active": if is_active { "true" } else { "false" },
+                                    title: "{bd.label} gradient wallpaper",
+                                    onclick: move |_| {
+                                      let _ = workspace.write().set_backdrop(Some(Backdrop::Preset(bd_preset)));
+                                    },
+                                    span {
+                                      class: "studio-backdrop-swatch",
+                                      style: "background:{bd.css_gradient};",
+                                    }
+                                    span { class: "studio-backdrop-name", "{bd.label}" }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+
                         div {
                           class: "studio-kv",
                           span { class: "studio-kv-key", "Chrome" }
@@ -2018,6 +2140,12 @@ mod tests {
       assert!(html.contains(r#"data-testid="studio-copy-png-btn""#));
       assert!(html.contains(r#"data-testid="studio-theme-inspector""#));
       assert!(html.contains(r#"data-testid="studio-font-select""#));
+      assert!(html.contains(r#"data-testid="studio-theme-swatch-picker""#));
+      assert!(html.contains(r#"data-testid="studio-set-default-theme-btn""#));
+      assert!(html.contains(r#"data-testid="studio-theme-swatch-dracula""#));
+      assert!(html.contains(r#"data-testid="studio-theme-swatch-catppuccin-latte""#));
+      assert!(html.contains(r#"data-testid="studio-backdrop-inspector""#));
+      assert!(html.contains(r#"data-testid="studio-backdrop-sunset""#));
       assert!(html.contains(r#"data-testid="studio-canvas-inspector""#));
       assert!(html.contains(r#"data-testid="studio-svg-preview""#));
       assert!(html.contains(r#"data-studio-overlays="true""#));

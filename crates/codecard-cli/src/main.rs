@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use clap_complete::Shell;
 use codecard_core::animate::{bind_cues_to_document, build_storyboard, parse_srt, parse_tts_json};
-use codecard_core::config::UserConfig;
+use codecard_core::config::{UserConfig, apply_theme_policy};
 use codecard_core::diagnostics::{Diagnostic, DiagnosticCode, ValidationReport};
 use codecard_core::export::pdf::{
   PdfCoordOrigin, PdfOverlayPlacement, inspect_pdf_pages, overlay_document_on_pdf,
@@ -26,7 +26,7 @@ use codecard_core::export::pptx::{
   export_document_pptx, export_pptx_slides, inject_pptx_placeholders, render_document_slides,
   render_document_step_payload, scan_pptx_placeholders,
 };
-use codecard_core::ir::{Card, Document};
+use codecard_core::ir::{Card, Document, ThemePreset};
 use codecard_core::lint::{fix_document, validate_document};
 use codecard_core::render::{
   SvgTarget, render_document_pdf, render_document_step_png, render_document_step_svg,
@@ -35,6 +35,7 @@ use codecard_core::text::{
   CodeFontPolicy, DEFAULT_CODE_FONT_FAMILY, FontBundle, TextEngine, TextRenderMode,
   discover_system_monospace_fonts,
 };
+use codecard_core::theme::{ThemeCategory, builtin_backdrops, builtin_themes};
 use codecard_core::{IrFormat, detect_ir_format};
 use serde_json::json;
 
@@ -51,6 +52,10 @@ use crate::video::{VideoCommand, run_video};
   about = "Pure-Rust declarative code card and code animation engine"
 )]
 struct Cli {
+  /// Override the color theme preset (20 WCAG-AA presets, e.g. `dracula`, `nord`, `catppuccin-latte`).
+  #[arg(long, global = true)]
+  theme: Option<String>,
+
   /// Override the monospace code font family (e.g. `Monaco`, `Monaco Nerd Font`, `Fira Code`).
   #[arg(long, global = true)]
   font: Option<String>,
@@ -118,6 +123,11 @@ enum Command {
     #[command(subcommand)]
     action: Option<FontsCommand>,
   },
+  /// Lists all 20 built-in WCAG-AA themes & 10 backdrops, or persists your default theme (`~/.config/codecard/config.yaml`).
+  Themes {
+    #[command(subcommand)]
+    action: Option<ThemesCommand>,
+  },
   /// Generates a clean, 0-lint starter `.codecard.yaml` or `.codecard.json` file.
   Init {
     /// Card kind to scaffold.
@@ -129,9 +139,6 @@ enum Command {
     /// Optional canvas preset override (`auto`, `ppt-16x9`, `video-16x9`, `a4-print`, ...).
     #[arg(long)]
     preset: Option<String>,
-    /// Optional theme preset override (`tokyo-night`, `academic-print`, ...).
-    #[arg(long)]
-    theme: Option<String>,
     /// Serialization format (`yaml` or `json`).
     #[arg(long, value_enum, default_value_t = IrFormatArg::Yaml)]
     format: IrFormatArg,
@@ -174,9 +181,6 @@ enum Command {
     /// Raster scale factor for PNG / PPTX (default 2.0; use 3.0 for 300 DPI).
     #[arg(long, default_value_t = 2.0)]
     scale: f32,
-    /// Optional theme preset override without modifying the IR file.
-    #[arg(long)]
-    theme: Option<String>,
     /// Optional canvas preset override without modifying the IR file.
     #[arg(long)]
     preset: Option<String>,
@@ -385,6 +389,90 @@ enum FontsCommand {
     #[arg(long)]
     json: bool,
   },
+}
+
+#[derive(Debug, Subcommand)]
+enum ThemesCommand {
+  /// Lists all 20 built-in WCAG-AA themes (grouped dark/light) and 10 gradient backdrops.
+  List {
+    /// Show only dark themes.
+    #[arg(long, conflicts_with = "light")]
+    dark: bool,
+    /// Show only light/print themes.
+    #[arg(long, conflicts_with = "dark")]
+    light: bool,
+    /// Emit machine-readable JSON instead of a human-readable table.
+    #[arg(long)]
+    json: bool,
+  },
+  /// Saves your default theme preset (e.g. `codecard themes set dracula`) in `~/.config/codecard/config.yaml`.
+  Set {
+    /// Built-in theme preset ID (e.g. `tokyo-night`, `dracula`, `nord`, `catppuccin-latte`).
+    preset: String,
+    /// Emit machine-readable JSON output.
+    #[arg(long)]
+    json: bool,
+  },
+  /// Clears your custom default theme back to built-in `tokyo-night`.
+  Unset {
+    /// Emit machine-readable JSON output.
+    #[arg(long)]
+    json: bool,
+  },
+}
+
+/// Resolved 5-level theme policy shared across CLI commands and MCP:
+/// `--theme` > IR `theme.preset` > `CODECARD_THEME` > user config > `tokyo-night`.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct ThemePolicy {
+  pub cli: Option<ThemePreset>,
+  pub env: Option<ThemePreset>,
+  pub config: Option<ThemePreset>,
+}
+
+impl ThemePolicy {
+  pub(crate) fn resolve(cli_theme: Option<&str>) -> Result<Self, String> {
+    let cli = match cli_theme.map(str::trim).filter(|s| !s.is_empty()) {
+      Some(raw) => Some(parse_theme_preset(raw).ok_or_else(|| {
+        format!(
+          "unknown theme preset '{raw}'; run `codecard themes list` to see all {} built-in themes",
+          ThemePreset::ALL.len()
+        )
+      })?),
+      None => None,
+    };
+    let env = if cfg!(test) && std::env::var_os("CODECARD_THEME").is_none() {
+      None
+    } else {
+      UserConfig::env_theme()?
+    };
+    let cfg = load_effective_user_config()?;
+    Ok(Self {
+      cli,
+      env,
+      config: cfg.theme,
+    })
+  }
+
+  pub(crate) fn apply(self, doc: &mut Document, raw_source: &str) {
+    apply_theme_policy(doc, raw_source, self.cli, self.env, self.config);
+  }
+
+  pub(crate) fn default_for_generator(self) -> Option<ThemePreset> {
+    self.cli.or(self.env).or(self.config)
+  }
+
+  pub(crate) fn active_default(self) -> (&'static str, ThemePreset) {
+    if let Some(t) = self.cli {
+      ("cli-override", t)
+    } else if let Some(t) = self.env {
+      ("env-CODECARD_THEME", t)
+    } else if let Some(t) = self.config {
+      ("user-config", t)
+    } else {
+      ("built-in", ThemePreset::default())
+    }
+  }
 }
 
 fn load_effective_user_config() -> Result<UserConfig, String> {
@@ -636,6 +724,191 @@ fn run_fonts(
   }
 }
 
+fn run_themes(
+  action: Option<ThemesCommand>,
+  theme_override: Option<&str>,
+) -> Result<Option<String>, String> {
+  match action.unwrap_or(ThemesCommand::List {
+    dark: false,
+    light: false,
+    json: false,
+  }) {
+    ThemesCommand::List {
+      dark,
+      light,
+      json: as_json,
+    } => {
+      let policy = ThemePolicy::resolve(theme_override)?;
+      let user_cfg = load_effective_user_config()?;
+      let config_path = UserConfig::default_path().map(|p| p.display().to_string());
+      let (source, active) = policy.active_default();
+
+      let themes: Vec<_> = builtin_themes()
+        .into_iter()
+        .filter(|t| {
+          if dark {
+            t.category == ThemeCategory::Dark
+          } else if light {
+            t.category == ThemeCategory::Light
+          } else {
+            true
+          }
+        })
+        .collect();
+      let backdrops = builtin_backdrops();
+
+      if as_json {
+        let theme_rows: Vec<_> = themes
+          .iter()
+          .map(|t| {
+            json!({
+              "id": t.id,
+              "label": t.label,
+              "category": t.category,
+              "description": t.description,
+              "default": t.preset == active,
+              "swatch": {
+                "background": t.swatch.background.to_hex(),
+                "foreground": t.swatch.foreground.to_hex(),
+                "accent": t.swatch.accent.to_hex(),
+                "keyword": t.swatch.keyword.to_hex(),
+                "string": t.swatch.string.to_hex(),
+              }
+            })
+          })
+          .collect();
+        let backdrop_rows: Vec<_> = backdrops
+          .iter()
+          .map(|b| {
+            json!({
+              "id": b.id,
+              "label": b.label,
+              "css_gradient": b.css_gradient,
+              "start_color": b.start_color.to_hex(),
+              "end_color": b.end_color.to_hex(),
+            })
+          })
+          .collect();
+        let out = serde_json::to_string_pretty(&json!({
+          "ok": true,
+          "active_default": active.id(),
+          "source": source,
+          "config_path": config_path,
+          "config_theme": user_cfg.theme.map(ThemePreset::id),
+          "theme_count": themes.len(),
+          "themes": theme_rows,
+          "backdrop_count": backdrops.len(),
+          "backdrops": backdrop_rows,
+        }))
+        .map_err(|e| e.to_string())?;
+        return Ok(Some(out));
+      }
+
+      let mut lines = Vec::new();
+      lines.push(format!(
+        "Active default theme: {} ({}) [source: {source}]",
+        active.id(),
+        active.label()
+      ));
+      if let Some(ref cfg_path) = config_path {
+        lines.push(format!("User config: {cfg_path}"));
+      }
+
+      for (heading, cat) in [
+        ("Dark themes", ThemeCategory::Dark),
+        ("Light themes", ThemeCategory::Light),
+      ] {
+        let group: Vec<_> = themes.iter().filter(|t| t.category == cat).collect();
+        if group.is_empty() {
+          continue;
+        }
+        lines.push(String::new());
+        lines.push(format!("{heading} ({}):", group.len()));
+        for t in group {
+          let marker = if t.preset == active { "*" } else { " " };
+          lines.push(format!(
+            " {marker} {:<18} {:<18} bg={} accent={}  {}",
+            t.id,
+            t.label,
+            t.swatch.background.to_hex(),
+            t.swatch.accent.to_hex(),
+            t.description
+          ));
+        }
+      }
+
+      lines.push(String::new());
+      lines.push(format!(
+        "Gradient backdrops ({}): {}",
+        backdrops.len(),
+        backdrops
+          .iter()
+          .map(|b| b.id)
+          .collect::<Vec<_>>()
+          .join(", ")
+      ));
+      lines.push(String::new());
+      lines.push(
+        "Tip: run `codecard themes set dracula` to persist your default theme (precedence: --theme > IR theme.preset > CODECARD_THEME > config > tokyo-night)."
+          .to_owned(),
+      );
+      Ok(Some(lines.join("\n")))
+    }
+    ThemesCommand::Set {
+      preset,
+      json: as_json,
+    } => {
+      let parsed = parse_theme_preset(&preset).ok_or_else(|| {
+        format!(
+          "unknown theme preset '{preset}'; run `codecard themes list` to see all {} built-in themes",
+          ThemePreset::ALL.len()
+        )
+      })?;
+      let mut cfg = load_effective_user_config()?;
+      cfg.theme = Some(parsed);
+      let saved_path = cfg.save_default()?;
+      if as_json {
+        let out = serde_json::to_string_pretty(&json!({
+          "ok": true,
+          "theme": parsed.id(),
+          "label": parsed.label(),
+          "config_path": saved_path.display().to_string(),
+        }))
+        .map_err(|e| e.to_string())?;
+        Ok(Some(out))
+      } else {
+        Ok(Some(format!(
+          "default theme set to '{}' ({}) -> {}",
+          parsed.id(),
+          parsed.label(),
+          saved_path.display()
+        )))
+      }
+    }
+    ThemesCommand::Unset { json: as_json } => {
+      let mut cfg = load_effective_user_config()?;
+      cfg.theme = None;
+      let saved_path = cfg.save_default()?;
+      if as_json {
+        let out = serde_json::to_string_pretty(&json!({
+          "ok": true,
+          "theme": null,
+          "fallback": ThemePreset::default().id(),
+          "config_path": saved_path.display().to_string(),
+        }))
+        .map_err(|e| e.to_string())?;
+        Ok(Some(out))
+      } else {
+        Ok(Some(format!(
+          "cleared default theme (restored '{}') -> {}",
+          ThemePreset::default().id(),
+          saved_path.display()
+        )))
+      }
+    }
+  }
+}
+
 pub(crate) fn read_input(path: &Path) -> Result<String, String> {
   if path == Path::new("-") {
     let mut buf = String::new();
@@ -649,6 +922,7 @@ pub(crate) fn read_input(path: &Path) -> Result<String, String> {
 }
 
 fn run(cli: Cli) -> Result<Option<String>, String> {
+  let theme_override = cli.theme.as_deref();
   let font_override = cli.font.as_deref();
   let font_dirs = &cli.font_dirs;
   let font_files = &cli.font_files;
@@ -670,23 +944,18 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
       font_files,
       no_system_fonts,
     ),
+    Command::Themes { action } => run_themes(action, theme_override),
     Command::Init {
       kind,
       slug,
       preset,
-      theme,
       format,
       output,
     } => {
+      let policy = ThemePolicy::resolve(theme_override)?;
       let preset_val = match preset.as_deref() {
         Some(raw) => {
           Some(parse_canvas_preset(raw).ok_or_else(|| format!("unknown canvas preset '{raw}'"))?)
-        }
-        None => None,
-      };
-      let theme_val = match theme.as_deref() {
-        Some(raw) => {
-          Some(parse_theme_preset(raw).ok_or_else(|| format!("unknown theme preset '{raw}'"))?)
         }
         None => None,
       };
@@ -694,7 +963,7 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
         kind.into(),
         &slug,
         preset_val,
-        theme_val,
+        policy.default_for_generator(),
         font_override,
         format.into(),
       )?;
@@ -705,7 +974,10 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
         Ok(Some(content))
       }
     }
-    Command::FromFile(args) => run_from_file(args, font_override),
+    Command::FromFile(args) => {
+      let policy = ThemePolicy::resolve(theme_override)?;
+      run_from_file(args, font_override, policy.default_for_generator())
+    }
     Command::Validate {
       input,
       srt,
@@ -714,10 +986,14 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
       fix,
       json: as_json,
     } => {
+      let policy = ThemePolicy::resolve(theme_override)?;
       let raw = read_input(&input)?;
       let mut engine = build_text_engine(font_override, font_dirs, font_files, no_system_fonts)?;
       let mut doc = match Document::parse_with_diagnostics(&raw) {
-        Ok(d) => d,
+        Ok(mut d) => {
+          policy.apply(&mut d, &raw);
+          d
+        }
         Err(report) => {
           let rendered = if as_json {
             serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
@@ -773,20 +1049,20 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
       format,
       out,
       scale,
-      theme,
       preset,
       step,
       all_steps,
       strict,
       json: as_json,
     } => {
+      let policy = ThemePolicy::resolve(theme_override)?;
       let mut engine = build_text_engine(font_override, font_dirs, font_files, no_system_fonts)?;
       let summary = render_once(
         &input,
         &format,
         &out,
         scale,
-        theme.as_deref(),
+        policy,
         preset.as_deref(),
         step,
         all_steps,
@@ -814,20 +1090,24 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
       }
     }
     Command::Pptx { action } => {
+      let policy = ThemePolicy::resolve(theme_override)?;
       let mut engine = build_text_engine(font_override, font_dirs, font_files, no_system_fonts)?;
-      run_pptx(action, &mut engine)
+      run_pptx(action, policy, &mut engine)
     }
     Command::Pdf { action } => {
+      let policy = ThemePolicy::resolve(theme_override)?;
       let mut engine = build_text_engine(font_override, font_dirs, font_files, no_system_fonts)?;
-      run_pdf(action, &mut engine)
+      run_pdf(action, policy, &mut engine)
     }
     Command::Video { action } => {
+      let policy = ThemePolicy::resolve(theme_override)?;
       let mut engine = build_text_engine(font_override, font_dirs, font_files, no_system_fonts)?;
-      run_video(action, &mut engine)
+      run_video(action, policy, &mut engine)
     }
     Command::Md(args) => {
+      let policy = ThemePolicy::resolve(theme_override)?;
       let mut engine = build_text_engine(font_override, font_dirs, font_files, no_system_fonts)?;
-      run_md(args, &mut engine)
+      run_md(args, policy, &mut engine)
     }
     Command::Fmt {
       input,
@@ -875,6 +1155,7 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
       out,
       scale,
     } => {
+      let policy = ThemePolicy::resolve(theme_override)?;
       let mut engine = build_text_engine(font_override, font_dirs, font_files, no_system_fonts)?;
       let mut last_mtime = fs::metadata(&input).and_then(|m| m.modified()).ok();
       match render_once(
@@ -882,7 +1163,7 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
         &format,
         &out,
         scale,
-        None,
+        policy,
         None,
         0,
         false,
@@ -906,7 +1187,7 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
             &format,
             &out,
             scale,
-            None,
+            policy,
             None,
             0,
             false,
@@ -955,7 +1236,7 @@ fn render_once(
   format_csv: &str,
   out: &Path,
   scale: f32,
-  theme_override: Option<&str>,
+  theme_policy: ThemePolicy,
   preset_override: Option<&str>,
   step: usize,
   all_steps: bool,
@@ -966,10 +1247,7 @@ fn render_once(
   let raw = read_input(input)?;
   let mut doc = Document::parse_with_diagnostics(&raw).map_err(|r| format_report_human(&r))?;
 
-  if let Some(t) = theme_override {
-    doc.theme.preset =
-      parse_theme_preset(t).ok_or_else(|| format!("unknown theme preset '{t}'"))?;
-  }
+  theme_policy.apply(&mut doc, &raw);
   if let Some(p) = preset_override {
     doc.canvas.preset =
       parse_canvas_preset(p).ok_or_else(|| format!("unknown canvas preset '{p}'"))?;
@@ -1102,7 +1380,11 @@ fn resolve_cli_out_path(
   out.join(name)
 }
 
-fn run_pptx(action: PptxCommand, engine: &mut TextEngine) -> Result<Option<String>, String> {
+fn run_pptx(
+  action: PptxCommand,
+  theme_policy: ThemePolicy,
+  engine: &mut TextEngine,
+) -> Result<Option<String>, String> {
   match action {
     PptxCommand::Export {
       inputs,
@@ -1113,7 +1395,9 @@ fn run_pptx(action: PptxCommand, engine: &mut TextEngine) -> Result<Option<Strin
       let mut slides = Vec::new();
       for path in &inputs {
         let raw = read_input(path)?;
-        let doc = Document::parse_with_diagnostics(&raw).map_err(|r| format_report_human(&r))?;
+        let mut doc =
+          Document::parse_with_diagnostics(&raw).map_err(|r| format_report_human(&r))?;
+        theme_policy.apply(&mut doc, &raw);
         let doc_slides = render_document_slides(&doc, engine, scale).map_err(|e| e.to_string())?;
         slides.extend(doc_slides);
       }
@@ -1187,7 +1471,9 @@ fn run_pptx(action: PptxCommand, engine: &mut TextEngine) -> Result<Option<Strin
       let mut payloads = BTreeMap::new();
       for path in &cards {
         let raw = read_input(path)?;
-        let doc = Document::parse_with_diagnostics(&raw).map_err(|r| format_report_human(&r))?;
+        let mut doc =
+          Document::parse_with_diagnostics(&raw).map_err(|r| format_report_human(&r))?;
+        theme_policy.apply(&mut doc, &raw);
         let payload =
           render_document_step_payload(&doc, 0, engine, scale).map_err(|e| e.to_string())?;
         payloads.insert(doc.meta.slug, payload);
@@ -1218,7 +1504,11 @@ fn run_pptx(action: PptxCommand, engine: &mut TextEngine) -> Result<Option<Strin
   }
 }
 
-fn run_pdf(action: PdfCommand, engine: &mut TextEngine) -> Result<Option<String>, String> {
+fn run_pdf(
+  action: PdfCommand,
+  theme_policy: ThemePolicy,
+  engine: &mut TextEngine,
+) -> Result<Option<String>, String> {
   match action {
     PdfCommand::Info {
       input,
@@ -1264,7 +1554,8 @@ fn run_pdf(action: PdfCommand, engine: &mut TextEngine) -> Result<Option<String>
       let base_bytes =
         fs::read(&base_pdf).map_err(|e| format!("failed to read '{}': {e}", base_pdf.display()))?;
       let raw = read_input(&card)?;
-      let doc = Document::parse_with_diagnostics(&raw).map_err(|r| format_report_human(&r))?;
+      let mut doc = Document::parse_with_diagnostics(&raw).map_err(|r| format_report_human(&r))?;
+      theme_policy.apply(&mut doc, &raw);
       let placement = PdfOverlayPlacement {
         page,
         x_pt: x,
@@ -1638,5 +1929,67 @@ mod tests {
       );
       let _ = fs::remove_dir_all(&tmp);
     }
+  }
+
+  #[test]
+  fn cli_themes_list_and_global_theme_override_work() {
+    let list_cli =
+      Cli::try_parse_from(["codecard", "themes", "list", "--json"]).expect("parse themes list");
+    let list_out = run(list_cli).expect("run themes list").expect("output");
+    let parsed: serde_json::Value = serde_json::from_str(&list_out).expect("valid json");
+    assert_eq!(parsed["ok"], true);
+    assert_eq!(parsed["theme_count"], 20);
+    assert_eq!(parsed["backdrop_count"], 10);
+
+    let dark_cli = Cli::try_parse_from(["codecard", "themes", "list", "--dark", "--json"])
+      .expect("parse themes --dark");
+    let dark_out = run(dark_cli).expect("run themes --dark").expect("output");
+    let dark_json: serde_json::Value = serde_json::from_str(&dark_out).expect("valid json");
+    assert_eq!(dark_json["theme_count"], 13);
+
+    let light_cli = Cli::try_parse_from(["codecard", "themes", "list", "--light", "--json"])
+      .expect("parse themes --light");
+    let light_out = run(light_cli).expect("run themes --light").expect("output");
+    let light_json: serde_json::Value = serde_json::from_str(&light_out).expect("valid json");
+    assert_eq!(light_json["theme_count"], 7);
+
+    // Global `--theme` works both before and after subcommand!
+    let init_before = Cli::try_parse_from(["codecard", "--theme", "dracula", "init", "single"])
+      .expect("parse global --theme before init");
+    let yaml_before = run(init_before).expect("run init").expect("output");
+    assert!(yaml_before.contains("preset: dracula"));
+
+    let init_after = Cli::try_parse_from(["codecard", "init", "single", "--theme", "nord"])
+      .expect("parse global --theme after init");
+    let yaml_after = run(init_after).expect("run init").expect("output");
+    assert!(yaml_after.contains("preset: nord"));
+
+    // Verify rendering with `--theme catppuccin-latte` overrides an explicit `dracula` IR.
+    let tmp = std::env::temp_dir().join(format!("codecard-cli-themes-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("mkdir");
+    let ir_path = tmp.join("card.codecard.yaml");
+    fs::write(&ir_path, &yaml_before).expect("write ir");
+    let out_svg = tmp.join("latte.svg");
+    let render_cli = Cli::try_parse_from([
+      "codecard",
+      "render",
+      ir_path.to_str().expect("str"),
+      "--theme",
+      "catppuccin-latte",
+      "--format",
+      "svg",
+      "-o",
+      out_svg.to_str().expect("str"),
+      "--strict",
+    ])
+    .expect("parse render --theme");
+    run(render_cli).expect("render with theme override");
+    let svg = fs::read_to_string(&out_svg).expect("read svg");
+    assert!(
+      svg.contains("#eff1f5"),
+      "expected Catppuccin Latte card_bg #eff1f5 in SVG"
+    );
+    let _ = fs::remove_dir_all(&tmp);
   }
 }

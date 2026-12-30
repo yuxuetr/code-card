@@ -9,11 +9,18 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::ir::{Document, ThemePreset};
+use crate::parse_raw_value;
+
 /// Persistent user defaults loaded from `~/.config/codecard/config.yaml`
 /// (overrideable via `CODECARD_CONFIG`; disabled when `CODECARD_NO_CONFIG` is set).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UserConfig {
+  /// Default WCAG-AA color theme preset used when an IR document omits `theme.preset`
+  /// (for example `"tokyo-night"`, `"dracula"`, `"nord"`, `"catppuccin-latte"`).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub theme: Option<ThemePreset>,
   /// Default monospace code font family used when a document omits `theme.font_family`
   /// (for example `"Monaco"`, `"Monaco Nerd Font"`, `"Fira Code"`, or `"Maple Mono CN"`).
   #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -32,6 +39,7 @@ pub struct UserConfig {
 impl Default for UserConfig {
   fn default() -> Self {
     Self {
+      theme: None,
       font_family: None,
       font_dirs: Vec::new(),
       font_files: Vec::new(),
@@ -115,6 +123,25 @@ impl UserConfig {
     Ok(path)
   }
 
+  /// Reads optional `CODECARD_THEME` environment variable default.
+  ///
+  /// Returns `Err` when set to an unrecognized theme preset ID so typos fail fast.
+  pub fn env_theme() -> Result<Option<ThemePreset>, String> {
+    let Ok(raw) = std::env::var("CODECARD_THEME") else {
+      return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+      return Ok(None);
+    }
+    ThemePreset::parse(trimmed).map(Some).ok_or_else(|| {
+      format!(
+        "unknown CODECARD_THEME preset '{trimmed}'; run `codecard themes list` to see all {} built-in themes",
+        ThemePreset::ALL.len()
+      )
+    })
+  }
+
   /// Reads optional `CODECARD_FONT` environment variable override.
   #[must_use]
   pub fn env_font_family() -> Option<String> {
@@ -137,6 +164,40 @@ impl UserConfig {
   }
 }
 
+/// Returns `true` when raw YAML/JSON IR text explicitly specifies a non-null `theme.preset`.
+#[must_use]
+pub fn raw_ir_specifies_theme_preset(raw_source: &str) -> bool {
+  parse_raw_value(raw_source)
+    .ok()
+    .and_then(|v| v.get("theme").and_then(|t| t.get("preset")).cloned())
+    .is_some_and(|v| !v.is_null())
+}
+
+/// Applies the canonical 5-level theme precedence to a parsed [`Document`]:
+///
+/// 1. Explicit CLI/API `--theme` override
+/// 2. Explicit IR `theme.preset` in `raw_source`
+/// 3. `CODECARD_THEME` environment variable
+/// 4. Persistent user config `theme` (`~/.config/codecard/config.yaml`)
+/// 5. Built-in default (`tokyo-night`)
+pub fn apply_theme_policy(
+  doc: &mut Document,
+  raw_source: &str,
+  cli_theme: Option<ThemePreset>,
+  env_theme: Option<ThemePreset>,
+  config_theme: Option<ThemePreset>,
+) {
+  if let Some(forced) = cli_theme {
+    doc.theme.preset = forced;
+  } else if !raw_ir_specifies_theme_preset(raw_source) {
+    if let Some(env_t) = env_theme {
+      doc.theme.preset = env_t;
+    } else if let Some(cfg_t) = config_theme {
+      doc.theme.preset = cfg_t;
+    }
+  }
+}
+
 const fn default_true() -> bool {
   true
 }
@@ -152,6 +213,7 @@ mod tests {
       std::process::id()
     ));
     let cfg = UserConfig {
+      theme: Some(ThemePreset::Dracula),
       font_family: Some("Monaco".to_owned()),
       font_dirs: vec![PathBuf::from("/Library/Fonts")],
       font_files: vec![PathBuf::from("/System/Library/Fonts/Monaco.ttf")],
@@ -161,5 +223,79 @@ mod tests {
     let loaded = UserConfig::load_from_path(&tmp).expect("load config");
     let _ = fs::remove_file(&tmp);
     assert_eq!(loaded, cfg);
+  }
+
+  #[test]
+  fn theme_policy_enforces_five_level_precedence() {
+    let ir_omits_theme = r#"version: "0.1"
+meta:
+  title: "Implicit Theme"
+card:
+  kind: "single"
+  language: "rust"
+  code: "fn main() {}"
+"#;
+    let ir_explicit_tokyo = r#"version: "0.1"
+meta:
+  title: "Explicit Tokyo Night"
+theme:
+  preset: "tokyo-night"
+card:
+  kind: "single"
+  language: "rust"
+  code: "fn main() {}"
+"#;
+
+    assert!(!raw_ir_specifies_theme_preset(ir_omits_theme));
+    assert!(raw_ir_specifies_theme_preset(ir_explicit_tokyo));
+
+    // Level 1: --theme overrides explicit IR, env, and user config.
+    let mut doc = Document::parse(ir_explicit_tokyo).expect("parse");
+    apply_theme_policy(
+      &mut doc,
+      ir_explicit_tokyo,
+      Some(ThemePreset::Dracula),
+      Some(ThemePreset::Nord),
+      Some(ThemePreset::MonokaiPro),
+    );
+    assert_eq!(doc.theme.preset, ThemePreset::Dracula);
+
+    // Level 2: explicit IR theme.preset (even `tokyo-night`) beats env and user config.
+    let mut doc = Document::parse(ir_explicit_tokyo).expect("parse");
+    apply_theme_policy(
+      &mut doc,
+      ir_explicit_tokyo,
+      None,
+      Some(ThemePreset::Nord),
+      Some(ThemePreset::MonokaiPro),
+    );
+    assert_eq!(doc.theme.preset, ThemePreset::TokyoNight);
+
+    // Level 3: CODECARD_THEME beats user config when IR omits theme.preset.
+    let mut doc = Document::parse(ir_omits_theme).expect("parse");
+    apply_theme_policy(
+      &mut doc,
+      ir_omits_theme,
+      None,
+      Some(ThemePreset::Nord),
+      Some(ThemePreset::MonokaiPro),
+    );
+    assert_eq!(doc.theme.preset, ThemePreset::Nord);
+
+    // Level 4: user config beats built-in default when IR & env omit theme.
+    let mut doc = Document::parse(ir_omits_theme).expect("parse");
+    apply_theme_policy(
+      &mut doc,
+      ir_omits_theme,
+      None,
+      None,
+      Some(ThemePreset::MonokaiPro),
+    );
+    assert_eq!(doc.theme.preset, ThemePreset::MonokaiPro);
+
+    // Level 5: built-in fallback is tokyo-night.
+    let mut doc = Document::parse(ir_omits_theme).expect("parse");
+    apply_theme_policy(&mut doc, ir_omits_theme, None, None, None);
+    assert_eq!(doc.theme.preset, ThemePreset::TokyoNight);
   }
 }

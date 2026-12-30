@@ -19,7 +19,7 @@ use codecard_core::ir::{
 use serde_json::json;
 
 use crate::IrFormatArg;
-use crate::mcp::{parse_canvas_preset, parse_theme_preset, write_file_creating_parents};
+use crate::mcp::{parse_canvas_preset, write_file_creating_parents};
 
 #[derive(Debug, Clone, Copy, Default, ValueEnum)]
 pub enum FocusModeArg {
@@ -75,9 +75,6 @@ pub struct FromFileArgs {
   /// Canvas preset (`auto`, `ppt-16x9`, `video-16x9`, `a4-print`, ...).
   #[arg(long)]
   pub preset: Option<String>,
-  /// Theme preset (20 WCAG-AA presets, e.g. `tokyo-night`, `dracula`, `nord`, `github-light`, `academic-print`).
-  #[arg(long)]
-  pub theme: Option<String>,
   /// Preserve original leading indentation instead of stripping common indent.
   #[arg(long)]
   pub no_dedent: bool,
@@ -115,16 +112,11 @@ pub struct ExtractOptions {
 pub fn run_from_file(
   args: FromFileArgs,
   font_override: Option<&str>,
+  theme: Option<ThemePreset>,
 ) -> Result<Option<String>, String> {
   let preset = match args.preset.as_deref() {
     Some(raw) => {
       Some(parse_canvas_preset(raw).ok_or_else(|| format!("unknown canvas preset '{raw}'"))?)
-    }
-    None => None,
-  };
-  let theme = match args.theme.as_deref() {
-    Some(raw) => {
-      Some(parse_theme_preset(raw).ok_or_else(|| format!("unknown theme preset '{raw}'"))?)
     }
     None => None,
   };

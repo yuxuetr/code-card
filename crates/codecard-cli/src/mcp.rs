@@ -25,7 +25,7 @@ use codecard_core::export::pptx::{
   export_document_pptx, export_pptx_slides, inject_pptx_placeholders, render_document_slides,
   render_document_step_payload, scan_pptx_placeholders,
 };
-use codecard_core::ir::{BackdropPreset, CanvasPreset, Document, ThemePreset};
+use codecard_core::ir::{Backdrop, BackdropPreset, CanvasPreset, Document, ThemePreset};
 use codecard_core::lint::{fix_document, validate_document};
 use codecard_core::render::export::render_svg_to_pixmap_with_fontdb;
 use codecard_core::render::{
@@ -38,7 +38,7 @@ use serde_json::{Value, json};
 
 use crate::from_file::{ExtractOptions, extract_document};
 use crate::load_and_bind_external_timeline;
-use crate::templates::{StarterKind, starter_content};
+use crate::templates::StarterKind;
 use crate::video::{OverlayPosition, VideoFormat, composite_overlay, render_video_source};
 
 const SERVER_NAME: &str = "codecard";
@@ -205,10 +205,11 @@ fn dispatch_request(
 
 fn tool_definitions() -> Value {
   let theme_ids: Vec<&'static str> = ThemePreset::ALL.iter().map(|p| p.id()).collect();
+  let backdrop_ids: Vec<&'static str> = BackdropPreset::ALL.iter().map(|p| p.id()).collect();
   json!([
     {
       "name": "codecard_schema",
-      "description": "Returns the CodeCard IR v0.1 JSON Schema plus available presets, themes, focus modes, and diagnostic codes.",
+      "description": "Returns the CodeCard IR v0.1 JSON Schema plus available presets, themes, backdrops, focus modes, and diagnostic codes.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -229,6 +230,7 @@ fn tool_definitions() -> Value {
           "slug": { "type": "string" },
           "preset": { "type": "string", "enum": ["auto", "ppt-16x9", "ppt-half", "video-16x9", "video-9x16", "square", "a4-print"] },
           "theme": { "type": "string", "enum": theme_ids },
+          "backdrop": { "type": "string", "enum": backdrop_ids, "description": "Optional built-in pure-vector gradient wallpaper preset." },
           "font_family": { "type": "string", "description": "Optional custom monospace code font family (e.g. `Monaco`, `Monaco Nerd Font`, `Fira Code`)." },
           "format": { "type": "string", "enum": ["yaml", "json"] },
           "out_path": { "type": "string", "description": "Optional local path to write the starter file." }
@@ -269,6 +271,8 @@ fn tool_definitions() -> Value {
           "out_path": { "type": "string", "description": "Exact output file path when rendering a single format." },
           "scale": { "type": "number", "description": "PNG/PPTX raster scale factor (default 2.0)." },
           "step": { "type": "integer", "description": "0-based sequence step index (default 0)." },
+          "theme": { "type": "string", "enum": theme_ids, "description": "Optional theme preset override without modifying the IR source." },
+          "backdrop": { "type": "string", "enum": backdrop_ids, "description": "Optional built-in pure-vector gradient backdrop override." },
           "font_family": { "type": "string", "description": "Optional custom code font family override (e.g. `Monaco`)." },
           "include_svg": { "type": "boolean", "description": "Return SVG text inline when true." },
           "include_png_preview": { "type": "boolean", "description": "Attach rendered PNG as an MCP multimodal image block for visual QA." }
@@ -323,6 +327,8 @@ fn tool_definitions() -> Value {
           "scale": { "type": "number", "description": "Scale multiplier (default 1.0)." },
           "srt_path": { "type": "string", "description": "Optional `.srt` subtitle file to align `sequence` steps." },
           "tts_json_path": { "type": "string", "description": "Optional TTS/ASR word or segment timestamp JSON." },
+          "theme": { "type": "string", "enum": theme_ids, "description": "Optional theme preset override." },
+          "backdrop": { "type": "string", "enum": backdrop_ids, "description": "Optional built-in gradient backdrop override." },
           "strict": { "type": "boolean", "description": "Fail render if any lint warning exists." },
           "include_keyframe_preview": { "type": "boolean", "description": "Attach a mid-transition multimodal PNG preview frame for visual QA." },
           "preview_ms": { "type": "integer", "description": "Optional timestamp (ms) for keyframe preview (defaults to first transition midpoint)." },
@@ -349,7 +355,8 @@ fn tool_definitions() -> Value {
           "max_steps": { "type": "integer", "description": "Max commits for `sequence` extraction (default 6)." },
           "focus": { "type": "array", "items": { "type": "string" }, "description": "Optional substrings to highlight as focus items." },
           "preset": { "type": "string", "description": "Optional canvas preset (`ppt-16x9`, `video-16x9`, `a4-print`, ...)." },
-          "theme": { "type": "string", "description": "Optional theme preset (`tokyo-night`, `academic-print`, ...)." },
+          "theme": { "type": "string", "enum": theme_ids, "description": "Optional theme preset (`tokyo-night`, `dracula`, `nord`, `academic-print`, ...)." },
+          "backdrop": { "type": "string", "enum": backdrop_ids, "description": "Optional built-in pure-vector gradient backdrop preset." },
           "font_family": { "type": "string", "description": "Optional custom code font family (e.g. `Monaco`)." },
           "format": { "type": "string", "enum": ["yaml", "json"], "description": "Output IR format (default `yaml`)." },
           "out_path": { "type": "string", "description": "Optional output file path to write the extracted IR." }
@@ -430,17 +437,37 @@ fn tool_init(args: &Value) -> Value {
     .get("preset")
     .and_then(Value::as_str)
     .and_then(parse_canvas_preset);
-  let theme = args
-    .get("theme")
-    .and_then(Value::as_str)
-    .and_then(parse_theme_preset);
+  let theme_arg = args.get("theme").and_then(Value::as_str);
+  let theme_policy = match crate::ThemePolicy::resolve(theme_arg) {
+    Ok(p) => p,
+    Err(e) => return tool_err(e),
+  };
+  let backdrop = match args.get("backdrop").and_then(Value::as_str) {
+    Some(raw) => match BackdropPreset::parse(raw) {
+      Some(bp) => Some(Backdrop::Preset(bp)),
+      None => return tool_err(format!("unknown backdrop preset '{raw}'")),
+    },
+    None => None,
+  };
   let font_family = args.get("font_family").and_then(Value::as_str);
   let fmt = match args.get("format").and_then(Value::as_str).unwrap_or("yaml") {
     "json" => IrFormat::Json,
     _ => IrFormat::Yaml,
   };
 
-  let content = match starter_content(kind, slug, preset, theme, font_family, fmt) {
+  let mut doc =
+    crate::templates::starter_document(kind, slug, preset, theme_policy.default_for_generator());
+  if let Some(font) = font_family.map(str::trim).filter(|s| !s.is_empty()) {
+    doc.theme.font_family = Some(font.to_owned());
+  }
+  if let Some(bd) = backdrop {
+    doc.canvas.backdrop = Some(bd);
+  }
+  let content = match fmt {
+    IrFormat::Yaml => doc.to_yaml().map_err(|e| e.to_string()),
+    IrFormat::Json => doc.to_json_pretty().map_err(|e| e.to_string()),
+  };
+  let content = match content {
     Ok(c) => c,
     Err(e) => return tool_err(e),
   };
@@ -470,6 +497,17 @@ fn tool_from_file(args: &Value) -> Value {
         .collect()
     })
     .unwrap_or_default();
+  let theme_policy = match crate::ThemePolicy::resolve(args.get("theme").and_then(Value::as_str)) {
+    Ok(p) => p,
+    Err(e) => return tool_err(e),
+  };
+  let backdrop = match args.get("backdrop").and_then(Value::as_str) {
+    Some(raw) => match BackdropPreset::parse(raw) {
+      Some(bp) => Some(Backdrop::Preset(bp)),
+      None => return tool_err(format!("unknown backdrop preset '{raw}'")),
+    },
+    None => None,
+  };
   let opts = ExtractOptions {
     file: PathBuf::from(file_str),
     lines: args
@@ -506,20 +544,20 @@ fn tool_from_file(args: &Value) -> Value {
       .get("preset")
       .and_then(Value::as_str)
       .and_then(parse_canvas_preset),
-    theme: args
-      .get("theme")
-      .and_then(Value::as_str)
-      .and_then(parse_theme_preset),
+    theme: theme_policy.default_for_generator(),
     font_family: args
       .get("font_family")
       .and_then(Value::as_str)
       .map(ToOwned::to_owned),
     dedent: true,
   };
-  let doc = match extract_document(&opts) {
+  let mut doc = match extract_document(&opts) {
     Ok(d) => d,
     Err(e) => return tool_err(e),
   };
+  if let Some(bd) = backdrop {
+    doc.canvas.backdrop = Some(bd);
+  }
   let fmt = match args.get("format").and_then(Value::as_str).unwrap_or("yaml") {
     "json" => IrFormat::Json,
     _ => IrFormat::Yaml,
@@ -646,6 +684,17 @@ fn tool_render(engine: &mut TextEngine, args: &Value) -> Value {
       }));
     }
   };
+  let theme_policy = match crate::ThemePolicy::resolve(args.get("theme").and_then(Value::as_str)) {
+    Ok(p) => p,
+    Err(e) => return tool_err(e),
+  };
+  theme_policy.apply(&mut doc, &source);
+  if let Some(bd_str) = args.get("backdrop").and_then(Value::as_str) {
+    match BackdropPreset::parse(bd_str) {
+      Some(bp) => doc.canvas.backdrop = Some(Backdrop::Preset(bp)),
+      None => return tool_err(format!("unknown backdrop preset '{bd_str}'")),
+    }
+  }
   if let Some(font) = args
     .get("font_family")
     .and_then(Value::as_str)
@@ -1027,6 +1076,18 @@ fn tool_video(engine: &mut TextEngine, args: &Value) -> Value {
         .get("tts_json_path")
         .and_then(Value::as_str)
         .map(PathBuf::from);
+      let theme_policy =
+        match crate::ThemePolicy::resolve(args.get("theme").and_then(Value::as_str)) {
+          Ok(p) => p,
+          Err(e) => return tool_err(e),
+        };
+      let backdrop = match args.get("backdrop").and_then(Value::as_str) {
+        Some(raw) => match BackdropPreset::parse(raw) {
+          Some(bp) => Some(Backdrop::Preset(bp)),
+          None => return tool_err(format!("unknown backdrop preset '{raw}'")),
+        },
+        None => None,
+      };
       let strict = args.get("strict").and_then(Value::as_bool).unwrap_or(false);
       let include_preview = args
         .get("include_keyframe_preview")
@@ -1044,6 +1105,8 @@ fn tool_video(engine: &mut TextEngine, args: &Value) -> Value {
         tts_json_path.as_deref(),
         DEFAULT_FRAME_BATCH_SIZE,
         strict,
+        theme_policy,
+        backdrop.clone(),
         engine,
       ) {
         Ok(val) => val,
@@ -1061,6 +1124,8 @@ fn tool_video(engine: &mut TextEngine, args: &Value) -> Value {
           srt_path.as_deref(),
           tts_json_path.as_deref(),
           preview_ms_arg,
+          theme_policy,
+          backdrop,
           engine,
         )
       {
@@ -1125,9 +1190,15 @@ fn render_video_preview_png(
   srt_path: Option<&Path>,
   tts_json_path: Option<&Path>,
   preview_ms: Option<u64>,
+  theme_policy: crate::ThemePolicy,
+  backdrop: Option<Backdrop>,
   engine: &mut TextEngine,
 ) -> Result<Vec<u8>, String> {
-  let doc = Document::parse(source).map_err(|e| e.to_string())?;
+  let mut doc = Document::parse(source).map_err(|e| e.to_string())?;
+  theme_policy.apply(&mut doc, source);
+  if let Some(bd) = backdrop {
+    doc.canvas.backdrop = Some(bd);
+  }
   let mut sb =
     build_storyboard(&doc, engine, TextRenderMode::UsvgExact).map_err(|e| e.to_string())?;
   if srt_path.is_some() || tts_json_path.is_some() {

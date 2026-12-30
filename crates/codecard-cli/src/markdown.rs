@@ -96,7 +96,11 @@ struct BlockOutcome {
 }
 
 /// Runs `codecard md` in either `--write` or `--check` mode.
-pub fn run_md(args: MdArgs, engine: &mut TextEngine) -> Result<Option<String>, String> {
+pub fn run_md(
+  args: MdArgs,
+  theme_policy: crate::ThemePolicy,
+  engine: &mut TextEngine,
+) -> Result<Option<String>, String> {
   if !args.write && !args.check {
     return Err(
       "specify either `--write` (render & update) or `--check` (CI freshness gate)".to_owned(),
@@ -131,7 +135,10 @@ pub fn run_md(args: MdArgs, engine: &mut TextEngine) -> Result<Option<String>, S
 
     for (block_idx, block) in blocks.iter().enumerate() {
       let doc = match Document::parse_with_diagnostics(&block.body) {
-        Ok(doc) => doc,
+        Ok(mut doc) => {
+          theme_policy.apply(&mut doc, &block.body);
+          doc
+        }
         Err(report) => {
           stale_or_errors += 1;
           outcomes.push(BlockOutcome {
@@ -628,6 +635,7 @@ Next slide section.
         strict: true,
         json: true,
       },
+      crate::ThemePolicy::default(),
       &mut engine,
     );
     assert!(pre_check.is_err(), "check before write must fail");
@@ -645,6 +653,7 @@ Next slide section.
         strict: true,
         json: true,
       },
+      crate::ThemePolicy::default(),
       &mut engine,
     )
     .expect("first write succeeds")
@@ -672,6 +681,7 @@ Next slide section.
         strict: true,
         json: true,
       },
+      crate::ThemePolicy::default(),
       &mut engine,
     )
     .expect("second write succeeds")
@@ -694,6 +704,7 @@ Next slide section.
         strict: true,
         json: true,
       },
+      crate::ThemePolicy::default(),
       &mut engine,
     );
     assert!(check_ok.is_ok(), "check after write must pass");
@@ -712,6 +723,7 @@ Next slide section.
         strict: true,
         json: true,
       },
+      crate::ThemePolicy::default(),
       &mut engine,
     );
     assert!(check_stale.is_err(), "tampered asset must fail --check");
