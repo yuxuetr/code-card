@@ -977,68 +977,75 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
           div {
             class: "studio-file-chip",
             "data-testid": "studio-file-chip",
+            title: "{file_path_str}",
             if is_dirty {
               span { class: "studio-dirty-dot", title: "Unsaved changes" }
             }
-            span { "{display_name}" }
+            span { class: "studio-file-name", "{display_name}" }
           }
           if watcher_active() {
             Badge {
               variant: BadgeVariant::Secondary,
               size: BadgeSize::Sm,
-              "Live Watch"
+              "Live"
             }
           }
         }
 
         div {
           class: "studio-topbar-center",
-          NativeSelect {
-            size: NativeSelectSize::Sm,
-            "data-testid": "studio-new-card-select",
-            "aria-label": "Create a new blank card",
-            on_value_change: move |val: String| {
-              if let Some(kind) = NewCardKind::from_id(&val) {
-                request_switch_action(PendingDiscardAction::NewCard(kind));
-              }
-            },
-            NativeSelectOption {
-              value: "__new".to_owned(),
-              selected: true,
-              disabled: true,
-              "+ New"
-            }
-            for kind in NewCardKind::ALL {
+          div {
+            class: "studio-topbar-select-new",
+            NativeSelect {
+              size: NativeSelectSize::Sm,
+              "data-testid": "studio-new-card-select",
+              "aria-label": "Create a new blank card",
+              on_value_change: move |val: String| {
+                if let Some(kind) = NewCardKind::from_id(&val) {
+                  request_switch_action(PendingDiscardAction::NewCard(kind));
+                }
+              },
               NativeSelectOption {
-                key: "{kind.id()}",
-                value: kind.id().to_owned(),
-                "{kind.label()}"
+                value: "__new".to_owned(),
+                selected: true,
+                disabled: true,
+                "+ New"
+              }
+              for kind in NewCardKind::ALL {
+                NativeSelectOption {
+                  key: "{kind.id()}",
+                  value: kind.id().to_owned(),
+                  "{kind.label()}"
+                }
               }
             }
           }
 
-          NativeSelect {
-            size: NativeSelectSize::Sm,
-            "aria-label": "Select built-in sample",
-            on_value_change: move |val: String| {
-              if let Some(sample) = BuiltInSample::from_id(&val) {
-                request_switch_action(PendingDiscardAction::LoadSample(sample));
+          div {
+            class: "studio-topbar-select-sample",
+            NativeSelect {
+              size: NativeSelectSize::Sm,
+              "aria-label": "Select built-in sample",
+              on_value_change: move |val: String| {
+                if let Some(sample) = BuiltInSample::from_id(&val) {
+                  request_switch_action(PendingDiscardAction::LoadSample(sample));
+                }
+              },
+              if active_sample.is_none() {
+                NativeSelectOption {
+                  value: "__file".to_owned(),
+                  selected: true,
+                  disabled: true,
+                  "{display_name}"
+                }
               }
-            },
-            if active_sample.is_none() {
-              NativeSelectOption {
-                value: "__file".to_owned(),
-                selected: true,
-                disabled: true,
-                "{display_name}"
-              }
-            }
-            for sample in BuiltInSample::ALL {
-              NativeSelectOption {
-                key: "{sample.id()}",
-                value: sample.id().to_owned(),
-                selected: active_sample == Some(sample),
-                "{sample.label()}"
+              for sample in BuiltInSample::ALL {
+                NativeSelectOption {
+                  key: "{sample.id()}",
+                  value: sample.id().to_owned(),
+                  selected: active_sample == Some(sample),
+                  "{sample.label()}"
+                }
               }
             }
           }
@@ -1054,30 +1061,33 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
           }
 
           if !recent_files().is_empty() {
-            NativeSelect {
-              size: NativeSelectSize::Sm,
-              "data-testid": "studio-recent-select",
-              "aria-label": "Open recent CodeCard file",
-              on_value_change: move |val: String| {
-                if !val.is_empty() && val != "__recent" {
-                  request_switch_action(PendingDiscardAction::OpenPath(PathBuf::from(val)));
+            div {
+              class: "studio-topbar-select-recent",
+              NativeSelect {
+                size: NativeSelectSize::Sm,
+                "data-testid": "studio-recent-select",
+                "aria-label": "Open recent CodeCard file",
+                on_value_change: move |val: String| {
+                  if !val.is_empty() && val != "__recent" {
+                    request_switch_action(PendingDiscardAction::OpenPath(PathBuf::from(val)));
+                  }
+                },
+                NativeSelectOption {
+                  value: "__recent".to_owned(),
+                  selected: true,
+                  disabled: true,
+                  "Recent"
                 }
-              },
-              NativeSelectOption {
-                value: "__recent".to_owned(),
-                selected: true,
-                disabled: true,
-                "Recent"
-              }
-              for path in recent_files() {
-                {
-                  let full = path.display().to_string();
-                  let label = short_path_label(&path);
-                  rsx! {
-                    NativeSelectOption {
-                      key: "recent-{full}",
-                      value: full,
-                      "{label}"
+                for path in recent_files() {
+                  {
+                    let full = path.display().to_string();
+                    let label = short_path_label(&path);
+                    rsx! {
+                      NativeSelectOption {
+                        key: "recent-{full}",
+                        value: full,
+                        "{label}"
+                      }
                     }
                   }
                 }
@@ -1131,11 +1141,14 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
             "Save As"
           }
 
-          Button {
-            variant: ButtonVariant::Ghost,
-            size: ButtonSize::Xs,
+          span { class: "studio-topbar-sep", "aria-hidden": "true" }
+
+          button {
+            r#type: "button",
+            class: "studio-icon-btn",
             disabled: !can_undo,
-            title: undo_label.as_deref().unwrap_or("Nothing to undo"),
+            "aria-label": "Undo",
+            title: undo_label.as_deref().unwrap_or("Nothing to undo (Cmd/Ctrl Z)"),
             onclick: move |_| {
               match workspace.write().undo() {
                 Ok(Some(label)) => push_notice("Undo", label, NoticeLevel::Info),
@@ -1143,14 +1156,27 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                 Err(err) => push_notice("Undo Failed", err, NoticeLevel::Error),
               }
             },
-            "Undo"
+            svg {
+              width: "14",
+              height: "14",
+              view_box: "0 0 24 24",
+              fill: "none",
+              stroke: "currentColor",
+              stroke_width: "2",
+              stroke_linecap: "round",
+              stroke_linejoin: "round",
+              "aria-hidden": "true",
+              path { d: "M9 14 4 9l5-5" }
+              path { d: "M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" }
+            }
           }
 
-          Button {
-            variant: ButtonVariant::Ghost,
-            size: ButtonSize::Xs,
+          button {
+            r#type: "button",
+            class: "studio-icon-btn",
             disabled: !can_redo,
-            title: redo_label.as_deref().unwrap_or("Nothing to redo"),
+            "aria-label": "Redo",
+            title: redo_label.as_deref().unwrap_or("Nothing to redo (Cmd/Ctrl Shift Z)"),
             onclick: move |_| {
               match workspace.write().redo() {
                 Ok(Some(label)) => push_notice("Redo", label, NoticeLevel::Info),
@@ -1158,7 +1184,19 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                 Err(err) => push_notice("Redo Failed", err, NoticeLevel::Error),
               }
             },
-            "Redo"
+            svg {
+              width: "14",
+              height: "14",
+              view_box: "0 0 24 24",
+              fill: "none",
+              stroke: "currentColor",
+              stroke_width: "2",
+              stroke_linecap: "round",
+              stroke_linejoin: "round",
+              "aria-hidden": "true",
+              path { d: "m15 14 5-5-5-5" }
+              path { d: "M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13" }
+            }
           }
         }
 
@@ -1168,6 +1206,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
             variant: ButtonVariant::Primary,
             size: ButtonSize::Xs,
             "data-testid": "studio-copy-png-btn",
+            title: "Copy 2× transparent PNG to clipboard",
             onclick: move |_| {
               let res = workspace
                 .write()
@@ -1184,23 +1223,97 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
             },
             "Copy PNG"
           }
-          Button {
-            variant: ButtonVariant::Ghost,
-            size: ButtonSize::Xs,
+
+          span { class: "studio-topbar-sep", "aria-hidden": "true" }
+
+          button {
+            r#type: "button",
+            class: "studio-icon-btn",
+            "data-active": if !left_collapsed() { "true" } else { "false" },
+            "data-testid": "studio-toggle-left-btn",
+            "aria-label": if left_collapsed() { "Show Editor" } else { "Hide Editor" },
+            title: if left_collapsed() { "Show Editor" } else { "Hide Editor" },
             onclick: move |_| left_collapsed.set(!left_collapsed()),
-            if left_collapsed() { "Show Editor" } else { "Hide Editor" }
+            svg {
+              width: "15",
+              height: "15",
+              view_box: "0 0 24 24",
+              fill: "none",
+              stroke: "currentColor",
+              stroke_width: "1.85",
+              stroke_linecap: "round",
+              stroke_linejoin: "round",
+              "aria-hidden": "true",
+              rect { width: "18", height: "18", x: "3", y: "3", rx: "2" }
+              path { d: "M9 3v18" }
+            }
           }
-          Button {
-            variant: ButtonVariant::Ghost,
-            size: ButtonSize::Xs,
+
+          button {
+            r#type: "button",
+            class: "studio-icon-btn",
+            "data-active": if !right_collapsed() { "true" } else { "false" },
+            "data-testid": "studio-toggle-right-btn",
+            "aria-label": if right_collapsed() { "Show Panel" } else { "Hide Panel" },
+            title: if right_collapsed() { "Show Panel" } else { "Hide Panel" },
             onclick: move |_| right_collapsed.set(!right_collapsed()),
-            if right_collapsed() { "Show Panel" } else { "Hide Panel" }
+            svg {
+              width: "15",
+              height: "15",
+              view_box: "0 0 24 24",
+              fill: "none",
+              stroke: "currentColor",
+              stroke_width: "1.85",
+              stroke_linecap: "round",
+              stroke_linejoin: "round",
+              "aria-hidden": "true",
+              rect { width: "18", height: "18", x: "3", y: "3", rx: "2" }
+              path { d: "M15 3v18" }
+            }
           }
-          Button {
-            variant: ButtonVariant::Outline,
-            size: ButtonSize::Xs,
+
+          button {
+            r#type: "button",
+            class: "studio-icon-btn",
+            "data-testid": "studio-toggle-chrome-btn",
+            "aria-label": if dark_chrome() { "Switch to Light UI" } else { "Switch to Dark UI" },
+            title: if dark_chrome() { "Switch to Light UI" } else { "Switch to Dark UI" },
             onclick: move |_| dark_chrome.set(!dark_chrome()),
-            if dark_chrome() { "Light UI" } else { "Dark UI" }
+            if dark_chrome() {
+              svg {
+                width: "15",
+                height: "15",
+                view_box: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                stroke_width: "1.85",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+                "aria-hidden": "true",
+                circle { cx: "12", cy: "12", r: "4" }
+                path { d: "M12 2v2" }
+                path { d: "M12 20v2" }
+                path { d: "m4.93 4.93 1.41 1.41" }
+                path { d: "m17.66 17.66 1.41 1.41" }
+                path { d: "M2 12h2" }
+                path { d: "M20 12h2" }
+                path { d: "m6.34 17.66-1.41 1.41" }
+                path { d: "m19.07 4.93-1.41 1.41" }
+              }
+            } else {
+              svg {
+                width: "15",
+                height: "15",
+                view_box: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                stroke_width: "1.85",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+                "aria-hidden": "true",
+                path { d: "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" }
+              }
+            }
           }
         }
       }
@@ -1618,8 +1731,8 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                 }
 
                 div {
-                  class: "flex items-center gap-1.5",
-                  span { class: "text-xs text-muted-foreground", "Drag callouts · Shift=8px · Wheel=Zoom" }
+                  class: "flex items-center gap-1.5 min-w-0",
+                  span { class: "studio-hud-hints", "Drag callouts · Shift=8px · Wheel=Zoom" }
                   if transparent_card {
                     Button {
                       variant: ButtonVariant::Ghost,
@@ -2107,20 +2220,23 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                         div {
                           class: "studio-kv",
                           span { class: "studio-kv-key", "Chrome" }
-                          NativeSelect {
-                            size: NativeSelectSize::Sm,
-                            "aria-label": "Window chrome",
-                            on_value_change: move |val: String| {
-                              if let Some(c) = parse_chrome_style(&val) {
-                                let _ = workspace.write().set_chrome_style(c);
-                              }
-                            },
-                            for (id, label, style_val) in CHROME_STYLE_OPTIONS {
-                              NativeSelectOption {
-                                key: "{id}",
-                                value: id.to_owned(),
-                                selected: chrome_style_enum == style_val,
-                                "{label}"
+                          div {
+                            class: "studio-kv-control",
+                            NativeSelect {
+                              size: NativeSelectSize::Sm,
+                              "aria-label": "Window chrome",
+                              on_value_change: move |val: String| {
+                                if let Some(c) = parse_chrome_style(&val) {
+                                  let _ = workspace.write().set_chrome_style(c);
+                                }
+                              },
+                              for (id, label, style_val) in CHROME_STYLE_OPTIONS {
+                                NativeSelectOption {
+                                  key: "{id}",
+                                  value: id.to_owned(),
+                                  selected: chrome_style_enum == style_val,
+                                  "{label}"
+                                }
                               }
                             }
                           }
@@ -2128,20 +2244,23 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                         div {
                           class: "studio-kv",
                           span { class: "studio-kv-key", "Shadow" }
-                          NativeSelect {
-                            size: NativeSelectSize::Sm,
-                            "aria-label": "Shadow mode",
-                            on_value_change: move |val: String| {
-                              if let Some(s) = parse_shadow_style(&val) {
-                                let _ = workspace.write().set_shadow_style(s);
-                              }
-                            },
-                            for (id, label, sh_val) in SHADOW_STYLE_OPTIONS {
-                              NativeSelectOption {
-                                key: "{id}",
-                                value: id.to_owned(),
-                                selected: shadow_style_enum == sh_val,
-                                "{label}"
+                          div {
+                            class: "studio-kv-control",
+                            NativeSelect {
+                              size: NativeSelectSize::Sm,
+                              "aria-label": "Shadow mode",
+                              on_value_change: move |val: String| {
+                                if let Some(s) = parse_shadow_style(&val) {
+                                  let _ = workspace.write().set_shadow_style(s);
+                                }
+                              },
+                              for (id, label, sh_val) in SHADOW_STYLE_OPTIONS {
+                                NativeSelectOption {
+                                  key: "{id}",
+                                  value: id.to_owned(),
+                                  selected: shadow_style_enum == sh_val,
+                                  "{label}"
+                                }
                               }
                             }
                           }
@@ -2149,33 +2268,36 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                         div {
                           class: "studio-kv",
                           span { class: "studio-kv-key", "Code Font" }
-                          NativeSelect {
-                            size: NativeSelectSize::Sm,
-                            "aria-label": "Code font family",
-                            "data-testid": "studio-font-select",
-                            on_value_change: move |val: String| {
-                              let next = if val.is_empty() { None } else { Some(val) };
-                              if let Err(err) = workspace.write().set_font_family(next) {
-                                push_notice("Font Error", err, NoticeLevel::Error);
-                              }
-                            },
-                            NativeSelectOption {
-                              value: "".to_owned(),
-                              selected: doc_font_family.is_empty(),
-                              "{default_font_label}"
-                            }
-                            for font_name in &available_code_fonts {
+                          div {
+                            class: "studio-kv-control",
+                            NativeSelect {
+                              size: NativeSelectSize::Sm,
+                              "aria-label": "Code font family",
+                              "data-testid": "studio-font-select",
+                              on_value_change: move |val: String| {
+                                let next = if val.is_empty() { None } else { Some(val) };
+                                if let Err(err) = workspace.write().set_font_family(next) {
+                                  push_notice("Font Error", err, NoticeLevel::Error);
+                                }
+                              },
                               NativeSelectOption {
-                                key: "font-{font_name}",
-                                value: font_name.clone(),
-                                selected: !doc_font_family.is_empty() && doc_font_family.eq_ignore_ascii_case(font_name),
-                                "{font_name}"
+                                value: "".to_owned(),
+                                selected: doc_font_family.is_empty(),
+                                "{default_font_label}"
+                              }
+                              for font_name in &available_code_fonts {
+                                NativeSelectOption {
+                                  key: "font-{font_name}",
+                                  value: font_name.clone(),
+                                  selected: !doc_font_family.is_empty() && doc_font_family.eq_ignore_ascii_case(font_name),
+                                  "{font_name}"
+                                }
                               }
                             }
                           }
                         }
                         div {
-                          class: "flex items-center gap-1.5",
+                          class: "studio-font-actions",
                           Button {
                             variant: ButtonVariant::Outline,
                             size: ButtonSize::Xs,
@@ -2200,6 +2322,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                           Button {
                             variant: ButtonVariant::Ghost,
                             size: ButtonSize::Xs,
+                            title: "Save '{active_code_font}' as your default code font",
                             onclick: move |_| {
                               match workspace.write().save_active_font_as_default() {
                                 Ok((family, path)) => push_notice(
@@ -2210,7 +2333,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                                 Err(err) => push_notice("Save Default Failed", err, NoticeLevel::Error),
                               }
                             },
-                            "Set Default ({active_code_font})"
+                            "Set Default"
                           }
                         }
                         div {
@@ -2245,21 +2368,24 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                         div {
                           class: "studio-kv",
                           span { class: "studio-kv-key", "Preset" }
-                          NativeSelect {
-                            size: NativeSelectSize::Sm,
-                            "aria-label": "Canvas preset",
-                            on_value_change: move |val: String| {
-                              if let Some(c) = parse_canvas_preset(&val) {
-                                let _ = workspace.write().set_canvas_preset(c);
-                                fit_stage_camera();
-                              }
-                            },
-                            for (id, label, c_val) in CANVAS_PRESET_OPTIONS {
-                              NativeSelectOption {
-                                key: "{id}",
-                                value: id.to_owned(),
-                                selected: canvas_preset_enum == c_val,
-                                "{label}"
+                          div {
+                            class: "studio-kv-control",
+                            NativeSelect {
+                              size: NativeSelectSize::Sm,
+                              "aria-label": "Canvas preset",
+                              on_value_change: move |val: String| {
+                                if let Some(c) = parse_canvas_preset(&val) {
+                                  let _ = workspace.write().set_canvas_preset(c);
+                                  fit_stage_camera();
+                                }
+                              },
+                              for (id, label, c_val) in CANVAS_PRESET_OPTIONS {
+                                NativeSelectOption {
+                                  key: "{id}",
+                                  value: id.to_owned(),
+                                  selected: canvas_preset_enum == c_val,
+                                  "{label}"
+                                }
                               }
                             }
                           }
@@ -2267,20 +2393,23 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                         div {
                           class: "studio-kv",
                           span { class: "studio-kv-key", "Wrap" }
-                          NativeSelect {
-                            size: NativeSelectSize::Sm,
-                            "aria-label": "Wrap mode",
-                            on_value_change: move |val: String| {
-                              if let Some(w) = parse_wrap_mode(&val) {
-                                let _ = workspace.write().set_wrap_mode(w);
-                              }
-                            },
-                            for (id, label, w_val) in WRAP_MODE_OPTIONS {
-                              NativeSelectOption {
-                                key: "{id}",
-                                value: id.to_owned(),
-                                selected: wrap_mode_enum == w_val,
-                                "{label}"
+                          div {
+                            class: "studio-kv-control",
+                            NativeSelect {
+                              size: NativeSelectSize::Sm,
+                              "aria-label": "Wrap mode",
+                              on_value_change: move |val: String| {
+                                if let Some(w) = parse_wrap_mode(&val) {
+                                  let _ = workspace.write().set_wrap_mode(w);
+                                }
+                              },
+                              for (id, label, w_val) in WRAP_MODE_OPTIONS {
+                                NativeSelectOption {
+                                  key: "{id}",
+                                  value: id.to_owned(),
+                                  selected: wrap_mode_enum == w_val,
+                                  "{label}"
+                                }
                               }
                             }
                           }
@@ -2634,13 +2763,13 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
       footer {
         class: "studio-statusbar",
         div {
-          class: "studio-status-group",
-          span { "{file_path_str}" }
+          class: "studio-status-group min-w-0",
+          span { class: "studio-status-path", title: "{file_path_str}", "{file_path_str}" }
           span { "overrides: {overrides_count}" }
         }
         div {
-          class: "studio-status-group",
-          span { "zoom: {zoom_pct}%" }
+          class: "studio-status-group shrink-0",
+          span { "font: {active_code_font}" }
           span { "errors: {report.error_count}  warnings: {report.warning_count}" }
           span { if watcher_active() { "watcher: event-driven" } else { "watcher: idle" } }
         }
