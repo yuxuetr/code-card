@@ -279,6 +279,12 @@ impl HistoryStack {
     self.last_push_at = None;
   }
 
+  fn touch_coalesce(&mut self) {
+    if self.last_coalesce_key.is_some() {
+      self.last_push_at = Some(Instant::now());
+    }
+  }
+
   fn clear(&mut self) {
     self.undo.clear();
     self.redo.clear();
@@ -2528,6 +2534,7 @@ impl StudioWorkspace {
     self.parse_error_report = None;
     self.clamp_active_step();
     self.rebuild_derived()?;
+    self.history.touch_coalesce();
     Ok(())
   }
 
