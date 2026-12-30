@@ -15,7 +15,10 @@ use dioxus_shadcn::{
   NativeSelectOption, NativeSelectSize, Switch, SwitchSize,
 };
 
-use crate::state::{EditorPaneScope, StudioWorkspace, format_anchor_summary};
+use crate::state::{
+  EditorPaneScope, StudioWorkspace, extract_line_tokens, format_anchor_summary,
+  resolve_anchor_badge,
+};
 use crate::viewport::CalloutEntityKind;
 
 /// Popular syntax tokens offered in the Visual language dropdown (any custom language
@@ -65,6 +68,7 @@ pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
   let mut picker_anchor = use_signal(|| Option::<usize>::None);
   let mut picker_end = use_signal(|| Option::<usize>::None);
   let mut new_focus_tone = use_signal(|| Tone::Accent);
+  let mut custom_token_input = use_signal(String::new);
 
   let ws = workspace.read();
   let title = ws.doc.meta.title.clone();
@@ -95,6 +99,10 @@ pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
     (Some(a), None) if a < total_lines => Some((a, a)),
     _ => None,
   };
+  let selected_line_tokens: Vec<String> = sel_range
+    .and_then(|(a, _)| pane_snap.lines.get(a))
+    .map(|line| extract_line_tokens(line))
+    .unwrap_or_default();
 
   rsx! {
     div {
@@ -1132,6 +1140,85 @@ pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
               },
               "+ Annotate"
             }
+            if pane_snap.supports_fold {
+              Button {
+                variant: ButtonVariant::Ghost,
+                size: ButtonSize::Xs,
+                "data-testid": "studio-add-fold-btn",
+                title: "Collapse selected line(s) behind a semantic fold placeholder",
+                onclick: move |_| {
+                  let (s, e) = sel_range.unwrap_or((0, 0));
+                  let _ = workspace.write().add_fold_for_lines(active_scope, s, e, None);
+                  picker_anchor.set(None);
+                  picker_end.set(None);
+                },
+                "+ Fold"
+              }
+            }
+          }
+
+          if !selected_line_tokens.is_empty() || !custom_token_input().is_empty() {
+            div {
+              class: "studio-token-bar",
+              "data-testid": "studio-token-quickbar",
+              if !selected_line_tokens.is_empty() {
+                div {
+                  class: "studio-token-chips",
+                  for (tok_idx, tok) in selected_line_tokens.iter().enumerate() {
+                    {
+                      let tok_val = tok.clone();
+                      let hint_line = sel_range.map(|(a, _)| a);
+                      rsx! {
+                        button {
+                          key: "tok-{tok_idx}",
+                          r#type: "button",
+                          class: "studio-token-chip",
+                          "data-testid": "studio-token-chip-{tok_idx}",
+                          title: "Attach semantic token callout to `{tok_val}`",
+                          onclick: move |_| {
+                            let _ = workspace.write().add_annotation_for_token(
+                              active_scope,
+                              &tok_val,
+                              hint_line,
+                              new_focus_tone(),
+                            );
+                          },
+                          "+ {tok}"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+              div {
+                class: "flex items-center gap-1.5",
+                input {
+                  class: "studio-form-input studio-form-mono",
+                  "data-testid": "studio-custom-token-input",
+                  r#type: "text",
+                  placeholder: "Exact substring token to annotate...",
+                  value: "{custom_token_input}",
+                  oninput: move |ev: FormEvent| custom_token_input.set(ev.value()),
+                }
+                Button {
+                  variant: ButtonVariant::Outline,
+                  size: ButtonSize::Xs,
+                  disabled: custom_token_input().trim().is_empty(),
+                  onclick: move |_| {
+                    let tok = custom_token_input();
+                    let hint_line = sel_range.map(|(a, _)| a);
+                    if workspace
+                      .write()
+                      .add_annotation_for_token(active_scope, &tok, hint_line, new_focus_tone())
+                      .is_ok()
+                    {
+                      custom_token_input.set(String::new());
+                    }
+                  },
+                  "+ Token Note"
+                }
+              }
+            }
           }
         }
 
@@ -1273,6 +1360,8 @@ pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
                 };
                 let (dx, dy) = ann_overrides.get(ann_idx).copied().unwrap_or((0.0, 0.0));
                 let has_offset = dx.abs() > 0.1 || dy.abs() > 0.1;
+                let anchor_status =
+                  resolve_anchor_badge(&ann.target, &pane_snap.lines, pane_snap.line_start);
                 rsx! {
                   div {
                     key: "ann-item-{ann_id}",
@@ -1280,7 +1369,18 @@ pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
                     "data-testid": "studio-ann-item-{ann_id}",
                     div {
                       class: "flex items-center justify-between gap-1",
-                      span { class: "studio-anchor-chip", "#{ann_id}" }
+                      div {
+                        class: "flex items-center gap-1",
+                        span { class: "studio-anchor-chip", "#{ann_id}" }
+                        match &anchor_status {
+                          Ok(loc) => rsx! {
+                            span { class: "studio-anchor-status is-ok", "✓ {loc}" }
+                          },
+                          Err(_) => rsx! {
+                            span { class: "studio-anchor-status is-err", "! No match" }
+                          },
+                        }
+                      }
                       div {
                         class: "flex items-center gap-1",
                         if has_offset {
@@ -1399,6 +1499,88 @@ pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
                           |a| a.label = val,
                         );
                       },
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // 4.5. Semantic Code Folding (`fold`) interactive list.
+      if pane_snap.supports_fold {
+        div {
+          class: "studio-section",
+          "data-testid": "studio-visual-folds",
+          div {
+            class: "flex items-center justify-between gap-2",
+            div { class: "studio-section-title", "Folded Ranges ({pane_snap.folds.len()})" }
+            Button {
+              variant: ButtonVariant::Outline,
+              size: ButtonSize::Xs,
+              onclick: move |_| {
+                let (s, e) = sel_range.unwrap_or((0, 0));
+                let _ = workspace.write().add_fold_for_lines(active_scope, s, e, None);
+              },
+              "+ Fold Selection"
+            }
+          }
+          if pane_snap.folds.is_empty() {
+            span {
+              class: "text-xs text-muted-foreground",
+              "Select boilerplate line(s) above and press + Fold to collapse them into a neat placeholder."
+            }
+          } else {
+            div {
+              class: "studio-item-list",
+              for (fold_idx, fold) in pane_snap.folds.iter().enumerate() {
+                {
+                  let anchor_desc = format_anchor_summary(&fold.target);
+                  let fold_label = fold.label.clone().unwrap_or_default();
+                  let fold_status =
+                    resolve_anchor_badge(&fold.target, &pane_snap.lines, pane_snap.line_start);
+                  rsx! {
+                    div {
+                      key: "fold-item-{fold_idx}",
+                      class: "studio-author-card",
+                      "data-testid": "studio-fold-item-{fold_idx}",
+                      div {
+                        class: "flex items-center justify-between gap-1",
+                        div {
+                          class: "flex items-center gap-1",
+                          span { class: "studio-anchor-chip", "{anchor_desc}" }
+                          match &fold_status {
+                            Ok(loc) => rsx! {
+                              span { class: "studio-anchor-status is-ok", "✓ {loc}" }
+                            },
+                            Err(_) => rsx! {
+                              span { class: "studio-anchor-status is-err", "! No match" }
+                            },
+                          }
+                        }
+                        Button {
+                          variant: ButtonVariant::Ghost,
+                          size: ButtonSize::Xs,
+                          onclick: move |_| {
+                            let _ = workspace.write().remove_fold(active_scope, fold_idx);
+                          },
+                          "×"
+                        }
+                      }
+                      input {
+                        class: "studio-form-input",
+                        r#type: "text",
+                        placeholder: "Placeholder text (e.g. ... setup omitted ...)",
+                        value: "{fold_label}",
+                        oninput: move |ev: FormEvent| {
+                          let _ = workspace.write().update_fold_label(
+                            active_scope,
+                            fold_idx,
+                            ev.value(),
+                          );
+                        },
+                      }
                     }
                   }
                 }

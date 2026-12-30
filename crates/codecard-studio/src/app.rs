@@ -532,6 +532,9 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
   let theme_preset_enum = ws_read.doc.theme.preset;
   let user_default_theme = ws_read.user_default_theme;
   let active_backdrop = ws_read.doc.canvas.backdrop.clone();
+  let is_custom_backdrop = matches!(active_backdrop, Some(Backdrop::Linear(_)));
+  let (grad_angle, grad_start, grad_end, grad_mid, grad_radius) =
+    ws_read.active_linear_backdrop_params();
   let chrome_style_enum = ws_read.doc.theme.chrome;
   let shadow_style_enum = ws_read.doc.theme.shadow;
   let line_numbers_on = ws_read.doc.theme.line_numbers;
@@ -542,6 +545,8 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
   let available_code_fonts = ws_read.available_code_fonts(&system_mono_fonts);
   let custom_font_css = ws_read.custom_font_face_css().to_owned();
   let canvas_preset_enum = ws_read.doc.canvas.preset;
+  let canvas_padding = ws_read.doc.canvas.padding;
+  let canvas_font_size = ws_read.doc.canvas.font_size;
   let wrap_mode_enum = ws_read.doc.canvas.wrap;
   let transparent_card = ws_read.doc.canvas.transparent;
   let min_font_floor = ws_read.doc.canvas.effective_min_font_size();
@@ -1676,6 +1681,188 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                                 }
                               }
                             }
+                            {
+                              let init_start = grad_start.clone();
+                              let init_end = grad_end.clone();
+                              let init_mid = grad_mid.clone();
+                              let custom_preview = if let Some(ref m) = init_mid {
+                                format!("linear-gradient({grad_angle:.0}deg, {init_start}, {m}, {init_end})")
+                              } else {
+                                format!("linear-gradient({grad_angle:.0}deg, {init_start}, {init_end})")
+                              };
+                              rsx! {
+                                button {
+                                  r#type: "button",
+                                  class: "studio-backdrop-chip",
+                                  "data-testid": "studio-backdrop-custom",
+                                  "data-active": if is_custom_backdrop { "true" } else { "false" },
+                                  title: "Custom pure-vector linear gradient",
+                                  onclick: move |_| {
+                                    let _ = workspace.write().set_custom_gradient_backdrop(
+                                      grad_angle,
+                                      init_start.clone(),
+                                      init_end.clone(),
+                                      init_mid.clone(),
+                                      grad_radius,
+                                    );
+                                  },
+                                  span {
+                                    class: "studio-backdrop-swatch",
+                                    style: "background:{custom_preview};",
+                                  }
+                                  span { class: "studio-backdrop-name", "Custom" }
+                                }
+                              }
+                            }
+                          }
+                          if is_custom_backdrop {
+                            {
+                              let start_for_angle = grad_start.clone();
+                              let end_for_angle = grad_end.clone();
+                              let mid_for_angle = grad_mid.clone();
+
+                              let start_for_rad = grad_start.clone();
+                              let end_for_rad = grad_end.clone();
+                              let mid_for_rad = grad_mid.clone();
+
+                              let end_for_start = grad_end.clone();
+                              let mid_for_start = grad_mid.clone();
+
+                              let start_for_end = grad_start.clone();
+                              let mid_for_end = grad_mid.clone();
+
+                              let start_for_mid = grad_start.clone();
+                              let end_for_mid = grad_end.clone();
+                              let mid_val = grad_mid.clone();
+
+                              let start_for_toggle = grad_start.clone();
+                              let end_for_toggle = grad_end.clone();
+                              let has_mid = grad_mid.is_some();
+
+                              rsx! {
+                                div {
+                                  class: "studio-custom-gradient-editor",
+                                  "data-testid": "studio-custom-gradient-editor",
+                                  div {
+                                    class: "studio-slider-row",
+                                    span { class: "studio-kv-key", "Angle" }
+                                    input {
+                                      r#type: "range",
+                                      min: "0",
+                                      max: "360",
+                                      step: "5",
+                                      value: "{grad_angle:.0}",
+                                      oninput: move |ev: FormEvent| {
+                                        if let Ok(a) = ev.value().parse::<f32>() {
+                                          let _ = workspace.write().set_custom_gradient_backdrop(
+                                            a,
+                                            start_for_angle.clone(),
+                                            end_for_angle.clone(),
+                                            mid_for_angle.clone(),
+                                            grad_radius,
+                                          );
+                                        }
+                                      },
+                                    }
+                                    span { class: "studio-kv-val", "{grad_angle:.0}°" }
+                                  }
+                                  div {
+                                    class: "studio-slider-row",
+                                    span { class: "studio-kv-key", "Radius" }
+                                    input {
+                                      r#type: "range",
+                                      min: "0",
+                                      max: "48",
+                                      step: "2",
+                                      value: "{grad_radius:.0}",
+                                      oninput: move |ev: FormEvent| {
+                                        if let Ok(r) = ev.value().parse::<f32>() {
+                                          let _ = workspace.write().set_custom_gradient_backdrop(
+                                            grad_angle,
+                                            start_for_rad.clone(),
+                                            end_for_rad.clone(),
+                                            mid_for_rad.clone(),
+                                            r,
+                                          );
+                                        }
+                                      },
+                                    }
+                                    span { class: "studio-kv-val", "{grad_radius:.0}px" }
+                                  }
+                                  div {
+                                    class: "studio-color-row",
+                                    label {
+                                      class: "studio-color-stop",
+                                      input {
+                                        r#type: "color",
+                                        value: "{grad_start}",
+                                        oninput: move |ev: FormEvent| {
+                                          let _ = workspace.write().set_custom_gradient_backdrop(
+                                            grad_angle,
+                                            ev.value(),
+                                            end_for_start.clone(),
+                                            mid_for_start.clone(),
+                                            grad_radius,
+                                          );
+                                        },
+                                      }
+                                      span { "{grad_start}" }
+                                    }
+                                    if let Some(ref cur_mid) = mid_val {
+                                      label {
+                                        class: "studio-color-stop",
+                                        input {
+                                          r#type: "color",
+                                          value: "{cur_mid}",
+                                          oninput: move |ev: FormEvent| {
+                                            let _ = workspace.write().set_custom_gradient_backdrop(
+                                              grad_angle,
+                                              start_for_mid.clone(),
+                                              end_for_mid.clone(),
+                                              Some(ev.value()),
+                                              grad_radius,
+                                            );
+                                          },
+                                        }
+                                        span { "{cur_mid}" }
+                                      }
+                                    }
+                                    label {
+                                      class: "studio-color-stop",
+                                      input {
+                                        r#type: "color",
+                                        value: "{grad_end}",
+                                        oninput: move |ev: FormEvent| {
+                                          let _ = workspace.write().set_custom_gradient_backdrop(
+                                            grad_angle,
+                                            start_for_end.clone(),
+                                            ev.value(),
+                                            mid_for_end.clone(),
+                                            grad_radius,
+                                          );
+                                        },
+                                      }
+                                      span { "{grad_end}" }
+                                    }
+                                    Button {
+                                      variant: ButtonVariant::Ghost,
+                                      size: ButtonSize::Xs,
+                                      onclick: move |_| {
+                                        let next_mid = if has_mid { None } else { Some("#8b5cf6".to_owned()) };
+                                        let _ = workspace.write().set_custom_gradient_backdrop(
+                                          grad_angle,
+                                          start_for_toggle.clone(),
+                                          end_for_toggle.clone(),
+                                          next_mid,
+                                          grad_radius,
+                                        );
+                                      },
+                                      if has_mid { "− Mid" } else { "+ Mid" }
+                                    }
+                                  }
+                                }
+                              }
+                            }
                           }
                         }
 
@@ -1869,6 +2056,54 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                             on_checked_change: move |v: bool| {
                               let _ = workspace.write().set_transparent(v);
                             },
+                          }
+                        }
+                        div {
+                          class: "studio-slider-row",
+                          "data-testid": "studio-padding-slider",
+                          span { class: "studio-kv-key", "Padding" }
+                          input {
+                            r#type: "range",
+                            min: "0",
+                            max: "128",
+                            step: "4",
+                            value: "{canvas_padding}",
+                            oninput: move |ev: FormEvent| {
+                              if let Ok(p) = ev.value().parse::<u32>() {
+                                let _ = workspace.write().set_canvas_padding(p);
+                              }
+                            },
+                          }
+                          span { class: "studio-kv-val", "{canvas_padding} px" }
+                        }
+                        div {
+                          class: "studio-slider-row",
+                          "data-testid": "studio-font-size-control",
+                          span { class: "studio-kv-key", "Size" }
+                          input {
+                            r#type: "range",
+                            min: "10",
+                            max: "36",
+                            step: "0.5",
+                            value: "{canvas_font_size.unwrap_or(preview.effective_font_size):.1}",
+                            oninput: move |ev: FormEvent| {
+                              if let Ok(sz) = ev.value().parse::<f32>() {
+                                let _ = workspace.write().set_canvas_font_size(Some(sz));
+                              }
+                            },
+                          }
+                          Button {
+                            variant: if canvas_font_size.is_none() { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
+                            size: ButtonSize::Xs,
+                            title: "Reset to adaptive readability sizing",
+                            onclick: move |_| {
+                              let _ = workspace.write().set_canvas_font_size(None);
+                            },
+                            if canvas_font_size.is_some() {
+                              "Auto"
+                            } else {
+                              "Auto ✓"
+                            }
                           }
                         }
                         div { class: "studio-kv", span { class: "studio-kv-key", "Font / Floor" } span { class: "studio-kv-val", "{preview.effective_font_size:.1} / {min_font_floor:.1} px" } }
@@ -2523,7 +2758,13 @@ mod tests {
       assert!(html.contains(r#"data-testid="studio-theme-swatch-catppuccin-latte""#));
       assert!(html.contains(r#"data-testid="studio-backdrop-inspector""#));
       assert!(html.contains(r#"data-testid="studio-backdrop-sunset""#));
+      assert!(html.contains(r#"data-testid="studio-backdrop-custom""#));
+      assert!(html.contains(r#"data-testid="studio-padding-slider""#));
+      assert!(html.contains(r#"data-testid="studio-font-size-control""#));
       assert!(html.contains(r#"data-testid="studio-canvas-inspector""#));
+      if sample != BuiltInSample::DiffAuth {
+        assert!(html.contains(r#"data-testid="studio-visual-folds""#));
+      }
       assert!(html.contains(r#"data-testid="studio-svg-preview""#));
       assert!(html.contains(r#"data-studio-overlays="true""#));
       assert!(html.contains("<svg "));

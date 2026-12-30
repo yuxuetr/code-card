@@ -20,9 +20,10 @@ use codecard_core::diagnostics::{Diagnostic, ValidationReport};
 use codecard_core::ir::{
   Anchor, AnchorRange, Annotation, AnnotationOverride, AnnotationPlacement, Backdrop, CameraMode,
   CameraSpec, CanvasConfig, CanvasPreset, Card, ChromeStyle, CodePane, DiffCard, DiffView,
-  Document, FocusItem, FocusMode, FocusSpec, Meta, OffsetOverride, Overrides, SequenceCard,
-  SequenceStep, ShadowStyle, SingleCard, SplitCard, SplitLayout, TerminalDock, ThemeConfig,
-  ThemePreset, Tone, TransitionKind, ViewportOverride, WrapMode,
+  Document, FocusItem, FocusMode, FocusSpec, FoldRange, GradientStop, LinearGradientBackdrop, Meta,
+  OffsetOverride, Overrides, SequenceCard, SequenceStep, ShadowStyle, SingleCard, SplitCard,
+  SplitLayout, TerminalDock, ThemeConfig, ThemePreset, Tone, TransitionKind, ViewportOverride,
+  WrapMode,
 };
 use codecard_core::lint::{FixResult, fix_document, validate_document};
 use codecard_core::render::export::{RenderedPixmap, render_svg_to_pixmap_with_fontdb};
@@ -33,6 +34,7 @@ use codecard_core::source::{
 use codecard_core::text::{
   CodeFontPolicy, DEFAULT_CODE_FONT_FAMILY, FontBundle, FontRole, TextEngine, TextRenderMode,
 };
+use codecard_core::theme::ResolvedBackdrop;
 use codecard_core::{IR_VERSION, IrFormat, detect_ir_format};
 
 use crate::fonts::build_custom_font_face_css;
@@ -372,6 +374,63 @@ pub struct PaneAuthoringSnapshot {
   pub lines: Vec<String>,
   pub focus: Option<FocusSpec>,
   pub annotations: Vec<Annotation>,
+  pub folds: Vec<FoldRange>,
+  pub supports_fold: bool,
+}
+
+/// Extracts up to 6 distinct candidate inline code tokens (calls, paths, identifiers) from one
+/// line for one-click semantic token annotation authoring in `VisualCardEditor`.
+#[must_use]
+pub fn extract_line_tokens(line: &str) -> Vec<String> {
+  let mut tokens = Vec::new();
+  let bytes = line.as_bytes();
+  let mut i = 0;
+  while i < bytes.len() && tokens.len() < 6 {
+    let b = bytes[i];
+    if b.is_ascii_alphabetic() || b == b'_' {
+      let start = i;
+      i += 1;
+      while i < bytes.len()
+        && (bytes[i].is_ascii_alphanumeric()
+          || matches!(bytes[i], b'_' | b'.' | b':' | b'(' | b')' | b'!'))
+      {
+        if bytes[i] == b')' {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      let raw = line[start..i].trim_end_matches(['.', ':', '(']);
+      let is_noise = matches!(
+        raw,
+        "let" | "mut" | "pub" | "fn" | "const" | "var" | "if" | "else" | "for" | "in" | "return"
+      );
+      if raw.len() >= 2 && !is_noise && !tokens.iter().any(|t| t == raw) {
+        tokens.push(raw.to_owned());
+      }
+    } else {
+      i += 1;
+    }
+  }
+  tokens
+}
+
+/// Resolves an [`Anchor`] against current pane lines, returning a compact line badge
+/// (e.g. `L22` or `L19–L23`) on success or a brief error string when broken.
+pub fn resolve_anchor_badge(
+  anchor: &Anchor,
+  lines: &[String],
+  line_start: u32,
+) -> Result<String, String> {
+  let first = line_start.max(1);
+  let res = resolve_anchor(anchor, lines, first).map_err(|e| e.message)?;
+  let lo = first.saturating_add(res.start_line as u32);
+  let hi = first.saturating_add(res.end_line as u32);
+  if lo == hi {
+    Ok(format!("L{lo}"))
+  } else {
+    Ok(format!("L{lo}–L{hi}"))
+  }
 }
 
 /// Synthesizes a semantic `match` (single line) or `range` (multi-line) [`Anchor`]
@@ -1056,6 +1115,113 @@ impl StudioWorkspace {
     })
   }
 
+  /// Extracts editable `(angle, start_hex, end_hex, optional_mid_hex, radius)` for the
+  /// Studio Custom Gradient editor, seeding from the currently active preset if any.
+  #[must_use]
+  pub fn active_linear_backdrop_params(&self) -> (f32, String, String, Option<String>, f32) {
+    match &self.doc.canvas.backdrop {
+      Some(Backdrop::Linear(lin)) => {
+        let start = lin
+          .stops
+          .first()
+          .map_or_else(|| "#0ea5e9".to_owned(), |s| s.color.clone());
+        let end = lin
+          .stops
+          .last()
+          .map_or_else(|| "#6366f1".to_owned(), |s| s.color.clone());
+        let mid = if lin.stops.len() >= 3 {
+          lin.stops.get(1).map(|s| s.color.clone())
+        } else {
+          None
+        };
+        (lin.angle, start, end, mid, lin.radius.unwrap_or(16.0))
+      }
+      Some(Backdrop::Preset(preset)) => {
+        let resolved = ResolvedBackdrop::from_preset(*preset);
+        let start = resolved
+          .stops
+          .first()
+          .map_or_else(|| "#0ea5e9".to_owned(), |s| s.color.to_hex());
+        let end = resolved
+          .stops
+          .last()
+          .map_or_else(|| "#6366f1".to_owned(), |s| s.color.to_hex());
+        let mid = if resolved.stops.len() >= 3 {
+          resolved.stops.get(1).map(|s| s.color.to_hex())
+        } else {
+          None
+        };
+        (resolved.angle_deg, start, end, mid, resolved.radius)
+      }
+      None => (
+        135.0,
+        "#0ea5e9".to_owned(),
+        "#6366f1".to_owned(),
+        None,
+        16.0,
+      ),
+    }
+  }
+
+  /// Updates `canvas.backdrop` to a custom pure-vector linear gradient (coalesced Undo/Redo).
+  pub fn set_custom_gradient_backdrop(
+    &mut self,
+    angle: f32,
+    start_hex: String,
+    end_hex: String,
+    mid_hex: Option<String>,
+    radius: f32,
+  ) -> Result<(), String> {
+    let clamped_angle = angle.rem_euclid(360.0);
+    let clamped_radius = radius.clamp(0.0, 96.0);
+    let mut stops = vec![GradientStop {
+      color: normalize_hex_color(&start_hex, "#0ea5e9"),
+      offset: Some(0.0),
+    }];
+    if let Some(mid) = mid_hex {
+      stops.push(GradientStop {
+        color: normalize_hex_color(&mid, "#8b5cf6"),
+        offset: Some(50.0),
+      });
+    }
+    stops.push(GradientStop {
+      color: normalize_hex_color(&end_hex, "#6366f1"),
+      offset: Some(100.0),
+    });
+    let linear = LinearGradientBackdrop {
+      angle: clamped_angle,
+      stops,
+      radius: Some(clamped_radius),
+    };
+    self.mutate_document_coalesced(
+      "canvas.backdrop.linear",
+      "Customize Gradient Backdrop",
+      |doc| {
+        doc.canvas.backdrop = Some(Backdrop::Linear(linear));
+      },
+    )
+  }
+
+  /// Updates `canvas.padding` (`0..=160` px) with coalesced Undo/Redo.
+  pub fn set_canvas_padding(&mut self, padding: u32) -> Result<(), String> {
+    let clamped = padding.min(160);
+    self.mutate_document_coalesced("canvas.padding", "Adjust Canvas Padding", |doc| {
+      doc.canvas.padding = clamped;
+    })
+  }
+
+  /// Updates `canvas.font_size` (`None` = adaptive auto sizing, `Some(10..=72)`) with coalesced Undo/Redo.
+  pub fn set_canvas_font_size(&mut self, font_size: Option<f32>) -> Result<(), String> {
+    let next = font_size.map(|sz| (sz.clamp(10.0, 72.0) * 2.0).round() * 0.5);
+    let label = match next {
+      Some(sz) => format!("Font Size {sz:.1}px"),
+      None => "Font Size Auto".to_owned(),
+    };
+    self.mutate_document_coalesced("canvas.font_size", &label, |doc| {
+      doc.canvas.font_size = next;
+    })
+  }
+
   /// Updates `theme.chrome` with atomic Undo/Redo support.
   pub fn set_chrome_style(&mut self, chrome: ChromeStyle) -> Result<(), String> {
     self.mutate_document(&format!("Chrome {chrome:?}"), |doc| {
@@ -1325,6 +1491,8 @@ impl StudioWorkspace {
         lines: split_lines(&c.code),
         focus: c.focus.clone(),
         annotations: c.annotations.clone(),
+        folds: c.fold.clone(),
+        supports_fold: true,
       },
       Card::Split(s) => {
         let pane = match scope {
@@ -1336,6 +1504,8 @@ impl StudioWorkspace {
           lines: split_lines(&pane.code),
           focus: pane.focus.clone(),
           annotations: pane.annotations.clone(),
+          folds: pane.fold.clone(),
+          supports_fold: true,
         }
       }
       Card::Diff(d) => {
@@ -1350,6 +1520,8 @@ impl StudioWorkspace {
           lines: split_lines(code),
           focus: d.focus.clone(),
           annotations: d.annotations.clone(),
+          folds: Vec::new(),
+          supports_fold: false,
         }
       }
       Card::Sequence(seq) => {
@@ -1367,6 +1539,8 @@ impl StudioWorkspace {
           lines: split_lines(eff_code),
           focus: step.and_then(|s| s.focus.clone()),
           annotations: step.map(|s| s.annotations.clone()).unwrap_or_default(),
+          folds: step.map(|s| s.fold.clone()).unwrap_or_default(),
+          supports_fold: true,
         }
       }
     }
@@ -1538,6 +1712,112 @@ impl StudioWorkspace {
       }
     })?;
     Ok(new_id)
+  }
+
+  /// Adds an inline semantic token annotation targeting an explicit `token` substring,
+  /// computing its exact 1-based `occurrence` (preferring `line_idx_hint` when present).
+  pub fn add_annotation_for_token(
+    &mut self,
+    scope: EditorPaneScope,
+    token: &str,
+    line_idx_hint: Option<usize>,
+    tone: Tone,
+  ) -> Result<String, String> {
+    let clean = token.trim();
+    if clean.is_empty() {
+      return Err("token substring cannot be empty".to_owned());
+    }
+    let snap = self.pane_authoring_snapshot(scope);
+    let occurrence = if let Some(hint) = line_idx_hint
+      && snap.lines.get(hint).is_some_and(|l| l.contains(clean))
+    {
+      count_occurrences_before(&snap.lines, hint, clean) + 1
+    } else {
+      1
+    };
+    let target = Anchor::Match {
+      pattern: clean.to_owned(),
+      occurrence,
+    };
+    let existing_ids = self.doc.card.annotation_ids();
+    let mut seq_num = 1usize;
+    let new_id = loop {
+      let cand = format!("note_{seq_num}");
+      if !existing_ids.contains(&cand) {
+        break cand;
+      }
+      seq_num += 1;
+    };
+    let step_idx = self.active_step;
+    let id_clone = new_id.clone();
+    self.mutate_document(&format!("Annotate '{clean}'"), |doc| {
+      if let Some(list) = annotations_slot_mut(doc, scope, step_idx) {
+        list.push(Annotation {
+          id: id_clone,
+          target,
+          tone,
+          label: format!("Explain `{clean}`"),
+          placement: AnnotationPlacement::Auto,
+        });
+      }
+    })?;
+    Ok(new_id)
+  }
+
+  /// Appends a semantic `fold` range for 0-based `start_idx..=end_idx` on `scope`.
+  pub fn add_fold_for_lines(
+    &mut self,
+    scope: EditorPaneScope,
+    start_idx: usize,
+    end_idx: usize,
+    label: Option<String>,
+  ) -> Result<(), String> {
+    let snap = self.pane_authoring_snapshot(scope);
+    if !snap.supports_fold {
+      return Err("code folding is not supported on diff cards".to_owned());
+    }
+    let target = synthesize_line_anchor(&snap.lines, snap.line_start, start_idx, end_idx);
+    let clean_label = label.and_then(opt_non_empty);
+    let step_idx = self.active_step;
+    self.mutate_document("Add Code Fold", |doc| {
+      if let Some(folds) = fold_slot_mut(doc, scope, step_idx) {
+        folds.push(FoldRange {
+          target,
+          label: clean_label,
+        });
+      }
+    })
+  }
+
+  /// Updates the display placeholder label of fold entry `fold_idx` on `scope`.
+  pub fn update_fold_label(
+    &mut self,
+    scope: EditorPaneScope,
+    fold_idx: usize,
+    label: String,
+  ) -> Result<(), String> {
+    let step_idx = self.active_step;
+    let next = opt_non_empty(label);
+    let key = format!("fold.{fold_idx}.label");
+    self.mutate_document_coalesced(&key, "Edit Fold Label", |doc| {
+      if let Some(folds) = fold_slot_mut(doc, scope, step_idx)
+        && let Some(entry) = folds.get_mut(fold_idx)
+      {
+        entry.label = next;
+      }
+    })
+  }
+
+  /// Removes fold entry `fold_idx` on `scope` with atomic Undo/Redo.
+  pub fn remove_fold(&mut self, scope: EditorPaneScope, fold_idx: usize) -> Result<(), String> {
+    let step_idx = self.active_step;
+    self.mutate_document("Remove Code Fold", |doc| {
+      if let Some(folds) = fold_slot_mut(doc, scope, step_idx)
+        && fold_idx < folds.len()
+      {
+        folds.remove(fold_idx);
+      }
+    })
   }
 
   /// Updates an existing annotation by index on `scope`.
@@ -2696,6 +2976,32 @@ fn annotations_slot_mut(
   }
 }
 
+fn fold_slot_mut(
+  doc: &mut Document,
+  scope: EditorPaneScope,
+  active_step: usize,
+) -> Option<&mut Vec<FoldRange>> {
+  match &mut doc.card {
+    Card::Single(c) => Some(&mut c.fold),
+    Card::Split(s) => match scope {
+      EditorPaneScope::SplitRight => Some(&mut s.right.fold),
+      _ => Some(&mut s.left.fold),
+    },
+    Card::Diff(_) => None,
+    Card::Sequence(seq) => seq.steps.get_mut(active_step).map(|s| &mut s.fold),
+  }
+}
+
+fn normalize_hex_color(raw: &str, fallback: &str) -> String {
+  let trimmed = raw.trim();
+  let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
+  if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+    format!("#{}", hex.to_ascii_lowercase())
+  } else {
+    fallback.to_owned()
+  }
+}
+
 fn opt_non_empty(raw: String) -> Option<String> {
   if raw.trim().is_empty() {
     None
@@ -3378,5 +3684,91 @@ mod tests {
         .expect("open ir");
     assert_eq!(ir_kind, PathOpenKind::IrFile);
     assert_eq!(ir_ws.file_path.as_deref(), Some(ir_path.as_path()));
+  }
+
+  #[test]
+  fn custom_gradient_layout_sliders_token_anchors_and_folds_support_undo() {
+    let mut ws = StudioWorkspace::from_sample(BuiltInSample::PptSingle).expect("load ppt");
+
+    // 1. Custom linear gradient backdrop + padding + explicit font size.
+    ws.set_custom_gradient_backdrop(
+      120.0,
+      "#0ea5e9".to_owned(),
+      "#6366f1".to_owned(),
+      Some("#8b5cf6".to_owned()),
+      20.0,
+    )
+    .expect("set custom gradient");
+    assert!(matches!(ws.doc.canvas.backdrop, Some(Backdrop::Linear(_))));
+    assert!(
+      ws.preview
+        .svg
+        .contains("<linearGradient id=\"canvas-backdrop-grad\"")
+    );
+
+    ws.set_canvas_padding(48).expect("set padding");
+    assert_eq!(ws.doc.canvas.padding, 48);
+
+    ws.set_canvas_font_size(Some(18.5)).expect("set font size");
+    assert_eq!(ws.doc.canvas.font_size, Some(18.5));
+    ws.set_canvas_font_size(None).expect("reset font size auto");
+    assert_eq!(ws.doc.canvas.font_size, None);
+
+    // 2. Inline token extraction + token-targeted annotation + live anchor resolution.
+    let tokens = extract_line_tokens("  let mut guard = state.counter.lock()?;");
+    assert!(tokens.iter().any(|t| t.contains("state.counter.lock")));
+
+    let ann_id = ws
+      .add_annotation_for_token(
+        EditorPaneScope::Primary,
+        "state.counter.lock",
+        Some(2),
+        Tone::Info,
+      )
+      .expect("add token annotation");
+    let snap = ws.pane_authoring_snapshot(EditorPaneScope::Primary);
+    let ann = snap
+      .annotations
+      .iter()
+      .find(|a| a.id == ann_id)
+      .expect("annotation present");
+    assert!(resolve_anchor_badge(&ann.target, &snap.lines, snap.line_start).is_ok());
+
+    // 3. Semantic code folding CRUD + Undo.
+    ws.add_fold_for_lines(
+      EditorPaneScope::Primary,
+      0,
+      1,
+      Some("... setup omitted ...".to_owned()),
+    )
+    .expect("add fold");
+    assert_eq!(
+      ws.pane_authoring_snapshot(EditorPaneScope::Primary)
+        .folds
+        .len(),
+      1
+    );
+    assert!(ws.preview.svg.contains("setup omitted"));
+
+    ws.update_fold_label(EditorPaneScope::Primary, 0, "... hidden ...".to_owned())
+      .expect("edit fold label");
+    assert!(ws.preview.svg.contains("hidden"));
+
+    ws.remove_fold(EditorPaneScope::Primary, 0)
+      .expect("remove fold");
+    assert_eq!(
+      ws.pane_authoring_snapshot(EditorPaneScope::Primary)
+        .folds
+        .len(),
+      0
+    );
+
+    ws.undo().expect("undo remove fold");
+    assert_eq!(
+      ws.pane_authoring_snapshot(EditorPaneScope::Primary)
+        .folds
+        .len(),
+      1
+    );
   }
 }
