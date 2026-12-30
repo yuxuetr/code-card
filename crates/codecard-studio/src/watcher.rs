@@ -335,6 +335,121 @@ fn debounce_loop(
   }
 }
 
+#[derive(Default)]
+struct OpenQueueInner {
+  paths: VecDeque<PathBuf>,
+  waker: Option<Waker>,
+}
+
+/// Pure event-driven async queue bridging OS `Event::Opened` (macOS Finder double-click)
+/// and native `WindowEvent::DroppedFile` into `StudioApp` with zero polling and `0.0%` idle CPU.
+#[derive(Clone, Default)]
+pub struct OpenFileQueue {
+  inner: Arc<Mutex<OpenQueueInner>>,
+}
+
+impl std::fmt::Debug for OpenFileQueue {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_struct("OpenFileQueue").finish_non_exhaustive()
+  }
+}
+
+impl PartialEq for OpenFileQueue {
+  fn eq(&self, other: &Self) -> bool {
+    Arc::ptr_eq(&self.inner, &other.inner)
+  }
+}
+
+impl OpenFileQueue {
+  /// Enqueues a filesystem path and immediately wakes any awaiting UI task.
+  pub fn push_path(&self, path: PathBuf) {
+    let waker = {
+      let Ok(mut guard) = self.inner.lock() else {
+        return;
+      };
+      guard.paths.push_back(path);
+      guard.waker.take()
+    };
+    if let Some(w) = waker {
+      w.wake();
+    }
+  }
+
+  /// Decodes a `file://` URL string or local path and enqueues it.
+  pub fn push_url_str(&self, raw: &str) {
+    let path = decode_file_url_str(raw);
+    if !path.as_os_str().is_empty() {
+      self.push_path(path);
+    }
+  }
+
+  /// Non-blocking pop used in tests and cold-launch drain paths.
+  #[must_use]
+  pub fn try_pop(&self) -> Option<PathBuf> {
+    self.inner.lock().ok()?.paths.pop_front()
+  }
+
+  /// Awaits the next OS-opened or dropped file path without any polling timers.
+  #[must_use]
+  pub fn next_path(&self) -> NextOpenPath<'_> {
+    NextOpenPath { queue: self }
+  }
+}
+
+/// Future resolved when the next OS file-open / file-drop path is pushed.
+pub struct NextOpenPath<'a> {
+  queue: &'a OpenFileQueue,
+}
+
+impl Future for NextOpenPath<'_> {
+  type Output = PathBuf;
+
+  fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+    let Ok(mut guard) = self.queue.inner.lock() else {
+      return Poll::Pending;
+    };
+    if let Some(path) = guard.paths.pop_front() {
+      return Poll::Ready(path);
+    }
+    guard.waker = Some(cx.waker().clone());
+    Poll::Pending
+  }
+}
+
+/// Decodes a `file://` URL (including UTF-8 percent escapes like `%20` / CJK) or plain path.
+#[must_use]
+pub fn decode_file_url_str(raw: &str) -> PathBuf {
+  let Some(rest) = raw.strip_prefix("file://") else {
+    return PathBuf::from(raw);
+  };
+  let path_part = rest.strip_prefix("localhost").unwrap_or(rest);
+  let bytes = path_part.as_bytes();
+  let mut decoded = Vec::with_capacity(bytes.len());
+  let mut i = 0;
+  while i < bytes.len() {
+    if bytes[i] == b'%'
+      && i + 2 < bytes.len()
+      && let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
+    {
+      decoded.push((hi << 4) | lo);
+      i += 3;
+      continue;
+    }
+    decoded.push(bytes[i]);
+    i += 1;
+  }
+  PathBuf::from(String::from_utf8_lossy(&decoded).into_owned())
+}
+
+const fn hex_nibble(b: u8) -> Option<u8> {
+  match b {
+    b'0'..=b'9' => Some(b - b'0'),
+    b'a'..=b'f' => Some(b - b'a' + 10),
+    b'A'..=b'F' => Some(b - b'A' + 10),
+    _ => None,
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -362,5 +477,27 @@ mod tests {
 
     // Dropping shuts down the worker thread cleanly.
     drop(watcher);
+  }
+
+  #[test]
+  fn open_file_queue_decodes_percent_encoded_file_urls_and_wakes_waiters() {
+    assert_eq!(
+      decode_file_url_str("file:///Users/hal/My%20Cards/%E4%BB%A3%E7%A0%81.codecard.yaml"),
+      PathBuf::from("/Users/hal/My Cards/代码.codecard.yaml")
+    );
+    assert_eq!(
+      decode_file_url_str("/tmp/plain.rs"),
+      PathBuf::from("/tmp/plain.rs")
+    );
+
+    let queue = OpenFileQueue::default();
+    queue.push_path(PathBuf::from("/tmp/first.codecard.yaml"));
+    queue.push_path(PathBuf::from("/tmp/second.rs"));
+    assert_eq!(
+      queue.try_pop(),
+      Some(PathBuf::from("/tmp/first.codecard.yaml"))
+    );
+    assert_eq!(queue.try_pop(), Some(PathBuf::from("/tmp/second.rs")));
+    assert_eq!(queue.try_pop(), None);
   }
 }

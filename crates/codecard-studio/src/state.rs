@@ -19,17 +19,21 @@ use codecard_core::config::UserConfig;
 use codecard_core::diagnostics::{Diagnostic, ValidationReport};
 use codecard_core::ir::{
   Anchor, AnchorRange, Annotation, AnnotationOverride, AnnotationPlacement, Backdrop, CameraMode,
-  CameraSpec, CanvasPreset, Card, ChromeStyle, DiffView, Document, FocusItem, FocusMode, FocusSpec,
-  OffsetOverride, Overrides, SequenceStep, ShadowStyle, SplitLayout, TerminalDock, ThemePreset,
-  Tone, TransitionKind, ViewportOverride, WrapMode,
+  CameraSpec, CanvasConfig, CanvasPreset, Card, ChromeStyle, CodePane, DiffCard, DiffView,
+  Document, FocusItem, FocusMode, FocusSpec, Meta, OffsetOverride, Overrides, SequenceCard,
+  SequenceStep, ShadowStyle, SingleCard, SplitCard, SplitLayout, TerminalDock, ThemeConfig,
+  ThemePreset, Tone, TransitionKind, ViewportOverride, WrapMode,
 };
 use codecard_core::lint::{FixResult, fix_document, validate_document};
 use codecard_core::render::export::{RenderedPixmap, render_svg_to_pixmap_with_fontdb};
 use codecard_core::render::{SvgTarget, render_document_step_svg};
+use codecard_core::source::{
+  build_single_card_from_source, has_explicit_ir_extension, has_yaml_or_json_extension,
+};
 use codecard_core::text::{
   CodeFontPolicy, DEFAULT_CODE_FONT_FAMILY, FontBundle, FontRole, TextEngine, TextRenderMode,
 };
-use codecard_core::{IrFormat, detect_ir_format};
+use codecard_core::{IR_VERSION, IrFormat, detect_ir_format};
 
 use crate::fonts::build_custom_font_face_css;
 
@@ -40,6 +44,65 @@ const SAMPLE_VIDEO: &str = include_str!("../../../fixtures/video-auth-refactor.c
 
 const MAX_HISTORY_ENTRIES: usize = 64;
 const SELF_WRITE_GUARD_WINDOW: Duration = Duration::from_millis(600);
+const INTERACTIVE_SOURCE_IMPORT_MAX_LINES: usize = 60;
+
+/// Card template kind offered by Studio's "New Card" action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NewCardKind {
+  Single,
+  Split,
+  Diff,
+  Sequence,
+}
+
+impl NewCardKind {
+  pub const ALL: [Self; 4] = [Self::Single, Self::Split, Self::Diff, Self::Sequence];
+
+  #[must_use]
+  pub const fn id(self) -> &'static str {
+    match self {
+      Self::Single => "single",
+      Self::Split => "split",
+      Self::Diff => "diff",
+      Self::Sequence => "sequence",
+    }
+  }
+
+  #[must_use]
+  pub const fn label(self) -> &'static str {
+    match self {
+      Self::Single => "New Single Card",
+      Self::Split => "New Split Comparison",
+      Self::Diff => "New Diff Card",
+      Self::Sequence => "New Sequence Animation",
+    }
+  }
+
+  #[must_use]
+  pub fn from_id(raw: &str) -> Option<Self> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+      "single" => Some(Self::Single),
+      "split" => Some(Self::Split),
+      "diff" => Some(Self::Diff),
+      "sequence" => Some(Self::Sequence),
+      _ => None,
+    }
+  }
+}
+
+/// Outcome returned when opening or dropping an arbitrary file path onto `CodeCard.app`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PathOpenKind {
+  /// Opened a native `.codecard.yaml` / `.codecard.json` / `.codecard` IR file (live-watched).
+  IrFile,
+  /// Imported a source code file as an unsaved single card (safe from overwriting source on Save).
+  ImportedSource {
+    language: String,
+    total_lines: usize,
+    shown_lines: usize,
+    truncated: bool,
+  },
+}
 
 /// Built-in golden samples bundled with Desktop Studio.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -567,6 +630,105 @@ impl StudioWorkspace {
     let mut ws = Self::from_raw_source_with_fonts(raw.clone(), Some(path_buf), font_options)?;
     ws.last_disk_source = Some(raw);
     Ok(ws)
+  }
+
+  /// Creates a clean, zero-lint-warning starter card of `kind` honoring user default theme/font.
+  pub fn new_card_with_fonts(
+    kind: NewCardKind,
+    font_options: StudioFontOptions,
+  ) -> Result<Self, String> {
+    let preferred_theme = if cfg!(test) && std::env::var_os("CODECARD_CONFIG").is_none() {
+      ThemePreset::TokyoNight
+    } else {
+      UserConfig::env_theme()
+        .ok()
+        .flatten()
+        .or_else(|| UserConfig::load_default().ok().and_then(|c| c.theme))
+        .unwrap_or(ThemePreset::TokyoNight)
+    };
+    let doc = build_new_starter_document(
+      kind,
+      preferred_theme,
+      font_options.default_font_family.clone(),
+    );
+    let raw = doc.to_yaml().map_err(|e| e.to_string())?;
+    let mut ws = Self::from_raw_source_with_fonts(raw, None, font_options)?;
+    ws.dirty = true;
+    Ok(ws)
+  }
+
+  /// Imports any UTF-8 source code file (`.rs`, `.ts`, `.py`, `.go`, ...) directly into an
+  /// editable unsaved Single card (`file_path = None` so `Save` never overwrites the source file).
+  pub fn import_source_file_with_fonts(
+    path: impl AsRef<Path>,
+    font_options: StudioFontOptions,
+  ) -> Result<(Self, PathOpenKind), String> {
+    let path_ref = path.as_ref();
+    let bytes = std::fs::read(path_ref)
+      .map_err(|e| format!("failed to read '{}': {e}", path_ref.display()))?;
+    if bytes.iter().take(4096).any(|&b| b == 0) {
+      return Err(format!(
+        "'{}' appears to be a binary file and cannot be imported as code",
+        path_ref.display()
+      ));
+    }
+    let content = String::from_utf8(bytes)
+      .map_err(|_| format!("'{}' is not valid UTF-8 source text", path_ref.display()))?;
+    let preferred_theme = if cfg!(test) && std::env::var_os("CODECARD_CONFIG").is_none() {
+      ThemePreset::TokyoNight
+    } else {
+      UserConfig::env_theme()
+        .ok()
+        .flatten()
+        .or_else(|| UserConfig::load_default().ok().and_then(|c| c.theme))
+        .unwrap_or(ThemePreset::TokyoNight)
+    };
+
+    let imported = build_single_card_from_source(
+      path_ref,
+      &content,
+      None,
+      Some(INTERACTIVE_SOURCE_IMPORT_MAX_LINES),
+      CanvasPreset::Ppt16x9,
+      preferred_theme,
+      font_options.default_font_family.clone(),
+    )?;
+    let raw = imported.document.to_yaml().map_err(|e| e.to_string())?;
+    let mut ws = Self::from_raw_source_with_fonts(raw, None, font_options)?;
+    ws.dirty = true;
+    Ok((
+      ws,
+      PathOpenKind::ImportedSource {
+        language: imported.language.to_owned(),
+        total_lines: imported.total_lines,
+        shown_lines: imported.shown_lines,
+        truncated: imported.truncated,
+      },
+    ))
+  }
+
+  /// Smart file loader for Finder double-clicks, CLI paths, and drag-and-drop:
+  /// opens `.codecard*` or valid IR `.yaml`/`.json` files with live hot-reload watching,
+  /// and automatically converts any other UTF-8 source code file into a Single card.
+  pub fn open_or_import_path_with_fonts(
+    path: impl AsRef<Path>,
+    font_options: StudioFontOptions,
+  ) -> Result<(Self, PathOpenKind), String> {
+    let path_ref = path.as_ref();
+    if has_explicit_ir_extension(path_ref) {
+      let ws = Self::from_file_with_fonts(path_ref, font_options)?;
+      return Ok((ws, PathOpenKind::IrFile));
+    }
+    if has_yaml_or_json_extension(path_ref)
+      && let Ok(raw) = std::fs::read_to_string(path_ref)
+      && Document::parse(&raw).is_ok()
+    {
+      let mut ws =
+        Self::from_raw_source_with_fonts(raw.clone(), Some(path_ref.to_path_buf()), font_options)?;
+      ws.last_disk_source = Some(raw);
+      return Ok((ws, PathOpenKind::IrFile));
+    }
+    Self::import_source_file_with_fonts(path_ref, font_options)
   }
 
   /// Constructs a workspace from raw YAML or JSON IR text (strict bundled fonts).
@@ -2551,6 +2713,219 @@ fn terminal_slot_mut(doc: &mut Document, active_step: usize) -> Option<&mut Opti
   }
 }
 
+fn build_new_starter_document(
+  kind: NewCardKind,
+  theme: ThemePreset,
+  font_family: Option<String>,
+) -> Document {
+  let theme_cfg = ThemeConfig {
+    preset: theme,
+    chrome: ChromeStyle::Macos,
+    shadow: ShadowStyle::Layered,
+    font_family: font_family
+      .as_deref()
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+      .map(ToOwned::to_owned),
+    ..ThemeConfig::default()
+  };
+
+  match kind {
+    NewCardKind::Single => Document {
+      version: IR_VERSION.to_owned(),
+      meta: Meta {
+        slug: "new-card".to_owned(),
+        title: "Untitled Code Card".to_owned(),
+        subtitle: Some("Edit code, theme, focus, or watermark on the left".to_owned()),
+        caption: None,
+        watermark: None,
+        alt: None,
+        forbidden: Vec::new(),
+      },
+      canvas: CanvasConfig {
+        preset: CanvasPreset::Ppt16x9,
+        transparent: true,
+        min_font_size: Some(CanvasPreset::Ppt16x9.recommended_min_font_size()),
+        ..CanvasConfig::default()
+      },
+      theme: theme_cfg,
+      card: Card::Single(SingleCard {
+        filename: Some("src/main.rs".to_owned()),
+        language: "rust".to_owned(),
+        line_start: 1,
+        code: "fn main() {\n  println!(\"Hello, CodeCard!\");\n}\n".to_owned(),
+        focus: None,
+        diff: Vec::new(),
+        fold: Vec::new(),
+        annotations: Vec::new(),
+        terminal: None,
+      }),
+      overrides: Overrides::default(),
+    },
+    NewCardKind::Split => Document {
+      version: IR_VERSION.to_owned(),
+      meta: Meta {
+        slug: "split-comparison".to_owned(),
+        title: "Before vs After Comparison".to_owned(),
+        subtitle: Some("Side-by-side comparison card".to_owned()),
+        caption: None,
+        watermark: None,
+        alt: None,
+        forbidden: Vec::new(),
+      },
+      canvas: CanvasConfig {
+        preset: CanvasPreset::Ppt16x9,
+        transparent: true,
+        min_font_size: Some(CanvasPreset::Ppt16x9.recommended_min_font_size()),
+        ..CanvasConfig::default()
+      },
+      theme: theme_cfg,
+      card: Card::Split(Box::new(SplitCard {
+        layout: SplitLayout::Horizontal,
+        ratio: 0.5,
+        left: CodePane {
+          label: "Before".to_owned(),
+          tone: Some(Tone::Danger),
+          filename: Some("before.rs".to_owned()),
+          language: "rust".to_owned(),
+          line_start: 1,
+          code: "let value = items.get(0).unwrap();\nprintln!(\"{value}\");\n".to_owned(),
+          focus: None,
+          diff: Vec::new(),
+          fold: Vec::new(),
+          annotations: Vec::new(),
+        },
+        right: CodePane {
+          label: "After".to_owned(),
+          tone: Some(Tone::Success),
+          filename: Some("after.rs".to_owned()),
+          language: "rust".to_owned(),
+          line_start: 1,
+          code: "if let Some(value) = items.first() {\n  println!(\"{value}\");\n}\n".to_owned(),
+          focus: None,
+          diff: Vec::new(),
+          fold: Vec::new(),
+          annotations: Vec::new(),
+        },
+        terminal: None,
+      })),
+      overrides: Overrides::default(),
+    },
+    NewCardKind::Diff => Document {
+      version: IR_VERSION.to_owned(),
+      meta: Meta {
+        slug: "code-diff".to_owned(),
+        title: "Refactor Diff".to_owned(),
+        subtitle: Some("Inline word-level diff".to_owned()),
+        caption: None,
+        watermark: None,
+        alt: None,
+        forbidden: Vec::new(),
+      },
+      canvas: CanvasConfig {
+        preset: CanvasPreset::Ppt16x9,
+        transparent: true,
+        min_font_size: Some(CanvasPreset::Ppt16x9.recommended_min_font_size()),
+        ..CanvasConfig::default()
+      },
+      theme: theme_cfg,
+      card: Card::Diff(DiffCard {
+        filename: Some("src/lib.rs".to_owned()),
+        language: "rust".to_owned(),
+        line_start: 1,
+        view: DiffView::WordInline,
+        before: Some("pub fn greet(name: &str) -> String {\n  format!(\"Hi {name}\")\n}\n".to_owned()),
+        after: Some(
+          "pub fn greet(name: &str) -> String {\n  format!(\"Hello, {name}!\")\n}\n".to_owned(),
+        ),
+        patch: None,
+        focus: None,
+        annotations: Vec::new(),
+        terminal: None,
+      }),
+      overrides: Overrides::default(),
+    },
+    NewCardKind::Sequence => Document {
+      version: IR_VERSION.to_owned(),
+      meta: Meta {
+        slug: "code-sequence".to_owned(),
+        title: "Step-by-Step Code Evolution".to_owned(),
+        subtitle: Some("Magic Move animation & progressive slides".to_owned()),
+        caption: None,
+        watermark: None,
+        alt: None,
+        forbidden: Vec::new(),
+      },
+      canvas: CanvasConfig {
+        preset: CanvasPreset::Video16x9,
+        transparent: true,
+        min_font_size: Some(CanvasPreset::Video16x9.recommended_min_font_size()),
+        ..CanvasConfig::default()
+      },
+      theme: theme_cfg,
+      card: Card::Sequence(SequenceCard {
+        filename: Some("src/handler.rs".to_owned()),
+        language: "rust".to_owned(),
+        line_start: 1,
+        fps: 30,
+        steps: vec![
+          SequenceStep {
+            id: "step-1".to_owned(),
+            title: Some("Initial implementation".to_owned()),
+            at: None,
+            duration_ms: Some(2200),
+            transition: TransitionKind::Cut,
+            transition_ms: 0,
+            camera: None,
+            code: Some(
+              "pub fn parse_port(raw: &str) -> u16 {\n  raw.parse().unwrap_or(8080)\n}\n".to_owned(),
+            ),
+            filename: None,
+            focus: None,
+            diff: Vec::new(),
+            fold: Vec::new(),
+            annotations: Vec::new(),
+            terminal: None,
+          },
+          SequenceStep {
+            id: "step-2".to_owned(),
+            title: Some("Explicit error propagation".to_owned()),
+            at: None,
+            duration_ms: Some(2600),
+            transition: TransitionKind::MagicMove,
+            transition_ms: 650,
+            camera: None,
+            code: Some(
+              "pub fn parse_port(raw: &str) -> Result<u16, ParseIntError> {\n  raw.trim().parse()\n}\n"
+                .to_owned(),
+            ),
+            filename: None,
+            focus: Some(FocusSpec {
+              mode: FocusMode::Spotlight,
+              dim_opacity: None,
+              context_lines: None,
+              items: vec![FocusItem {
+                target: Anchor::Match {
+                  pattern: "raw.trim().parse()".to_owned(),
+                  occurrence: 1,
+                },
+                tone: Tone::Success,
+                badge: Some("1".to_owned()),
+                label: Some("Propagate invalid port errors cleanly".to_owned()),
+              }],
+            }),
+            diff: Vec::new(),
+            fold: Vec::new(),
+            annotations: Vec::new(),
+            terminal: None,
+          },
+        ],
+      }),
+      overrides: Overrides::default(),
+    },
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -2938,5 +3313,70 @@ mod tests {
     // Undo restores step 2 cleanly.
     ws.undo().expect("undo delete");
     assert_eq!(ws.step_count(), 3);
+  }
+
+  #[test]
+  fn new_card_and_smart_open_or_import_work_across_ir_and_source_files() {
+    for kind in NewCardKind::ALL {
+      let ws = StudioWorkspace::new_card_with_fonts(kind, StudioFontOptions::default())
+        .expect("create starter card");
+      assert!(ws.file_path.is_none());
+      assert!(ws.dirty);
+      assert!(
+        ws.lint_report.is_strict_ok(),
+        "starter {:?} should pass strict lint: {:?}",
+        kind,
+        ws.lint_report.diagnostics
+      );
+      assert!(ws.preview.svg.contains("<svg "));
+    }
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    // 1. Source file (`.rs`) imports cleanly as an unsaved Single card without attaching file_path.
+    let rs_path = dir.path().join("demo.rs");
+    std::fs::write(
+      &rs_path,
+      "pub fn add(a: i32, b: i32) -> i32 {\n  a + b\n}\n",
+    )
+    .expect("write rs");
+    let (rs_ws, rs_kind) =
+      StudioWorkspace::open_or_import_path_with_fonts(&rs_path, StudioFontOptions::default())
+        .expect("import rs");
+    assert!(matches!(
+      rs_kind,
+      PathOpenKind::ImportedSource { ref language, truncated: false, .. } if language == "rust"
+    ));
+    assert!(
+      rs_ws.file_path.is_none(),
+      "imported source must never attach original source path as Save target"
+    );
+    assert!(rs_ws.raw_source.contains("pub fn add"));
+    assert!(rs_ws.preview.svg.contains(">pub</tspan>"));
+    assert!(rs_ws.preview.svg.contains(">add</tspan>"));
+
+    // 2. Non-IR JSON (`package.json`) imports cleanly as a JSON source card.
+    let pkg_path = dir.path().join("package.json");
+    std::fs::write(
+      &pkg_path,
+      "{\n  \"name\": \"demo\",\n  \"version\": \"1.0.0\"\n}\n",
+    )
+    .expect("write package.json");
+    let (pkg_ws, pkg_kind) =
+      StudioWorkspace::open_or_import_path_with_fonts(&pkg_path, StudioFontOptions::default())
+        .expect("import package.json");
+    assert!(matches!(
+      pkg_kind,
+      PathOpenKind::ImportedSource { ref language, .. } if language == "json"
+    ));
+    assert!(pkg_ws.file_path.is_none());
+
+    // 3. Valid CodeCard IR `.codecard.yaml` opens with live file_path attached.
+    let ir_path = dir.path().join("slide.codecard.yaml");
+    std::fs::write(&ir_path, BuiltInSample::PptSingle.source()).expect("write ir");
+    let (ir_ws, ir_kind) =
+      StudioWorkspace::open_or_import_path_with_fonts(&ir_path, StudioFontOptions::default())
+        .expect("open ir");
+    assert_eq!(ir_kind, PathOpenKind::IrFile);
+    assert_eq!(ir_ws.file_path.as_deref(), Some(ir_path.as_path()));
   }
 }

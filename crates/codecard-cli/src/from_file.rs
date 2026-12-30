@@ -16,6 +16,8 @@ use codecard_core::ir::{
   FocusSpec, Meta, Overrides, SequenceCard, SequenceStep, SingleCard, ThemeConfig, ThemePreset,
   Tone, TransitionKind,
 };
+pub use codecard_core::source::infer_language_from_path;
+use codecard_core::source::{derive_slug as core_derive_slug, display_path_label, slice_lines};
 use serde_json::json;
 
 use crate::IrFormatArg;
@@ -605,51 +607,6 @@ fn parse_inclusive_pair(a: &str, b: &str, raw: &str) -> Result<(usize, usize), S
   Ok((start, end))
 }
 
-fn slice_lines(
-  content: &str,
-  range: Option<(usize, usize)>,
-  dedent: bool,
-) -> Result<(String, u32), String> {
-  let all_lines: Vec<&str> = content.lines().collect();
-  if all_lines.is_empty() {
-    return Err("source file is empty".to_owned());
-  }
-  let (start_1, end_1) = match range {
-    Some((s, e)) => {
-      if s > all_lines.len() {
-        return Err(format!(
-          "start line {s} exceeds file line count ({})",
-          all_lines.len()
-        ));
-      }
-      (s, e.min(all_lines.len()))
-    }
-    None => (1, all_lines.len()),
-  };
-  let slice = &all_lines[(start_1 - 1)..end_1];
-  let common_indent = if dedent {
-    slice
-      .iter()
-      .filter(|l| !l.trim().is_empty())
-      .map(|l| l.bytes().take_while(|&b| b == b' ' || b == b'\t').count())
-      .min()
-      .unwrap_or(0)
-  } else {
-    0
-  };
-  let out_lines: Vec<&str> = slice
-    .iter()
-    .map(|l| {
-      if l.trim().is_empty() {
-        ""
-      } else {
-        &l[common_indent.min(l.len())..]
-      }
-    })
-    .collect();
-  Ok((out_lines.join("\n"), start_1 as u32))
-}
-
 fn extract_unified_hunks(raw_git_diff: &str) -> String {
   let mut out = Vec::new();
   let mut in_hunk = false;
@@ -721,89 +678,17 @@ fn run_git(cwd: &Path, args: &[&str]) -> Result<String, String> {
   Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// Infers a `two-face`/`syntect` language token from a filename or extension.
-#[must_use]
-pub fn infer_language_from_path(path: &Path) -> &'static str {
-  if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
-    let lower = name.to_ascii_lowercase();
-    if lower == "dockerfile" || lower.starts_with("dockerfile.") {
-      return "dockerfile";
-    }
-    if lower == "makefile" {
-      return "make";
-    }
-  }
-  match path
-    .extension()
-    .and_then(|e| e.to_str())
-    .map(str::to_ascii_lowercase)
-    .as_deref()
-  {
-    Some("rs") => "rust",
-    Some("ts") => "typescript",
-    Some("tsx") => "tsx",
-    Some("js" | "mjs" | "cjs") => "javascript",
-    Some("jsx") => "jsx",
-    Some("py") => "python",
-    Some("go") => "go",
-    Some("sql") => "sql",
-    Some("sh" | "bash" | "zsh") => "bash",
-    Some("yaml" | "yml") => "yaml",
-    Some("json") => "json",
-    Some("toml") => "toml",
-    Some("c" | "h") => "c",
-    Some("cc" | "cpp" | "cxx" | "hpp") => "cpp",
-    Some("java") => "java",
-    Some("kt" | "kts") => "kotlin",
-    Some("swift") => "swift",
-    Some("rb") => "ruby",
-    Some("php") => "php",
-    Some("css") => "css",
-    Some("html" | "htm") => "html",
-    Some("xml" | "svg") => "xml",
-    Some("md" | "mdx") => "markdown",
-    Some("diff" | "patch") => "diff",
-    _ => "txt",
-  }
-}
-
-fn display_path_label(path: &Path) -> String {
-  path
-    .to_string_lossy()
-    .trim_start_matches("./")
-    .replace('\\', "/")
-}
-
 fn derive_slug(path: &Path, git: Option<&str>, sequence: bool) -> String {
-  let stem = path
-    .file_stem()
-    .and_then(|s| s.to_str())
-    .unwrap_or("code-card");
-  let base: String = stem
-    .chars()
-    .map(|c| {
-      if c.is_ascii_alphanumeric() {
-        c.to_ascii_lowercase()
-      } else {
-        '-'
-      }
-    })
-    .collect();
-  let trimmed = base.trim_matches('-');
-  let clean = if trimmed.is_empty() {
-    "code-card"
-  } else {
-    trimmed
-  };
-  if git.is_some() {
+  let suffix = if git.is_some() {
     if sequence {
-      format!("{clean}-history")
+      Some("history")
     } else {
-      format!("{clean}-diff")
+      Some("diff")
     }
   } else {
-    clean.to_owned()
-  }
+    None
+  };
+  core_derive_slug(path, suffix)
 }
 
 #[cfg(test)]

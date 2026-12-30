@@ -15,6 +15,7 @@ pub mod ir;
 pub mod layout;
 pub mod lint;
 pub mod render;
+pub mod source;
 pub mod text;
 pub mod theme;
 #[cfg(feature = "wasm")]

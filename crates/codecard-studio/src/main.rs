@@ -6,7 +6,11 @@ use std::path::PathBuf;
 use codecard_core::render::RenderedPixmap;
 use codecard_core::render::export::render_svg_to_pixmap;
 use codecard_core::text::FontBundle;
-use codecard_studio::{BuiltInSample, StudioApp, StudioFontOptions, StudioLaunchConfig};
+use codecard_studio::{
+  BuiltInSample, OpenFileQueue, StudioApp, StudioFontOptions, StudioLaunchConfig,
+  decode_file_url_str,
+};
+use dioxus::desktop::tao::event::{Event, WindowEvent};
 use dioxus::desktop::tao::window::Icon;
 use dioxus::desktop::{Config, LogicalSize, WindowBuilder};
 use dioxus::prelude::*;
@@ -42,7 +46,9 @@ fn main() {
   #[cfg(target_os = "macos")]
   reexec_without_poisoned_dylib_env();
 
-  let config = parse_launch_config(raw_args.into_iter());
+  let open_queue = OpenFileQueue::default();
+  let mut config = parse_launch_config(raw_args.into_iter());
+  config.open_queue = open_queue.clone();
   let mut window = WindowBuilder::new()
     .with_title("CodeCard")
     .with_inner_size(LogicalSize::new(1440.0, 920.0))
@@ -54,7 +60,27 @@ fn main() {
     window = window.with_window_icon(Some(icon));
   }
 
-  let desktop_cfg = Config::new().with_window(window);
+  let event_queue = open_queue;
+  let desktop_cfg = Config::new()
+    .with_window(window)
+    .with_custom_event_handler(move |event, _| match event {
+      Event::Opened { urls } => {
+        for url in urls {
+          if let Ok(path) = url.to_file_path() {
+            event_queue.push_path(path);
+          } else {
+            event_queue.push_url_str(url.as_str());
+          }
+        }
+      }
+      Event::WindowEvent {
+        event: WindowEvent::DroppedFile(path),
+        ..
+      } => {
+        event_queue.push_path(path.clone());
+      }
+      _ => {}
+    });
 
   dioxus::LaunchBuilder::desktop()
     .with_cfg(desktop_cfg)
@@ -241,11 +267,7 @@ fn parse_launch_config(args: impl Iterator<Item = String>) -> StudioLaunchConfig
 }
 
 fn decode_file_arg(raw: &str) -> PathBuf {
-  if let Some(rest) = raw.strip_prefix("file://") {
-    PathBuf::from(rest.replace("%20", " "))
-  } else {
-    PathBuf::from(raw)
-  }
+  decode_file_url_str(raw)
 }
 
 #[cfg(test)]
