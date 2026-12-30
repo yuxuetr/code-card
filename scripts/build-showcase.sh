@@ -53,6 +53,8 @@ echo "==> Generating full PPTX / Vector PDF / 2x PNG showcase into dist/showcase
   --format png,pdf --scale 2.0 -o "$DIST_DIR" --strict >/dev/null
 "$BIN" render "$ROOT_DIR/fixtures/social-gradient-dracula.codecard.yaml" \
   --format png,pdf --scale 2.0 -o "$DIST_DIR" --strict >/dev/null
+"$BIN" render "$ROOT_DIR/fixtures/video-auth-refactor.codecard.json" \
+  --format pdf --all-steps -o "$DIST_DIR/auth-refactor-handout.pdf" --strict >/dev/null
 "$BIN" pptx export \
   "$ROOT_DIR/fixtures/ppt-tokio-mutex.codecard.yaml" \
   "$ROOT_DIR/fixtures/pdf-lock-comparison.codecard.yaml" \

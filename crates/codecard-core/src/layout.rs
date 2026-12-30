@@ -1793,6 +1793,11 @@ fn layout_pane(
         Some(prefix) => format!("{prefix}:{base_key}"),
         None => base_key,
       };
+      let focus_callout_gap = if focus_mode == FocusMode::Popout {
+        14.0
+      } else {
+        9.0
+      };
       let callout = build_inline_callout(
         key,
         false,
@@ -1805,7 +1810,7 @@ fn layout_pane(
         last_row_bottom - first_row_y,
         code_x,
         code_max_width,
-        cursor_y + 9.0,
+        cursor_y + focus_callout_gap,
         dx,
         dy,
         font_size,
@@ -2584,6 +2589,20 @@ mod tests {
       layout_document_step(&doc, 1, &mut engine, TextRenderMode::UsvgExact).expect("step 1");
     assert_eq!(step1.panes[0].focus_groups[0].mode, FocusMode::Popout);
     assert!(step1.panes[0].focus_groups[0].popout_scale > 1.0);
+    // Popout overlay expands +4px below `fg.rect.bottom()`; its focus label pointer must clear it.
+    let popout_fg = &step1.panes[0].focus_groups[0];
+    let popout_label = step1.panes[0]
+      .rows
+      .iter()
+      .find_map(|r| match r {
+        PaneRow::InlineCallout(ic) if !ic.is_annotation => Some(ic),
+        _ => None,
+      })
+      .expect("popout focus label present");
+    assert!(
+      popout_label.pill_rect.y - 5.0 >= popout_fg.rect.bottom() + 4.0 + 1.0,
+      "popout focus label pointer must clear the elevated +4px popout frame"
+    );
 
     let step2 =
       layout_document_step(&doc, 2, &mut engine, TextRenderMode::UsvgExact).expect("step 2");

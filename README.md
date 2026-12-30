@@ -138,7 +138,7 @@ codecard-studio fixtures/ppt-tokio-mutex.codecard.yaml
 
 ---
 
-## 里程碑进度（`39/39` 全部达成）
+## 里程碑进度（`45/45` 全部达成）
 
 - **Stage 0**（技术选型 Spike、IR v0.1 规格与 Workspace 脚手架）✅
 - **Stage 1 `v0.1`**（Pure-Rust 核心引擎、13 项红→绿门禁、SVG/PNG/PDF/PPTX 导出与占位注入、CLI/MCP 与 AI Skill）✅
@@ -146,7 +146,8 @@ codecard-studio fixtures/ppt-tokio-mutex.codecard.yaml
 - **Stage 3 `v0.3`**（Dioxus 0.7 + `dioxus-shadcn` 桌面 Studio、60fps JS 视口零逐帧 IPC、macOS 纯 PNG 剪贴板、`codecard md` 管线与 `< 4 MiB` WASM Playground）✅
 - **Stage 4 `v0.4`**（`codecard from-file` / `--git <range>` 真实代码与 Git 历史提取、已有 PDF 留白纯矢量 Form XObject 叠图、多平台 Release 分发与开源首发材料）✅
 - **Stage 5 `v0.5`**（20 套 WCAG-AA 深/浅主题全家桶、10 套纯矢量渐变壁纸背景 `canvas.backdrop`、`codecard themes` 5 级主题记忆、Visual/IR 双模式编辑 + 所见即所得语义锚点聚焦/标注/分镜步骤编辑器与原生 macOS `CodeCard.app` 安装脚本）✅
-- **Stage 6 `v0.5.0`**（创作者署名角标 `meta.watermark` 全管线、桌面端实时播放控制 + macOS Finder 双击/拖放打开 + 新建与任意源码导入 + 自定义渐变/版式滑块/行内 Token 与代码折叠可视化、视频 `--write-timeline` 字幕回写、展示集与 WASM Playground 全面升级及 `v0.5.0` 正式发版）✅
+- **Stage 6 `v0.5.0`–`v0.5.1`**（创作者署名角标 `meta.watermark` 全管线、桌面端实时播放控制 + macOS Finder 双击/拖放打开 + 新建与任意源码导入 + 自定义渐变/版式滑块/行内 Token 与代码折叠可视化、视频 `--write-timeline` 字幕回写、macOS Developer ID 签名与 Apple Notarization 公证流水线）✅
+- **Stage 7 `v0.5.2`**（`CodeCard.app` 全量 `dioxus-shadcn` 样式类补齐与 SSR 覆盖率回归门禁、透明画布边界与悬浮 HUD 收口、核心 Callout 间距与 20 主题自动 ≥5.2:1 对比度提亮、`sequence` 单步与多页 0 光栅纯矢量 PDF 导出、后台异步导出 + `Cmd+O`/`Cmd+E`/Recent Files/非阻塞未保存保护条 + Visual `card.diff` 增删改标记、`codecard watch` `notify` 零轮询事件监听与 MCP 10 工具闭环）✅
 
 ## 文档与资源索引
 
