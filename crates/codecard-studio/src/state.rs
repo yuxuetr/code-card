@@ -19,11 +19,11 @@ use codecard_core::config::UserConfig;
 use codecard_core::diagnostics::{Diagnostic, ValidationReport};
 use codecard_core::ir::{
   Anchor, AnchorRange, Annotation, AnnotationOverride, AnnotationPlacement, Backdrop, CameraMode,
-  CameraSpec, CanvasConfig, CanvasPreset, Card, ChromeStyle, CodePane, DiffCard, DiffView,
-  Document, FocusItem, FocusMode, FocusSpec, FoldRange, GradientStop, LinearGradientBackdrop, Meta,
-  OffsetOverride, Overrides, SequenceCard, SequenceStep, ShadowStyle, SingleCard, SplitCard,
-  SplitLayout, TerminalDock, ThemeConfig, ThemePreset, Tone, TransitionKind, ViewportOverride,
-  WrapMode,
+  CameraSpec, CanvasConfig, CanvasPreset, Card, ChromeStyle, CodePane, DiffCard, DiffMark,
+  DiffMarkKind, DiffView, Document, FocusItem, FocusMode, FocusSpec, FoldRange, GradientStop,
+  LinearGradientBackdrop, Meta, OffsetOverride, Overrides, SequenceCard, SequenceStep, ShadowStyle,
+  SingleCard, SplitCard, SplitLayout, TerminalDock, ThemeConfig, ThemePreset, Tone, TransitionKind,
+  ViewportOverride, WrapMode,
 };
 use codecard_core::lint::{FixResult, fix_document, validate_document};
 use codecard_core::render::export::{RenderedPixmap, render_svg_to_pixmap_with_fontdb};
@@ -334,7 +334,7 @@ impl StudioFontOptions {
     }
   }
 
-  fn build_text_engine(&self) -> TextEngine {
+  pub(crate) fn build_text_engine(&self) -> TextEngine {
     let mut bundle = FontBundle::default_bundle();
     for dir in &self.font_dirs {
       if dir.is_dir() {
@@ -373,7 +373,7 @@ pub enum EditorPaneScope {
   SplitRight,
 }
 
-/// Snapshot of lines, focus spec, and annotations for an active Visual Editor pane.
+/// Snapshot of lines, focus spec, annotations, folds, and diff marks for an active Visual Editor pane.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PaneAuthoringSnapshot {
   pub line_start: u32,
@@ -382,6 +382,8 @@ pub struct PaneAuthoringSnapshot {
   pub annotations: Vec<Annotation>,
   pub folds: Vec<FoldRange>,
   pub supports_fold: bool,
+  pub diff_marks: Vec<DiffMark>,
+  pub supports_diff_marks: bool,
 }
 
 /// Extracts up to 6 distinct candidate inline code tokens (calls, paths, identifiers) from one
@@ -1499,6 +1501,8 @@ impl StudioWorkspace {
         annotations: c.annotations.clone(),
         folds: c.fold.clone(),
         supports_fold: true,
+        diff_marks: c.diff.clone(),
+        supports_diff_marks: true,
       },
       Card::Split(s) => {
         let pane = match scope {
@@ -1512,6 +1516,8 @@ impl StudioWorkspace {
           annotations: pane.annotations.clone(),
           folds: pane.fold.clone(),
           supports_fold: true,
+          diff_marks: pane.diff.clone(),
+          supports_diff_marks: true,
         }
       }
       Card::Diff(d) => {
@@ -1528,6 +1534,8 @@ impl StudioWorkspace {
           annotations: d.annotations.clone(),
           folds: Vec::new(),
           supports_fold: false,
+          diff_marks: Vec::new(),
+          supports_diff_marks: false,
         }
       }
       Card::Sequence(seq) => {
@@ -1547,6 +1555,8 @@ impl StudioWorkspace {
           annotations: step.map(|s| s.annotations.clone()).unwrap_or_default(),
           folds: step.map(|s| s.fold.clone()).unwrap_or_default(),
           supports_fold: true,
+          diff_marks: step.map(|s| s.diff.clone()).unwrap_or_default(),
+          supports_diff_marks: true,
         }
       }
     }
@@ -1822,6 +1832,61 @@ impl StudioWorkspace {
         && fold_idx < folds.len()
       {
         folds.remove(fold_idx);
+      }
+    })
+  }
+
+  /// Appends a semantic line diff mark (`Added`, `Removed`, `Modified`) for 0-based
+  /// `start_idx..=end_idx` on `scope` with atomic Undo/Redo.
+  pub fn add_diff_mark_for_lines(
+    &mut self,
+    scope: EditorPaneScope,
+    start_idx: usize,
+    end_idx: usize,
+    kind: DiffMarkKind,
+  ) -> Result<(), String> {
+    let snap = self.pane_authoring_snapshot(scope);
+    if !snap.supports_diff_marks {
+      return Err("line diff marks are not supported on standalone diff cards".to_owned());
+    }
+    let target = synthesize_line_anchor(&snap.lines, snap.line_start, start_idx, end_idx);
+    let step_idx = self.active_step;
+    self.mutate_document("Add Line Diff Mark", |doc| {
+      if let Some(marks) = diff_marks_slot_mut(doc, scope, step_idx) {
+        marks.push(DiffMark { target, kind });
+      }
+    })
+  }
+
+  /// Updates the `kind` of line diff mark `mark_idx` on `scope`.
+  pub fn update_diff_mark_kind(
+    &mut self,
+    scope: EditorPaneScope,
+    mark_idx: usize,
+    kind: DiffMarkKind,
+  ) -> Result<(), String> {
+    let step_idx = self.active_step;
+    self.mutate_document("Change Diff Mark Kind", |doc| {
+      if let Some(marks) = diff_marks_slot_mut(doc, scope, step_idx)
+        && let Some(mark) = marks.get_mut(mark_idx)
+      {
+        mark.kind = kind;
+      }
+    })
+  }
+
+  /// Removes line diff mark `mark_idx` on `scope` with atomic Undo/Redo.
+  pub fn remove_diff_mark(
+    &mut self,
+    scope: EditorPaneScope,
+    mark_idx: usize,
+  ) -> Result<(), String> {
+    let step_idx = self.active_step;
+    self.mutate_document("Remove Line Diff Mark", |doc| {
+      if let Some(marks) = diff_marks_slot_mut(doc, scope, step_idx)
+        && mark_idx < marks.len()
+      {
+        marks.remove(mark_idx);
       }
     })
   }
@@ -2999,6 +3064,22 @@ fn fold_slot_mut(
   }
 }
 
+fn diff_marks_slot_mut(
+  doc: &mut Document,
+  scope: EditorPaneScope,
+  active_step: usize,
+) -> Option<&mut Vec<DiffMark>> {
+  match &mut doc.card {
+    Card::Single(c) => Some(&mut c.diff),
+    Card::Split(s) => match scope {
+      EditorPaneScope::SplitRight => Some(&mut s.right.diff),
+      _ => Some(&mut s.left.diff),
+    },
+    Card::Diff(_) => None,
+    Card::Sequence(seq) => seq.steps.get_mut(active_step).map(|s| &mut s.diff),
+  }
+}
+
 fn normalize_hex_color(raw: &str, fallback: &str) -> String {
   let trimmed = raw.trim();
   let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
@@ -3774,6 +3855,39 @@ mod tests {
     assert_eq!(
       ws.pane_authoring_snapshot(EditorPaneScope::Primary)
         .folds
+        .len(),
+      1
+    );
+
+    // 4. Visual line diff marks (`card.diff`) CRUD + semantic anchor + atomic Undo.
+    ws.add_diff_mark_for_lines(EditorPaneScope::Primary, 2, 2, DiffMarkKind::Added)
+      .expect("add diff mark");
+    let marks = ws
+      .pane_authoring_snapshot(EditorPaneScope::Primary)
+      .diff_marks;
+    assert_eq!(marks.len(), 1);
+    assert_eq!(marks[0].kind, DiffMarkKind::Added);
+
+    ws.update_diff_mark_kind(EditorPaneScope::Primary, 0, DiffMarkKind::Removed)
+      .expect("change diff mark kind");
+    assert_eq!(
+      ws.pane_authoring_snapshot(EditorPaneScope::Primary)
+        .diff_marks[0]
+        .kind,
+      DiffMarkKind::Removed
+    );
+
+    ws.remove_diff_mark(EditorPaneScope::Primary, 0)
+      .expect("remove diff mark");
+    assert!(
+      ws.pane_authoring_snapshot(EditorPaneScope::Primary)
+        .diff_marks
+        .is_empty()
+    );
+    ws.undo().expect("undo remove diff mark");
+    assert_eq!(
+      ws.pane_authoring_snapshot(EditorPaneScope::Primary)
+        .diff_marks
         .len(),
       1
     );

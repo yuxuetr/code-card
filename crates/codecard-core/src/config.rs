@@ -34,6 +34,9 @@ pub struct UserConfig {
   /// Whether on-demand local system font discovery is enabled (defaults to `true`).
   #[serde(default = "default_true")]
   pub system_fonts: bool,
+  /// Recently opened or saved `.codecard` IR files in desktop Studio (most recent first).
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub recent_files: Vec<PathBuf>,
 }
 
 impl Default for UserConfig {
@@ -44,6 +47,7 @@ impl Default for UserConfig {
       font_dirs: Vec::new(),
       font_files: Vec::new(),
       system_fonts: true,
+      recent_files: Vec::new(),
     }
   }
 }
@@ -162,6 +166,17 @@ impl UserConfig {
       })
       .unwrap_or_default()
   }
+
+  /// Inserts `path` at the front of `recent_files`, deduplicating and capping at `limit`.
+  pub fn record_recent_file(&mut self, path: PathBuf, limit: usize) {
+    if path.as_os_str().is_empty() || limit == 0 {
+      return;
+    }
+    let normalized = fs::canonicalize(&path).unwrap_or(path);
+    self.recent_files.retain(|existing| existing != &normalized);
+    self.recent_files.insert(0, normalized);
+    self.recent_files.truncate(limit);
+  }
 }
 
 /// Returns `true` when raw YAML/JSON IR text explicitly specifies a non-null `theme.preset`.
@@ -212,13 +227,30 @@ mod tests {
       "codecard-user-config-test-{}.yaml",
       std::process::id()
     ));
-    let cfg = UserConfig {
+    let mut cfg = UserConfig {
       theme: Some(ThemePreset::Dracula),
       font_family: Some("Monaco".to_owned()),
       font_dirs: vec![PathBuf::from("/Library/Fonts")],
       font_files: vec![PathBuf::from("/System/Library/Fonts/Monaco.ttf")],
       system_fonts: true,
+      recent_files: Vec::new(),
     };
+    cfg.record_recent_file(PathBuf::from("/tmp/first.codecard.yaml"), 2);
+    cfg.record_recent_file(PathBuf::from("/tmp/second.codecard.yaml"), 2);
+    cfg.record_recent_file(PathBuf::from("/tmp/first.codecard.yaml"), 2);
+    assert_eq!(
+      cfg.recent_files,
+      vec![
+        PathBuf::from("/tmp/first.codecard.yaml"),
+        PathBuf::from("/tmp/second.codecard.yaml"),
+      ]
+    );
+    cfg.record_recent_file(PathBuf::from("/tmp/third.codecard.yaml"), 2);
+    assert_eq!(cfg.recent_files.len(), 2);
+    assert_eq!(
+      cfg.recent_files[0],
+      PathBuf::from("/tmp/third.codecard.yaml")
+    );
     cfg.save_to_path(&tmp).expect("save config");
     let loaded = UserConfig::load_from_path(&tmp).expect("load config");
     let _ = fs::remove_file(&tmp);

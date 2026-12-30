@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use codecard_core::animate::format_timestamp_ms;
+use codecard_core::config::UserConfig;
 use codecard_core::diagnostics::DiagnosticSeverity;
 use codecard_core::ir::{
   AnnotationPlacement, Backdrop, CanvasPreset, Card, ChromeStyle, ShadowStyle, WrapMode,
@@ -36,7 +37,9 @@ use dioxus_shadcn::{
 };
 
 use crate::clipboard;
-use crate::export::{StudioExportFormat, export_workspace_to_path, ffmpeg_available};
+use crate::export::{
+  ExportSnapshot, StudioExportFormat, export_snapshot_in_background, ffmpeg_available,
+};
 use crate::fonts::bundled_font_face_css;
 use crate::highlight;
 use crate::state::{
@@ -70,6 +73,35 @@ pub struct CanvasContextMenuState {
   pub target: Option<SelectedCallout>,
 }
 
+/// Non-blocking action deferred when switching away from a buffer with unsaved edits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingDiscardAction {
+  NewCard(NewCardKind),
+  LoadSample(BuiltInSample),
+  OpenDialog,
+  ImportDialog,
+  OpenPath(PathBuf),
+}
+
+impl PendingDiscardAction {
+  fn describe(&self) -> String {
+    match self {
+      Self::NewCard(kind) => format!("create '{}'", kind.label()),
+      Self::LoadSample(sample) => format!("load '{}'", sample.label()),
+      Self::OpenDialog => "open another file".to_owned(),
+      Self::ImportDialog => "import a source file".to_owned(),
+      Self::OpenPath(path) => format!("open '{}'", short_path_label(path)),
+    }
+  }
+}
+
+fn short_path_label(path: &Path) -> String {
+  path
+    .file_name()
+    .and_then(|n| n.to_str())
+    .map_or_else(|| path.display().to_string(), ToOwned::to_owned)
+}
+
 /// Launch parameters for [`StudioApp`], supporting both CLI startup and deterministic
 /// `dioxus-ssr` unit/integration tests.
 #[derive(Debug, Clone, PartialEq)]
@@ -84,6 +116,8 @@ pub struct StudioLaunchConfig {
   pub initial_selected_callout: Option<SelectedCallout>,
   pub initial_context_menu: Option<CanvasContextMenuState>,
   pub initial_notices: Vec<StudioNotice>,
+  pub initial_recent_files: Vec<PathBuf>,
+  pub initial_pending_discard: Option<PendingDiscardAction>,
   pub font_options: StudioFontOptions,
   pub open_queue: OpenFileQueue,
 }
@@ -101,6 +135,8 @@ impl Default for StudioLaunchConfig {
       initial_selected_callout: None,
       initial_context_menu: None,
       initial_notices: Vec::new(),
+      initial_recent_files: Vec::new(),
+      initial_pending_discard: None,
       font_options: StudioFontOptions::default(),
       open_queue: OpenFileQueue::default(),
     }
@@ -182,6 +218,20 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
   let mut loop_playback = use_signal(|| true);
   let mut is_file_drag_over = use_signal(|| false);
   let mut last_opened_path: Signal<Option<(PathBuf, Instant)>> = use_signal(|| None);
+  let mut exporting_format: Signal<Option<StudioExportFormat>> = use_signal(|| None);
+  let initial_pending = config.initial_pending_discard.clone();
+  let mut pending_discard: Signal<Option<PendingDiscardAction>> =
+    use_signal(move || initial_pending.clone());
+  let initial_recents = config.initial_recent_files.clone();
+  let mut recent_files: Signal<Vec<PathBuf>> = use_signal(move || {
+    if !initial_recents.is_empty() || cfg!(test) {
+      initial_recents.clone()
+    } else {
+      UserConfig::load_default()
+        .map(|cfg| cfg.recent_files)
+        .unwrap_or_default()
+    }
+  });
   let open_queue = config.open_queue.clone();
 
   let mut push_notice = move |title: &str, desc: String, level: NoticeLevel| {
@@ -198,6 +248,86 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
         list.remove(0);
       }
     });
+  };
+
+  let mut remember_recent_file = move |path: &Path| {
+    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    recent_files.with_mut(|list| {
+      list.retain(|existing| existing != &canonical);
+      list.insert(0, canonical.clone());
+      list.truncate(8);
+    });
+    if !cfg!(test) {
+      let mut cfg = UserConfig::load_default().unwrap_or_default();
+      cfg.record_recent_file(canonical, 8);
+      let _ = cfg.save_default();
+    }
+  };
+
+  let mut start_async_export = move |fmt: StudioExportFormat, target: PathBuf| {
+    if exporting_format.peek().is_some() {
+      push_notice(
+        "Export In Progress",
+        "Wait for the current background export to finish.".to_owned(),
+        NoticeLevel::Warning,
+      );
+      return;
+    }
+    let snapshot = {
+      let ws = workspace.read();
+      ExportSnapshot::from_workspace(&ws)
+    };
+    if let Some(ref err) = snapshot.parse_error {
+      push_notice(
+        "Export Failed",
+        format!("fix IR syntax error before exporting: {err}"),
+        NoticeLevel::Error,
+      );
+      return;
+    }
+    exporting_format.set(Some(fmt));
+    let rx = export_snapshot_in_background(snapshot, fmt, target);
+    spawn(async move {
+      let outcome = match rx.await {
+        Ok(res) => res,
+        Err(_) => Err("background export worker exited unexpectedly".to_owned()),
+      };
+      exporting_format.set(None);
+      match outcome {
+        Ok(msg) => push_notice("Exported", msg, NoticeLevel::Success),
+        Err(err) => push_notice("Export Failed", err, NoticeLevel::Error),
+      }
+    });
+  };
+
+  let mut save_current_document = move || -> bool {
+    let (attached, default_name) = {
+      let ws = workspace.read();
+      (ws.file_path.is_some(), ws.display_name())
+    };
+    let save_result = if attached {
+      workspace.write().save()
+    } else if let Some(path) = rfd::FileDialog::new()
+      .set_file_name(&default_name)
+      .add_filter("CodeCard YAML", &["yaml", "codecard"])
+      .add_filter("CodeCard JSON", &["json"])
+      .save_file()
+    {
+      workspace.write().save_as(path)
+    } else {
+      return false;
+    };
+    match save_result {
+      Ok(path) => {
+        remember_recent_file(&path);
+        push_notice("Saved", path.display().to_string(), NoticeLevel::Success);
+        true
+      }
+      Err(err) => {
+        push_notice("Save Failed", err, NoticeLevel::Error);
+        false
+      }
+    }
   };
 
   let mut sync_camera_to_js = move |next_cam: ViewportCamera| {
@@ -250,11 +380,14 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
         context_menu.set(None);
         fit_stage_camera();
         match open_kind {
-          PathOpenKind::IrFile => push_notice(
-            "Opened File",
-            format!("Watching {} for external updates.", path.display()),
-            NoticeLevel::Success,
-          ),
+          PathOpenKind::IrFile => {
+            remember_recent_file(path);
+            push_notice(
+              "Opened File",
+              format!("Watching {} for external updates.", path.display()),
+              NoticeLevel::Success,
+            );
+          }
           PathOpenKind::ImportedSource {
             language,
             total_lines,
@@ -277,6 +410,101 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
         }
       }
       Err(err) => push_notice("Open Failed", err, NoticeLevel::Error),
+    }
+  };
+
+  let mut execute_switch_action = move |action: PendingDiscardAction| {
+    pending_discard.set(None);
+    match action {
+      PendingDiscardAction::NewCard(kind) => {
+        let font_opts = workspace.read().font_options().clone();
+        match StudioWorkspace::new_card_with_fonts(kind, font_opts) {
+          Ok(next) => {
+            is_playing.set(false);
+            workspace.set(next);
+            focus_source_line.set(None);
+            selected_callout.set(None);
+            context_menu.set(None);
+            fit_stage_camera();
+            push_notice("New Card", kind.label().to_owned(), NoticeLevel::Info);
+          }
+          Err(err) => push_notice("New Card Error", err, NoticeLevel::Error),
+        }
+      }
+      PendingDiscardAction::LoadSample(sample) => {
+        let font_opts = workspace.read().font_options().clone();
+        match StudioWorkspace::from_sample_with_fonts(sample, font_opts) {
+          Ok(next) => {
+            is_playing.set(false);
+            workspace.set(next);
+            focus_source_line.set(None);
+            selected_callout.set(None);
+            context_menu.set(None);
+            fit_stage_camera();
+            push_notice(
+              "Sample Loaded",
+              sample.label().to_owned(),
+              NoticeLevel::Info,
+            );
+          }
+          Err(err) => push_notice("Sample Error", err, NoticeLevel::Error),
+        }
+      }
+      PendingDiscardAction::OpenDialog => {
+        if let Some(path) = rfd::FileDialog::new()
+          .add_filter("CodeCard IR", &["yaml", "yml", "json", "codecard"])
+          .pick_file()
+        {
+          load_external_path(&path);
+        }
+      }
+      PendingDiscardAction::ImportDialog => {
+        if let Some(path) = rfd::FileDialog::new().pick_file() {
+          let font_opts = workspace.read().font_options().clone();
+          match StudioWorkspace::import_source_file_with_fonts(&path, font_opts) {
+            Ok((next, open_kind)) => {
+              is_playing.set(false);
+              workspace.set(next);
+              focus_source_line.set(None);
+              selected_callout.set(None);
+              context_menu.set(None);
+              fit_stage_camera();
+              if let PathOpenKind::ImportedSource {
+                language,
+                shown_lines,
+                total_lines,
+                truncated,
+              } = open_kind
+              {
+                let msg = if truncated {
+                  format!(
+                    "Imported {} ({language}, lines 1–{shown_lines} of {total_lines}).",
+                    path.display()
+                  )
+                } else {
+                  format!(
+                    "Imported {} ({language}, {shown_lines} lines).",
+                    path.display()
+                  )
+                };
+                push_notice("Imported Source", msg, NoticeLevel::Success);
+              }
+            }
+            Err(err) => push_notice("Import Failed", err, NoticeLevel::Error),
+          }
+        }
+      }
+      PendingDiscardAction::OpenPath(path) => {
+        load_external_path(&path);
+      }
+    }
+  };
+
+  let mut request_switch_action = move |action: PendingDiscardAction| {
+    if workspace.read().dirty {
+      pending_discard.set(Some(action));
+    } else {
+      execute_switch_action(action);
     }
   };
 
@@ -524,7 +752,6 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
   let display_name = ws_read.display_name();
   let is_dirty = ws_read.dirty;
   let active_sample = ws_read.active_sample;
-  let has_file = ws_read.file_path.is_some();
   let file_path_str = ws_read
     .file_path
     .as_ref()
@@ -676,6 +903,24 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
               push_notice("Redo", lbl, NoticeLevel::Info);
             }
           }
+          Key::Character(ref ch) if primary && ch.eq_ignore_ascii_case("o") => {
+            ev.prevent_default();
+            request_switch_action(PendingDiscardAction::OpenDialog);
+          }
+          Key::Character(ref ch) if primary && ch.eq_ignore_ascii_case("e") => {
+            ev.prevent_default();
+            let slug = workspace.read().doc.meta.slug.clone();
+            if let Some(target) = rfd::FileDialog::new()
+              .set_file_name(StudioExportFormat::Png2x.default_filename(&slug))
+              .add_filter(
+                StudioExportFormat::Png2x.label(),
+                &[StudioExportFormat::Png2x.extension()],
+              )
+              .save_file()
+            {
+              start_async_export(StudioExportFormat::Png2x, target);
+            }
+          }
           Key::Character(ref ch) if primary && ch.eq_ignore_ascii_case("s") && mods.shift() => {
             ev.prevent_default();
             let default_name = workspace.read().display_name();
@@ -687,6 +932,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
             {
               match workspace.write().save_as(path) {
                 Ok(saved) => {
+                  remember_recent_file(&saved);
                   push_notice("Saved As", saved.display().to_string(), NoticeLevel::Success)
                 }
                 Err(err) => push_notice("Save Failed", err, NoticeLevel::Error),
@@ -695,23 +941,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
           }
           Key::Character(ref ch) if primary && ch.eq_ignore_ascii_case("s") => {
             ev.prevent_default();
-            let default_name = workspace.read().display_name();
-            let res = if has_file {
-              workspace.write().save()
-            } else if let Some(path) = rfd::FileDialog::new()
-              .set_file_name(&default_name)
-              .add_filter("CodeCard YAML", &["yaml", "codecard"])
-              .add_filter("CodeCard JSON", &["json"])
-              .save_file()
-            {
-              workspace.write().save_as(path)
-            } else {
-              return;
-            };
-            match res {
-              Ok(path) => push_notice("Saved", path.display().to_string(), NoticeLevel::Success),
-              Err(err) => push_notice("Save Failed", err, NoticeLevel::Error),
-            }
+            let _ = save_current_document();
           }
           Key::Character(ref ch) if primary && (ch == "+" || ch == "=") => {
             ev.prevent_default();
@@ -769,19 +999,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
             "aria-label": "Create a new blank card",
             on_value_change: move |val: String| {
               if let Some(kind) = NewCardKind::from_id(&val) {
-                let font_opts = workspace.read().font_options().clone();
-                match StudioWorkspace::new_card_with_fonts(kind, font_opts) {
-                  Ok(next) => {
-                    is_playing.set(false);
-                    workspace.set(next);
-                    focus_source_line.set(None);
-                    selected_callout.set(None);
-                    context_menu.set(None);
-                    fit_stage_camera();
-                    push_notice("New Card", kind.label().to_owned(), NoticeLevel::Info);
-                  }
-                  Err(err) => push_notice("New Card Error", err, NoticeLevel::Error),
-                }
+                request_switch_action(PendingDiscardAction::NewCard(kind));
               }
             },
             NativeSelectOption {
@@ -804,19 +1022,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
             "aria-label": "Select built-in sample",
             on_value_change: move |val: String| {
               if let Some(sample) = BuiltInSample::from_id(&val) {
-                let font_opts = workspace.read().font_options().clone();
-                match StudioWorkspace::from_sample_with_fonts(sample, font_opts) {
-                  Ok(next) => {
-                    is_playing.set(false);
-                    workspace.set(next);
-                    focus_source_line.set(None);
-                    selected_callout.set(None);
-                    context_menu.set(None);
-                    fit_stage_camera();
-                    push_notice("Sample Loaded", sample.label().to_owned(), NoticeLevel::Info);
-                  }
-                  Err(err) => push_notice("Sample Error", err, NoticeLevel::Error),
-                }
+                request_switch_action(PendingDiscardAction::LoadSample(sample));
               }
             },
             if active_sample.is_none() {
@@ -840,16 +1046,43 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
           Button {
             variant: ButtonVariant::Outline,
             size: ButtonSize::Xs,
-            title: "Open .codecard.yaml / .json IR file",
+            title: "Open .codecard.yaml / .json IR file (Cmd/Ctrl O)",
             onclick: move |_| {
-              if let Some(path) = rfd::FileDialog::new()
-                .add_filter("CodeCard IR", &["yaml", "yml", "json", "codecard"])
-                .pick_file()
-              {
-                load_external_path(&path);
-              }
+              request_switch_action(PendingDiscardAction::OpenDialog);
             },
             "Open"
+          }
+
+          if !recent_files().is_empty() {
+            NativeSelect {
+              size: NativeSelectSize::Sm,
+              "data-testid": "studio-recent-select",
+              "aria-label": "Open recent CodeCard file",
+              on_value_change: move |val: String| {
+                if !val.is_empty() && val != "__recent" {
+                  request_switch_action(PendingDiscardAction::OpenPath(PathBuf::from(val)));
+                }
+              },
+              NativeSelectOption {
+                value: "__recent".to_owned(),
+                selected: true,
+                disabled: true,
+                "Recent"
+              }
+              for path in recent_files() {
+                {
+                  let full = path.display().to_string();
+                  let label = short_path_label(&path);
+                  rsx! {
+                    NativeSelectOption {
+                      key: "recent-{full}",
+                      value: full,
+                      "{label}"
+                    }
+                  }
+                }
+              }
+            }
           }
 
           Button {
@@ -858,37 +1091,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
             "data-testid": "studio-import-source-btn",
             title: "Import any source file (.rs, .ts, .py, .go, ...) as a code card",
             onclick: move |_| {
-              if let Some(path) = rfd::FileDialog::new().pick_file() {
-                let font_opts = workspace.read().font_options().clone();
-                match StudioWorkspace::import_source_file_with_fonts(&path, font_opts) {
-                  Ok((next, open_kind)) => {
-                    is_playing.set(false);
-                    workspace.set(next);
-                    focus_source_line.set(None);
-                    selected_callout.set(None);
-                    context_menu.set(None);
-                    fit_stage_camera();
-                    if let PathOpenKind::ImportedSource {
-                      language,
-                      shown_lines,
-                      total_lines,
-                      truncated,
-                    } = open_kind
-                    {
-                      let msg = if truncated {
-                        format!(
-                          "Imported {} ({language}, lines 1–{shown_lines} of {total_lines}).",
-                          path.display()
-                        )
-                      } else {
-                        format!("Imported {} ({language}, {shown_lines} lines).", path.display())
-                      };
-                      push_notice("Imported Source", msg, NoticeLevel::Success);
-                    }
-                  }
-                  Err(err) => push_notice("Import Failed", err, NoticeLevel::Error),
-                }
-              }
+              request_switch_action(PendingDiscardAction::ImportDialog);
             },
             "Import"
           }
@@ -898,23 +1101,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
             size: ButtonSize::Xs,
             title: "Save (Cmd/Ctrl S)",
             onclick: move |_| {
-              let default_name = workspace.read().display_name();
-              let save_result = if has_file {
-                workspace.write().save()
-              } else if let Some(path) = rfd::FileDialog::new()
-                .set_file_name(&default_name)
-                .add_filter("CodeCard YAML", &["yaml", "codecard"])
-                .add_filter("CodeCard JSON", &["json"])
-                .save_file()
-              {
-                workspace.write().save_as(path)
-              } else {
-                return;
-              };
-              match save_result {
-                Ok(path) => push_notice("Saved", path.display().to_string(), NoticeLevel::Success),
-                Err(err) => push_notice("Save Failed", err, NoticeLevel::Error),
-              }
+              let _ = save_current_document();
             },
             "Save"
           }
@@ -934,6 +1121,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
               {
                 match workspace.write().save_as(path) {
                   Ok(saved) => {
+                    remember_recent_file(&saved);
                     push_notice("Saved As", saved.display().to_string(), NoticeLevel::Success)
                   }
                   Err(err) => push_notice("Save Failed", err, NoticeLevel::Error),
@@ -1013,6 +1201,50 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
             size: ButtonSize::Xs,
             onclick: move |_| dark_chrome.set(!dark_chrome()),
             if dark_chrome() { "Light UI" } else { "Dark UI" }
+          }
+        }
+      }
+
+      if let Some(pending) = pending_discard() {
+        {
+          let pending_desc = pending.describe();
+          let action_after_save = pending.clone();
+          let action_discard = pending;
+          rsx! {
+            div {
+              class: "studio-unsaved-banner",
+              "data-testid": "studio-unsaved-banner",
+              span {
+                "Unsaved changes in '{display_name}'. Save before you {pending_desc}?"
+              }
+              div {
+                class: "studio-unsaved-actions",
+                Button {
+                  variant: ButtonVariant::Primary,
+                  size: ButtonSize::Xs,
+                  onclick: move |_| {
+                    if save_current_document() {
+                      execute_switch_action(action_after_save.clone());
+                    }
+                  },
+                  "Save & Continue"
+                }
+                Button {
+                  variant: ButtonVariant::Destructive,
+                  size: ButtonSize::Xs,
+                  onclick: move |_| {
+                    execute_switch_action(action_discard.clone());
+                  },
+                  "Discard"
+                }
+                Button {
+                  variant: ButtonVariant::Ghost,
+                  size: ButtonSize::Xs,
+                  onclick: move |_| pending_discard.set(None),
+                  "Cancel"
+                }
+              }
+            }
           }
         }
       }
@@ -2286,7 +2518,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
 
                       div {
                         class: "studio-section",
-                        div { class: "studio-section-title", "Deliverables (Pure Rust)" }
+                        div { class: "studio-section-title", "Deliverables (Pure Rust · Cmd/Ctrl E)" }
                         for fmt in [
                           StudioExportFormat::Svg,
                           StudioExportFormat::Png2x,
@@ -2296,21 +2528,22 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                         ] {
                           {
                             let slug_for_btn = doc_slug.clone();
+                            let active_exp = exporting_format();
+                            let is_loading = active_exp == Some(fmt);
                             rsx! {
                               Button {
                                 key: "exp-{fmt.extension()}-{fmt.label()}",
                                 variant: ButtonVariant::Outline,
                                 size: ButtonSize::Sm,
+                                loading: is_loading,
+                                disabled: active_exp.is_some() && !is_loading,
                                 onclick: move |_| {
                                   if let Some(target) = rfd::FileDialog::new()
                                     .set_file_name(fmt.default_filename(&slug_for_btn))
                                     .add_filter(fmt.label(), &[fmt.extension()])
                                     .save_file()
                                   {
-                                    match export_workspace_to_path(&mut workspace.write(), fmt, &target) {
-                                      Ok(msg) => push_notice("Exported", msg, NoticeLevel::Success),
-                                      Err(err) => push_notice("Export Failed", err, NoticeLevel::Error),
-                                    }
+                                    start_async_export(fmt, target);
                                   }
                                 },
                                 "{fmt.label()}"
@@ -2323,25 +2556,30 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                       div {
                         class: "studio-section",
                         div { class: "studio-section-title", "Transparent Video Overlay" }
+                        if preview.step_count <= 1 {
+                          span {
+                            class: "text-xs text-muted-foreground",
+                            "Single-step card: exports a static transparent clip. Use a multi-step 'sequence' card for Magic Move animations."
+                          }
+                        }
                         {
                           let slug_seq = doc_slug.clone();
                           let slug_webm = doc_slug.clone();
                           let slug_mov = doc_slug.clone();
+                          let active_exp = exporting_format();
+                          let seq_loading = active_exp == Some(StudioExportFormat::VideoPngSeq);
+                          let webm_loading = active_exp == Some(StudioExportFormat::VideoWebmAlpha);
+                          let mov_loading = active_exp == Some(StudioExportFormat::VideoProresAlpha);
                           rsx! {
                             Button {
                               variant: ButtonVariant::Outline,
                               size: ButtonSize::Sm,
+                              loading: seq_loading,
+                              disabled: active_exp.is_some() && !seq_loading,
                               onclick: move |_| {
                                 if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                                   let out_dir = dir.join(StudioExportFormat::VideoPngSeq.default_filename(&slug_seq));
-                                  match export_workspace_to_path(
-                                    &mut workspace.write(),
-                                    StudioExportFormat::VideoPngSeq,
-                                    &out_dir,
-                                  ) {
-                                    Ok(msg) => push_notice("Frames Exported", msg, NoticeLevel::Success),
-                                    Err(err) => push_notice("Export Failed", err, NoticeLevel::Error),
-                                  }
+                                  start_async_export(StudioExportFormat::VideoPngSeq, out_dir);
                                 }
                               },
                               "Export PNG Sequence (Zero-Dep)"
@@ -2349,21 +2587,15 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                             Button {
                               variant: ButtonVariant::Outline,
                               size: ButtonSize::Sm,
-                              disabled: !has_ffmpeg,
+                              loading: webm_loading,
+                              disabled: !has_ffmpeg || (active_exp.is_some() && !webm_loading),
                               onclick: move |_| {
                                 if let Some(target) = rfd::FileDialog::new()
                                   .set_file_name(StudioExportFormat::VideoWebmAlpha.default_filename(&slug_webm))
                                   .add_filter("WebM VP9 Alpha", &["webm"])
                                   .save_file()
                                 {
-                                  match export_workspace_to_path(
-                                    &mut workspace.write(),
-                                    StudioExportFormat::VideoWebmAlpha,
-                                    &target,
-                                  ) {
-                                    Ok(msg) => push_notice("Video Exported", msg, NoticeLevel::Success),
-                                    Err(err) => push_notice("Video Export Failed", err, NoticeLevel::Error),
-                                  }
+                                  start_async_export(StudioExportFormat::VideoWebmAlpha, target);
                                 }
                               },
                               if has_ffmpeg { "Export WebM VP9 Alpha (.webm)" } else { "WebM Alpha (requires ffmpeg)" }
@@ -2371,21 +2603,15 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                             Button {
                               variant: ButtonVariant::Outline,
                               size: ButtonSize::Sm,
-                              disabled: !has_ffmpeg,
+                              loading: mov_loading,
+                              disabled: !has_ffmpeg || (active_exp.is_some() && !mov_loading),
                               onclick: move |_| {
                                 if let Some(target) = rfd::FileDialog::new()
                                   .set_file_name(StudioExportFormat::VideoProresAlpha.default_filename(&slug_mov))
                                   .add_filter("ProRes 4444 Alpha", &["mov"])
                                   .save_file()
                                 {
-                                  match export_workspace_to_path(
-                                    &mut workspace.write(),
-                                    StudioExportFormat::VideoProresAlpha,
-                                    &target,
-                                  ) {
-                                    Ok(msg) => push_notice("Video Exported", msg, NoticeLevel::Success),
-                                    Err(err) => push_notice("Video Export Failed", err, NoticeLevel::Error),
-                                  }
+                                  start_async_export(StudioExportFormat::VideoProresAlpha, target);
                                 }
                               },
                               if has_ffmpeg { "Export ProRes 4444 Alpha (.mov)" } else { "ProRes 4444 (requires ffmpeg)" }
@@ -2767,6 +2993,7 @@ mod tests {
       assert!(html.contains(r#"data-testid="studio-canvas-inspector""#));
       if sample != BuiltInSample::DiffAuth {
         assert!(html.contains(r#"data-testid="studio-visual-folds""#));
+        assert!(html.contains(r#"data-testid="studio-visual-diff-marks""#));
       }
       assert!(html.contains(r#"data-testid="studio-svg-preview""#));
       assert!(html.contains(r#"data-studio-overlays="true""#));
@@ -3010,6 +3237,8 @@ mod tests {
             level: NoticeLevel::Error,
           },
         ],
+        initial_recent_files: vec![PathBuf::from("/tmp/demo.codecard.yaml")],
+        initial_pending_discard: Some(PendingDiscardAction::OpenDialog),
         ..StudioLaunchConfig::default()
       },
       StudioLaunchConfig {
@@ -3051,6 +3280,18 @@ mod tests {
     let ppt_html = dioxus_ssr::render(&ppt_dom);
     assert!(ppt_html.contains("studio-svg-frame is-transparent"));
     assert!(ppt_html.contains("data-dxui-roving-item"));
+
+    // Verify unsaved confirmation banner and recent files dropdown render cleanly.
+    let guard_cfg = StudioLaunchConfig {
+      initial_recent_files: vec![PathBuf::from("/tmp/demo.codecard.yaml")],
+      initial_pending_discard: Some(PendingDiscardAction::OpenDialog),
+      ..StudioLaunchConfig::default()
+    };
+    let mut guard_dom = VirtualDom::new_with_props(StudioApp, StudioAppProps { config: guard_cfg });
+    guard_dom.rebuild_in_place();
+    let guard_html = dioxus_ssr::render(&guard_dom);
+    assert!(guard_html.contains(r#"data-testid="studio-unsaved-banner""#));
+    assert!(guard_html.contains(r#"data-testid="studio-recent-select""#));
 
     // Reverse verification: verify the audit catches a deliberately omitted class.
     let without_sonner = STUDIO_CSS.replace(".bg-popover", ".bg-popover-removed");

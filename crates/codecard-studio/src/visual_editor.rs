@@ -6,8 +6,8 @@
 //! with full `overrides` isolation and atomic Undo/Redo.
 
 use codecard_core::ir::{
-  Anchor, AnnotationPlacement, CameraMode, Card, DiffView, FocusMode, SplitLayout, Tone,
-  TransitionKind,
+  Anchor, AnnotationPlacement, CameraMode, Card, DiffMarkKind, DiffView, FocusMode, SplitLayout,
+  Tone, TransitionKind,
 };
 use dioxus::prelude::*;
 use dioxus_shadcn::{
@@ -1590,6 +1590,130 @@ pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
         }
       }
 
+      // 4.6. Line Diff Marks (`card.diff`) interactive list.
+      if pane_snap.supports_diff_marks {
+        div {
+          class: "studio-section",
+          "data-testid": "studio-visual-diff-marks",
+          div {
+            class: "flex items-center justify-between gap-2",
+            div { class: "studio-section-title", "Line Diff Marks ({pane_snap.diff_marks.len()})" }
+            div {
+              class: "flex items-center gap-1",
+              Button {
+                variant: ButtonVariant::Outline,
+                size: ButtonSize::Xs,
+                title: "Mark selected line(s) as Added (+)",
+                onclick: move |_| {
+                  let (s, e) = sel_range.unwrap_or((0, 0));
+                  let _ =
+                    workspace
+                      .write()
+                      .add_diff_mark_for_lines(active_scope, s, e, DiffMarkKind::Added);
+                },
+                "+ Add"
+              }
+              Button {
+                variant: ButtonVariant::Outline,
+                size: ButtonSize::Xs,
+                title: "Mark selected line(s) as Removed (-)",
+                onclick: move |_| {
+                  let (s, e) = sel_range.unwrap_or((0, 0));
+                  let _ =
+                    workspace
+                      .write()
+                      .add_diff_mark_for_lines(active_scope, s, e, DiffMarkKind::Removed);
+                },
+                "− Del"
+              }
+              Button {
+                variant: ButtonVariant::Outline,
+                size: ButtonSize::Xs,
+                title: "Mark selected line(s) as Modified (~)",
+                onclick: move |_| {
+                  let (s, e) = sel_range.unwrap_or((0, 0));
+                  let _ = workspace.write().add_diff_mark_for_lines(
+                    active_scope,
+                    s,
+                    e,
+                    DiffMarkKind::Modified,
+                  );
+                },
+                "~ Mod"
+              }
+            }
+          }
+          if pane_snap.diff_marks.is_empty() {
+            span {
+              class: "text-xs text-muted-foreground",
+              "Select line(s) above and press + Add / − Del / ~ Mod to highlight line changes."
+            }
+          } else {
+            div {
+              class: "studio-item-list",
+              for (mark_idx, mark) in pane_snap.diff_marks.iter().enumerate() {
+                {
+                  let anchor_desc = format_anchor_summary(&mark.target);
+                  let cur_kind = mark.kind;
+                  let mark_status =
+                    resolve_anchor_badge(&mark.target, &pane_snap.lines, pane_snap.line_start);
+                  rsx! {
+                    div {
+                      key: "diff-mark-{mark_idx}",
+                      class: "studio-author-card",
+                      "data-testid": "studio-diff-mark-{mark_idx}",
+                      div {
+                        class: "flex items-center justify-between gap-1",
+                        div {
+                          class: "flex items-center gap-1",
+                          span { class: "studio-anchor-chip", "{anchor_desc}" }
+                          match &mark_status {
+                            Ok(loc) => rsx! {
+                              span { class: "studio-anchor-status is-ok", "✓ {loc}" }
+                            },
+                            Err(_) => rsx! {
+                              span { class: "studio-anchor-status is-err", "! No match" }
+                            },
+                          }
+                        }
+                        Button {
+                          variant: ButtonVariant::Ghost,
+                          size: ButtonSize::Xs,
+                          onclick: move |_| {
+                            let _ = workspace.write().remove_diff_mark(active_scope, mark_idx);
+                          },
+                          "×"
+                        }
+                      }
+                      NativeSelect {
+                        size: NativeSelectSize::Sm,
+                        "aria-label": "Diff mark kind",
+                        on_value_change: move |val: String| {
+                          if let Some(kind) = parse_diff_mark_kind(&val) {
+                            let _ =
+                              workspace
+                                .write()
+                                .update_diff_mark_kind(active_scope, mark_idx, kind);
+                          }
+                        },
+                        for (id, lbl, k) in DIFF_MARK_KIND_OPTIONS {
+                          NativeSelectOption {
+                            key: "dm-{mark_idx}-{id}",
+                            value: id.to_owned(),
+                            selected: cur_kind == k,
+                            "{lbl}"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
       // 5. Bottom Terminal Output Dock section (shared across all 4 card kinds).
       div {
         class: "studio-section",
@@ -1704,6 +1828,19 @@ const PLACEMENT_OPTIONS: [(&str, &str, AnnotationPlacement); 3] = [
   ("below", "Below Line", AnnotationPlacement::Below),
   ("right", "Right Margin", AnnotationPlacement::Right),
 ];
+
+const DIFF_MARK_KIND_OPTIONS: [(&str, &str, DiffMarkKind); 3] = [
+  ("added", "+ Added Line", DiffMarkKind::Added),
+  ("removed", "− Removed Line", DiffMarkKind::Removed),
+  ("modified", "~ Modified Line", DiffMarkKind::Modified),
+];
+
+fn parse_diff_mark_kind(raw: &str) -> Option<DiffMarkKind> {
+  DIFF_MARK_KIND_OPTIONS
+    .iter()
+    .find(|(id, _, _)| *id == raw)
+    .map(|(_, _, v)| *v)
+}
 
 const TRANSITION_OPTIONS: [(&str, &str, TransitionKind); 4] = [
   ("magic-move", "Magic Move", TransitionKind::MagicMove),

@@ -5,7 +5,7 @@
 //! transparent PNG video frame sequences, and optional `ffmpeg` Alpha video pipes.
 
 use std::io::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use codecard_core::animate::{
@@ -13,10 +13,35 @@ use codecard_core::animate::{
   stream_straight_rgba_frames, video_frame_dimensions,
 };
 use codecard_core::export::pptx::export_document_pptx;
-use codecard_core::render::render_document_all_steps_pdf;
-use codecard_core::text::TextRenderMode;
+use codecard_core::ir::Document;
+use codecard_core::render::{render_document_all_steps_pdf, render_document_step_png};
+use codecard_core::text::{TextEngine, TextRenderMode};
 
-use crate::state::StudioWorkspace;
+use crate::state::{StudioFontOptions, StudioWorkspace};
+
+/// Immutable, `Send`-safe export payload snapshotted from [`StudioWorkspace`] so heavy
+/// multi-frame video, 300 DPI PPTX, and multi-page vector PDF renders run off the UI thread.
+#[derive(Debug, Clone)]
+pub struct ExportSnapshot {
+  pub doc: Document,
+  pub svg: String,
+  pub font_options: StudioFontOptions,
+  pub step_index: usize,
+  pub parse_error: Option<String>,
+}
+
+impl ExportSnapshot {
+  #[must_use]
+  pub fn from_workspace(ws: &StudioWorkspace) -> Self {
+    Self {
+      doc: ws.doc.clone(),
+      svg: ws.preview.svg.clone(),
+      font_options: ws.font_options().clone(),
+      step_index: ws.preview.step_index,
+      parse_error: ws.parse_error.clone(),
+    }
+  }
+}
 
 /// Supported Studio one-click export formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,7 +104,48 @@ pub fn ffmpeg_available() -> bool {
     .is_ok_and(|s| s.success())
 }
 
-/// Exports the active workspace document to `target` in `format`.
+/// Spawns a dedicated background worker thread to run [`export_snapshot_to_path`] without
+/// blocking the Dioxus UI thread, resolving an event-driven oneshot channel (0 idle polling).
+#[must_use]
+pub fn export_snapshot_in_background(
+  snapshot: ExportSnapshot,
+  format: StudioExportFormat,
+  target: PathBuf,
+) -> tokio::sync::oneshot::Receiver<Result<String, String>> {
+  let (tx, rx) = tokio::sync::oneshot::channel();
+  std::thread::spawn(move || {
+    let result = export_snapshot_to_path(&snapshot, format, &target);
+    let _ = tx.send(result);
+  });
+  rx
+}
+
+/// Exports an immutable [`ExportSnapshot`] to `target` using an isolated [`TextEngine`].
+pub fn export_snapshot_to_path(
+  snapshot: &ExportSnapshot,
+  format: StudioExportFormat,
+  target: &Path,
+) -> Result<String, String> {
+  if let Some(ref err) = snapshot.parse_error {
+    return Err(format!("fix IR syntax error before exporting: {err}"));
+  }
+  if format == StudioExportFormat::Svg {
+    std::fs::write(target, snapshot.svg.as_bytes())
+      .map_err(|e| format!("failed to write SVG {}: {e}", target.display()))?;
+    return Ok(format!("Exported pure SVG to {}", target.display()));
+  }
+  let mut engine = snapshot.font_options.build_text_engine();
+  export_with_engine(
+    &snapshot.doc,
+    snapshot.step_index,
+    &snapshot.svg,
+    &mut engine,
+    format,
+    target,
+  )
+}
+
+/// Exports the active workspace document to `target` in `format` synchronously.
 pub fn export_workspace_to_path(
   ws: &mut StudioWorkspace,
   format: StudioExportFormat,
@@ -88,14 +154,29 @@ pub fn export_workspace_to_path(
   if let Some(ref err) = ws.parse_error {
     return Err(format!("fix IR syntax error before exporting: {err}"));
   }
+  let doc = ws.doc.clone();
+  let step_index = ws.preview.step_index;
+  let svg = ws.preview.svg.clone();
+  export_with_engine(&doc, step_index, &svg, ws.text_engine_mut(), format, target)
+}
+
+fn export_with_engine(
+  doc: &Document,
+  step_index: usize,
+  svg: &str,
+  engine: &mut TextEngine,
+  format: StudioExportFormat,
+  target: &Path,
+) -> Result<String, String> {
   match format {
     StudioExportFormat::Svg => {
-      std::fs::write(target, ws.preview.svg.as_bytes())
+      std::fs::write(target, svg.as_bytes())
         .map_err(|e| format!("failed to write SVG {}: {e}", target.display()))?;
       Ok(format!("Exported pure SVG to {}", target.display()))
     }
     StudioExportFormat::Png2x => {
-      let bytes = ws.render_current_png_bytes(2.0)?;
+      let bytes =
+        render_document_step_png(doc, step_index, engine, 2.0).map_err(|e| e.to_string())?;
       std::fs::write(target, &bytes)
         .map_err(|e| format!("failed to write PNG {}: {e}", target.display()))?;
       Ok(format!(
@@ -105,7 +186,8 @@ pub fn export_workspace_to_path(
       ))
     }
     StudioExportFormat::Png3x => {
-      let bytes = ws.render_current_png_bytes(3.0)?;
+      let bytes =
+        render_document_step_png(doc, step_index, engine, 3.0).map_err(|e| e.to_string())?;
       std::fs::write(target, &bytes)
         .map_err(|e| format!("failed to write 3× PNG {}: {e}", target.display()))?;
       Ok(format!(
@@ -115,9 +197,7 @@ pub fn export_workspace_to_path(
       ))
     }
     StudioExportFormat::VectorPdf => {
-      let doc = ws.doc.clone();
-      let bytes =
-        render_document_all_steps_pdf(&doc, ws.text_engine_mut()).map_err(|e| e.to_string())?;
+      let bytes = render_document_all_steps_pdf(doc, engine).map_err(|e| e.to_string())?;
       std::fs::write(target, &bytes)
         .map_err(|e| format!("failed to write PDF {}: {e}", target.display()))?;
       Ok(format!(
@@ -127,9 +207,7 @@ pub fn export_workspace_to_path(
       ))
     }
     StudioExportFormat::Pptx => {
-      let doc = ws.doc.clone();
-      let bytes =
-        export_document_pptx(&doc, ws.text_engine_mut(), 3.0).map_err(|e| e.to_string())?;
+      let bytes = export_document_pptx(doc, engine, 3.0).map_err(|e| e.to_string())?;
       std::fs::write(target, &bytes)
         .map_err(|e| format!("failed to write PPTX {}: {e}", target.display()))?;
       Ok(format!(
@@ -139,8 +217,8 @@ pub fn export_workspace_to_path(
       ))
     }
     StudioExportFormat::VideoPngSeq => {
-      let compiled = compile_for_raster(ws)?;
-      let fontdb = ws.text_engine_mut().usvg_fontdb();
+      let compiled = compile_doc_for_raster(doc, engine)?;
+      let fontdb = engine.usvg_fontdb();
       let stats = export_png_sequence(
         &compiled,
         fontdb,
@@ -165,8 +243,8 @@ pub fn export_workspace_to_path(
             .to_owned(),
         );
       }
-      let compiled = compile_for_raster(ws)?;
-      let fontdb = ws.text_engine_mut().usvg_fontdb();
+      let compiled = compile_doc_for_raster(doc, engine)?;
+      let fontdb = engine.usvg_fontdb();
       let (w, h) = video_frame_dimensions(&compiled, 1.0, true);
       let fps = compiled.storyboard.fps.max(1);
       let size_arg = format!("{w}x{h}");
@@ -290,10 +368,11 @@ pub fn export_workspace_to_path(
   }
 }
 
-fn compile_for_raster(ws: &mut StudioWorkspace) -> Result<CompiledStoryboard, String> {
-  let doc = ws.doc.clone();
-  let sb = build_storyboard(&doc, ws.text_engine_mut(), TextRenderMode::UsvgExact)
-    .map_err(|e| e.to_string())?;
+fn compile_doc_for_raster(
+  doc: &Document,
+  engine: &mut TextEngine,
+) -> Result<CompiledStoryboard, String> {
+  let sb = build_storyboard(doc, engine, TextRenderMode::UsvgExact).map_err(|e| e.to_string())?;
   Ok(CompiledStoryboard::compile(sb))
 }
 
@@ -379,5 +458,16 @@ card:
         .any(|w| w == b"/Subtype /Image"),
       "multi-page sequence PDF must stay 100% vector"
     );
+
+    // Background snapshot export runs off-thread and resolves the oneshot cleanly.
+    let bg_png_path = dir.path().join("bg-card.png");
+    let snap = ExportSnapshot::from_workspace(&ws_ppt);
+    let rx = export_snapshot_in_background(snap, StudioExportFormat::Png2x, bg_png_path.clone());
+    let bg_msg = rx
+      .blocking_recv()
+      .expect("background channel")
+      .expect("background export succeeds");
+    assert!(bg_msg.contains("PNG"));
+    assert!(bg_png_path.exists());
   }
 }
