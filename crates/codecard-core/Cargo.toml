@@ -18,6 +18,7 @@ animate = ["export-raster"]
 wasm = []
 
 [dependencies]
+cosmic-text.workspace = true
 schemars = { workspace = true, optional = true }
 serde.workspace = true
 serde-saphyr.workspace = true

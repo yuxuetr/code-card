@@ -4,7 +4,10 @@
 //! natively (CLI, MCP, Studio) and to `wasm32-unknown-unknown`.
 
 pub mod diagnostics;
+pub mod highlight;
 pub mod ir;
+pub mod text;
+pub mod theme;
 
 use std::sync::OnceLock;
 
