@@ -928,6 +928,8 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
     .unwrap_or(active_code_font.as_str())
     .to_owned();
   let cur_editor_font_size = editor_font_size();
+  let editor_typography_vars =
+    build_editor_typography_vars(&effective_editor_font, cur_editor_font_size);
   let editor_typography_css =
     build_editor_typography_css(&effective_editor_font, cur_editor_font_size);
   let canvas_preset_enum = ws_read.doc.canvas.preset;
@@ -1013,6 +1015,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
 
     div {
       class: "studio-shell",
+      style: "{editor_typography_vars}",
       tabindex: "0",
       "data-studio-root": "true",
       "data-ui-chrome": if dark_chrome() { "dark" } else { "light" },
@@ -3269,6 +3272,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
         rsx! {
           div {
             class: "studio-modal-backdrop",
+            style: "{editor_typography_vars}",
             "data-testid": "studio-settings-backdrop",
             onclick: move |_| settings_open.set(false),
             div {
@@ -3802,21 +3806,29 @@ fn editor_line_height_px(font_size: u16) -> u16 {
   scaled.max(clamped.saturating_add(5))
 }
 
+/// Builds inline CSS custom property declarations driving `--studio-editor-font`,
+/// `--studio-editor-size`, and `--studio-editor-line-height` across Visual & IR editors.
+#[must_use]
+fn build_editor_typography_vars(font_family: &str, font_size: u16) -> String {
+  let clamped = clamp_editor_font_size(font_size);
+  let lh = editor_line_height_px(clamped);
+  let safe = sanitize_css_font_family(font_family);
+  let stack = if safe.is_empty() || safe.eq_ignore_ascii_case("JetBrains Mono") {
+    "'JetBrains Mono', 'Noto Sans SC', ui-monospace, monospace".to_owned()
+  } else {
+    format!("'{safe}', 'JetBrains Mono', 'Noto Sans SC', ui-monospace, monospace")
+  };
+  format!(
+    "--studio-editor-font: {stack}; --studio-editor-size: {clamped}px; --studio-editor-line-height: {lh}px;"
+  )
+}
+
 /// Builds the tiny `:root` CSS override stylesheet driving `--studio-editor-font`,
 /// `--studio-editor-size`, and `--studio-editor-line-height` across Visual & IR editors.
 #[must_use]
 fn build_editor_typography_css(font_family: &str, font_size: u16) -> String {
-  let clamped = clamp_editor_font_size(font_size);
-  let lh = editor_line_height_px(clamped);
-  let safe = sanitize_css_font_family(font_family);
-  let stack = if safe.is_empty() {
-    "'JetBrains Mono', 'Noto Sans SC', ui-monospace, monospace".to_owned()
-  } else {
-    format!("'{safe}', 'Noto Sans SC', ui-monospace, monospace")
-  };
-  format!(
-    ":root {{ --studio-editor-font: {stack}; --studio-editor-size: {clamped}px; --studio-editor-line-height: {lh}px; }}"
-  )
+  let vars = build_editor_typography_vars(font_family, font_size);
+  format!(":root {{ {vars} }}")
 }
 
 const fn notice_to_sonner(level: NoticeLevel) -> SonnerVariant {
@@ -3837,6 +3849,20 @@ mod tests {
     assert!(
       !STUDIO_CSS.contains("backdrop-filter"),
       "Studio CSS must never use backdrop-filter (idle GPU/CPU overhead invariant)"
+    );
+  }
+
+  #[test]
+  fn studio_stylesheet_inherits_editor_font_into_code_elements() {
+    assert!(
+      STUDIO_CSS.contains(".studio-editor-pre code")
+        && STUDIO_CSS.contains(".studio-code-editor-pre code")
+        && STUDIO_CSS.contains(".studio-settings-preview-code code"),
+      "Studio CSS must explicitly inherit editor typography onto <code> inside highlighted <pre> editors so WebKit UA `code {{ font-family: monospace }}` never overrides custom fonts"
+    );
+    assert!(
+      STUDIO_CSS.contains("code, pre, kbd, samp"),
+      "Studio CSS must reset browser UA monospace override on inline/block code elements"
     );
   }
 
@@ -4199,9 +4225,15 @@ mod tests {
     assert!(settings_html.contains("编辑器字体"));
     assert!(settings_html.contains("字体大小"));
     assert!(settings_html.contains("15 px"));
-    assert!(settings_html.contains(
-      "--studio-editor-font: 'Monaco', 'Noto Sans SC', ui-monospace, monospace; --studio-editor-size: 15px; --studio-editor-line-height: 24px;"
-    ));
+    let expected_vars = "--studio-editor-font: 'Monaco', 'JetBrains Mono', 'Noto Sans SC', ui-monospace, monospace; --studio-editor-size: 15px; --studio-editor-line-height: 24px;";
+    assert!(settings_html.contains(expected_vars));
+    assert!(
+      settings_html
+        .matches("--studio-editor-size: 15px; --studio-editor-line-height: 24px;")
+        .count()
+        >= 3,
+      "expected editor typography vars on :root, .studio-shell, and .studio-modal-backdrop"
+    );
     let settings_main_end = settings_html.find("</main>").expect("</main> present");
     let settings_modal_pos = settings_html
       .find(r#"data-testid="studio-settings-modal""#)

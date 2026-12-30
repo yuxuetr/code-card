@@ -132,6 +132,10 @@ button, input, select, textarea {
   color: inherit;
 }
 
+code, pre, kbd, samp {
+  font: inherit;
+}
+
 button {
   appearance: none;
   -webkit-appearance: none;
@@ -601,6 +605,16 @@ html, body {
 .studio-code-editor-pre {
   pointer-events: none;
   color: var(--foreground);
+}
+
+.studio-editor-pre code,
+.studio-code-editor-pre code,
+.studio-settings-preview-code code {
+  display: block;
+  font: inherit;
+  font-variant-ligatures: inherit;
+  font-feature-settings: inherit;
+  letter-spacing: inherit;
 }
 
 .studio-code-editor-textarea {
@@ -1252,6 +1266,8 @@ html, body {
   font-family: var(--studio-editor-font);
   font-size: var(--studio-editor-size);
   line-height: var(--studio-editor-line-height);
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
   color: var(--foreground);
   border-left: 3px solid transparent;
   cursor: pointer;
