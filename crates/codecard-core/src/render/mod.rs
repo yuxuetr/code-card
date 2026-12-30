@@ -340,6 +340,13 @@ pub fn render_layout_svg(
     svg.push_str("  </g>\n");
   }
 
+  // Optional creator attribution watermark (right-aligned footer).
+  if let Some(ref wm) = layout.watermark {
+    svg.push_str("  <g id=\"watermark\" opacity=\"0.88\">\n");
+    emit_text_runs(&mut svg, &wm.runs, wm.x, wm.y, 1.0, true, text_mode, "    ");
+    svg.push_str("  </g>\n");
+  }
+
   svg.push_str("</svg>\n");
   svg
 }
@@ -1320,4 +1327,56 @@ pub fn escape_xml(input: &str) -> String {
 #[must_use]
 pub fn lerp_color(a: Color, b: Color, t: f32) -> Color {
   a.lerp(b, t)
+}
+
+#[cfg(all(test, feature = "bundled-fonts"))]
+mod watermark_tests {
+  use super::*;
+  use crate::ir::{Backdrop, BackdropPreset, Document};
+  use crate::layout::layout_document;
+
+  const FIXTURE_PPT: &str = include_str!("../../../../fixtures/ppt-tokio-mutex.codecard.yaml");
+  const FIXTURE_VIDEO: &str =
+    include_str!("../../../../fixtures/video-auth-refactor.codecard.json");
+
+  #[test]
+  fn watermark_avoids_caption_collision_and_renders_zero_raster_pdf() {
+    let mut engine = TextEngine::with_default_fonts();
+    let mut doc = Document::parse(FIXTURE_PPT).expect("parse ppt");
+    doc.canvas.backdrop = Some(Backdrop::Preset(BackdropPreset::Aurora));
+    doc.meta.watermark = Some("@codecard · github.com/yuxuetr/code-card".to_string());
+
+    let layout = layout_document(&doc, &mut engine, TextRenderMode::UsvgExact).expect("layout");
+    let cap = layout.caption.as_ref().expect("caption present");
+    let wm = layout.watermark.as_ref().expect("watermark present");
+    assert!(
+      wm.y > cap.y || wm.x >= cap.x,
+      "watermark must not collide horizontally with caption"
+    );
+
+    let svg = render_document_svg(&doc, &mut engine, SvgTarget::Web).expect("render svg");
+    assert!(svg.contains(r#"<g id="watermark""#));
+    assert!(svg.contains("@codecard"));
+
+    #[cfg(feature = "export-pdf")]
+    {
+      let pdf = render_document_pdf(&doc, &mut engine).expect("render pdf");
+      assert!(pdf.starts_with(b"%PDF-"));
+      let pdf_lossy = String::from_utf8_lossy(&pdf);
+      assert!(
+        !pdf_lossy.contains("/Subtype /Image"),
+        "PDF with gradient backdrop + watermark must stay 100% vector (0 raster XObjects)"
+      );
+    }
+
+    // Also verify animated Magic Move frames preserve watermark without flickering.
+    let mut vdoc = Document::parse(FIXTURE_VIDEO).expect("parse video");
+    vdoc.meta.watermark = Some("@codecard · 1080p".to_string());
+    let sb = crate::animate::build_storyboard(&vdoc, &mut engine, TextRenderMode::UsvgExact)
+      .expect("storyboard");
+    let compiled = crate::animate::CompiledStoryboard::compile(sb);
+    let mid_svg = compiled.render_svg_at(3800, TextRenderMode::BrowserClean, SvgTarget::Web);
+    assert!(mid_svg.contains(r#"<g id="watermark""#));
+    assert!(mid_svg.contains("@codecard"));
+  }
 }

@@ -11,6 +11,7 @@ meta:
   title: "Card Title"       # required, non-empty
   subtitle: "..."           # optional
   caption: "..."            # optional
+  watermark: "@handle"      # optional right-aligned footer attribution (collision-free with caption)
   alt: "..."                # optional (auto-synthesized if omitted)
   forbidden: []             # optional list of blocked terms
 canvas:

@@ -262,6 +262,7 @@ pub fn extract_document(opts: &ExtractOptions) -> Result<Document, String> {
       title,
       subtitle: None,
       caption: None,
+      watermark: None,
       alt: None,
       forbidden: Vec::new(),
     },

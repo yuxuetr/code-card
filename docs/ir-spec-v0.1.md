@@ -28,6 +28,7 @@ meta:                          # 必填，文档元数据、交付文件名与�
   title: "Avoid Holding Mutex Across .await" # 必填，卡片语义标题
   subtitle: null               # 可选，副标题/场景说明
   caption: null                # 可选，图注（文档/PDF 场景）
+  watermark: null              # 可选，右下角创作者署名/项目角标（自动与 caption 避碰并适配渐变背景高对比墨色）
   alt: null                    # 可选，无障碍描述与 SVG <desc>（省略时自动合成）
   forbidden: []                # 可选，禁用词列表（命中即触发 FORBIDDEN_TERM 错误）
 

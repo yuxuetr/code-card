@@ -267,6 +267,9 @@ pub struct Meta {
   pub subtitle: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub caption: Option<String>,
+  /// Optional subtle creator attribution / handle rendered right-aligned below the card frame.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub watermark: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub alt: Option<String>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]

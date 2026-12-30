@@ -301,6 +301,7 @@ pub struct CardLayout {
   pub panes: Vec<PaneLayout>,
   pub terminal: Option<TerminalLayout>,
   pub caption: Option<CaptionLayout>,
+  pub watermark: Option<CaptionLayout>,
   pub metrics: LayoutMetrics,
 }
 
@@ -350,7 +351,13 @@ impl CardLayout {
     let bottom = self
       .caption
       .as_ref()
-      .map_or(self.card_rect.bottom(), |c| c.y + 12.0);
+      .map_or(self.card_rect.bottom(), |c| c.y + 12.0)
+      .max(
+        self
+          .watermark
+          .as_ref()
+          .map_or(self.card_rect.bottom(), |w| w.y + 12.0),
+      );
     bottom + canvas_padding
   }
 }
@@ -448,7 +455,13 @@ pub fn layout_document_step_with_overrides(
         let bottom = best_layout
           .caption
           .as_ref()
-          .map_or(best_layout.card_rect.bottom(), |c| c.y + 18.0);
+          .map_or(best_layout.card_rect.bottom(), |c| c.y + 18.0)
+          .max(
+            best_layout
+              .watermark
+              .as_ref()
+              .map_or(best_layout.card_rect.bottom(), |w| w.y + 18.0),
+          );
         bottom + pad > h + 0.5
       });
       let width_overflow =
@@ -705,24 +718,27 @@ fn build_layout_pass(
 
   let card_rect = Rect::new(card_x, card_top, card_w, (inner_y - card_top).max(60.0));
 
-  // 5. Optional subtle caption below the card frame.
-  let caption_color = backdrop.map_or(theme.subtitle_fg, ResolvedBackdrop::contrasting_ink);
-  let caption = doc
+  // 5. Optional subtle caption & creator watermark below the card frame (collision-free).
+  let footer_ink = backdrop.map_or(theme.subtitle_fg, ResolvedBackdrop::contrasting_ink);
+  let mut caption_width = 0.0f32;
+  let mut caption = doc
     .meta
     .caption
     .as_deref()
-    .filter(|s| !s.trim().is_empty())
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
     .map(|cap| {
       let cap_size = (font_size * 0.72).clamp(11.0, 15.0);
       let span = StyledSpan {
         text: cap.to_string(),
-        color: caption_color,
+        color: footer_ink,
         bg: None,
         style: FontStyle::default(),
         byte_start: 0,
         byte_end: cap.len(),
       };
       let shaped = text_engine.shape_spans(&[span], FontRole::Ui, cap_size, None, true, mode);
+      caption_width = shaped.width;
       let cap_y = card_rect.bottom() + 24.0;
       let cap_x = card_x + ((card_w - shaped.width) * 0.5).max(0.0);
       CaptionLayout {
@@ -732,7 +748,52 @@ fn build_layout_pass(
       }
     });
 
-  let content_bottom = caption.as_ref().map_or(card_rect.bottom(), |c| c.y + 12.0);
+  let watermark = doc
+    .meta
+    .watermark
+    .as_deref()
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .map(|wm| {
+      let wm_size = (font_size * 0.68).clamp(10.5, 14.0);
+      let span = StyledSpan {
+        text: wm.to_string(),
+        color: footer_ink,
+        bg: None,
+        style: FontStyle::default(),
+        byte_start: 0,
+        byte_end: wm.len(),
+      };
+      let shaped = text_engine.shape_spans(&[span], FontRole::Ui, wm_size, None, true, mode);
+      let wm_x = (card_x + card_w - shaped.width - 4.0).max(card_x);
+      let mut wm_y = card_rect.bottom() + 24.0;
+
+      if let Some(ref mut cap) = caption
+        && cap.x + caption_width + 16.0 > wm_x
+      {
+        let left_cap_x = card_x + 4.0;
+        if left_cap_x + caption_width + 16.0 <= wm_x {
+          cap.x = left_cap_x;
+        } else {
+          wm_y = cap.y + 18.0;
+        }
+      }
+
+      CaptionLayout {
+        x: wm_x,
+        y: wm_y,
+        runs: shaped.runs,
+      }
+    });
+
+  let content_bottom = caption
+    .as_ref()
+    .map_or(card_rect.bottom(), |c| c.y + 12.0)
+    .max(
+      watermark
+        .as_ref()
+        .map_or(card_rect.bottom(), |w| w.y + 12.0),
+    );
   let natural_height = content_bottom + pad;
   let canvas_height = fixed_h.map_or(natural_height, |h| h.max(natural_height));
 
@@ -755,6 +816,7 @@ fn build_layout_pass(
     panes,
     terminal,
     caption,
+    watermark,
     metrics,
   };
 
@@ -2340,6 +2402,9 @@ pub fn shift_layout_y(layout: &mut CardLayout, dy: f32) {
   }
   if let Some(ref mut cap) = layout.caption {
     cap.y += dy;
+  }
+  if let Some(ref mut wm) = layout.watermark {
+    wm.y += dy;
   }
 }
 

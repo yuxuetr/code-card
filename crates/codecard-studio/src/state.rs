@@ -1461,6 +1461,13 @@ impl StudioWorkspace {
     })
   }
 
+  pub fn set_meta_watermark(&mut self, watermark: String) -> Result<(), String> {
+    let next = opt_non_empty(watermark);
+    self.mutate_document_coalesced("meta.watermark", "Edit Watermark", |doc| {
+      doc.meta.watermark = next;
+    })
+  }
+
   pub fn set_meta_slug(&mut self, slug: String) -> Result<(), String> {
     let clean = slug.trim().to_owned();
     if clean.is_empty() {

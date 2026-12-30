@@ -849,6 +849,12 @@ pub fn render_magic_move_svg_with_effects(
     svg.push_str("  </g>\n");
   }
 
+  if let Some(ref wm) = to_layout.watermark {
+    svg.push_str("  <g id=\"watermark\" opacity=\"0.88\">\n");
+    emit_text_runs(&mut svg, &wm.runs, wm.x, wm.y, 1.0, true, text_mode, "    ");
+    svg.push_str("  </g>\n");
+  }
+
   if has_cam {
     svg.push_str("  </g>\n");
   }

@@ -70,6 +70,7 @@ pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
   let title = ws.doc.meta.title.clone();
   let subtitle = ws.doc.meta.subtitle.clone().unwrap_or_default();
   let caption = ws.doc.meta.caption.clone().unwrap_or_default();
+  let watermark = ws.doc.meta.watermark.clone().unwrap_or_default();
   let slug = ws.doc.meta.slug.clone();
   let card = ws.doc.card.clone();
   let active_step = ws.active_step;
@@ -162,6 +163,20 @@ pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
                 let _ = workspace.write().set_meta_slug(ev.value());
               },
             }
+          }
+        }
+        label {
+          class: "studio-form-field",
+          span { class: "studio-form-label", "Creator Watermark" }
+          input {
+            class: "studio-form-input",
+            "data-testid": "studio-input-watermark",
+            r#type: "text",
+            placeholder: "@handle · project.dev (optional footer signature)",
+            value: "{watermark}",
+            oninput: move |ev: FormEvent| {
+              let _ = workspace.write().set_meta_watermark(ev.value());
+            },
           }
         }
       }

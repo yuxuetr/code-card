@@ -616,6 +616,9 @@ fn check_forbidden_terms(doc: &Document, out: &mut Vec<Diagnostic>) {
   if let Some(cap) = doc.meta.caption.as_deref() {
     scan("meta.caption", cap);
   }
+  if let Some(wm) = doc.meta.watermark.as_deref() {
+    scan("meta.watermark", wm);
+  }
   if let Some(alt) = doc.meta.alt.as_deref() {
     scan("meta.alt", alt);
   }
@@ -1400,6 +1403,16 @@ card:
         .iter()
         .any(|d| d.code == DiagnosticCode::ForbiddenTerm)
     );
+
+    let mut wm_doc = Document::parse(FIXTURE_PPT).expect("parse");
+    wm_doc.meta.watermark = Some("@dev · TODO_PLACEHOLDER".to_string());
+    let wm_red = validate_document(&wm_doc, &mut engine);
+    assert!(wm_red.diagnostics.iter().any(
+      |d| d.code == DiagnosticCode::ForbiddenTerm && d.path.as_deref() == Some("meta.watermark")
+    ));
+
+    wm_doc.meta.watermark = Some("@codecard · codecard.dev".to_string());
+    assert!(validate_document(&wm_doc, &mut engine).is_strict_ok());
 
     let clean = Document::parse(FIXTURE_PPT).expect("parse");
     assert!(validate_document(&clean, &mut engine).is_strict_ok());
