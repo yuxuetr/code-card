@@ -33,7 +33,7 @@ fn main() {
     match export_brand_icon_png(std::path::Path::new(out_path)) {
       Ok(()) => return,
       Err(err) => {
-        eprintln!("failed to export CodeCard Studio icon: {err}");
+        eprintln!("failed to export CodeCard icon: {err}");
         std::process::exit(1);
       }
     }
@@ -44,7 +44,7 @@ fn main() {
 
   let config = parse_launch_config(raw_args.into_iter());
   let mut window = WindowBuilder::new()
-    .with_title("CodeCard Studio")
+    .with_title("CodeCard")
     .with_inner_size(LogicalSize::new(1440.0, 920.0))
     .with_min_inner_size(LogicalSize::new(960.0, 640.0));
 

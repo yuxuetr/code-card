@@ -149,22 +149,23 @@ jobs:
           TAG="${{ steps.tag.outputs.value }}"
           mkdir -p dist
           if [ "${{ matrix.kind }}" = "dmg" ]; then
-            APP="dist/CodeCard Studio.app"
+            APP="dist/CodeCard.app"
             mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
             cp "target/${{ matrix.target }}/release/codecard-studio" "$APP/Contents/MacOS/codecard-studio"
             cat > "$APP/Contents/Info.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0"><dict>
+            <key>CFBundleDisplayName</key><string>CodeCard</string>
             <key>CFBundleExecutable</key><string>codecard-studio</string>
-            <key>CFBundleIdentifier</key><string>dev.codecard.studio</string>
-            <key>CFBundleName</key><string>CodeCard Studio</string>
+            <key>CFBundleIdentifier</key><string>dev.codecard.app</string>
+            <key>CFBundleName</key><string>CodeCard</string>
             <key>CFBundleShortVersionString</key><string>${TAG#v}</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>NSHighResolutionCapable</key><true/>
           </dict></plist>
           EOF
-            hdiutil create -volname "CodeCard Studio" -srcfolder "$APP" -ov -format UDZO \
+            hdiutil create -volname "CodeCard" -srcfolder "$APP" -ov -format UDZO \
               "dist/codecard-studio-${TAG}-${{ matrix.target }}.dmg"
           elif [ "${{ matrix.kind }}" = "zip" ]; then
             mkdir -p dist/stage

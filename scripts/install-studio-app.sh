@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build and install native macOS `CodeCard Studio.app` with pure-vector Retina icon,
+# Build and install native macOS `CodeCard.app` with pure-vector Retina icon,
 # `.codecard` / `.codecard.yaml` / `.codecard.json` document association, and zero
 # `LD_LIBRARY_PATH` / Homebrew dylib pollution.
 #
@@ -76,7 +76,8 @@ if otool -L "$BIN_PATH" | grep -Eq '/opt/homebrew|/usr/local/opt|/usr/local/Cell
 fi
 
 mkdir -p "$DEST_DIR"
-APP_DIR="$DEST_DIR/CodeCard Studio.app"
+APP_DIR="$DEST_DIR/CodeCard.app"
+LEGACY_APP_DIR="$DEST_DIR/CodeCard Studio.app"
 WORK_TMP="$(mktemp -d "${TMPDIR:-/tmp}/codecard-app-build.XXXXXX")"
 trap 'rm -rf "$WORK_TMP"' EXIT
 
@@ -104,7 +105,7 @@ done
 iconutil -c icns "$ICONSET" -o "$WORK_TMP/CodeCard.icns"
 
 echo "==> Assembling $APP_DIR ..."
-STAGE_APP="$WORK_TMP/CodeCard Studio.app"
+STAGE_APP="$WORK_TMP/CodeCard.app"
 mkdir -p "$STAGE_APP/Contents/MacOS" "$STAGE_APP/Contents/Resources"
 cp "$BIN_PATH" "$STAGE_APP/Contents/MacOS/codecard-studio"
 chmod +x "$STAGE_APP/Contents/MacOS/codecard-studio"
@@ -118,17 +119,17 @@ cat > "$STAGE_APP/Contents/Info.plist" <<EOF
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>CodeCard Studio</string>
+  <string>CodeCard</string>
   <key>CFBundleExecutable</key>
   <string>codecard-studio</string>
   <key>CFBundleIconFile</key>
   <string>CodeCard.icns</string>
   <key>CFBundleIdentifier</key>
-  <string>dev.codecard.studio</string>
+  <string>dev.codecard.app</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>CodeCard Studio</string>
+  <string>CodeCard</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
@@ -203,10 +204,17 @@ EOF
 plutil -lint "$STAGE_APP/Contents/Info.plist" >/dev/null
 codesign --force --deep --sign - "$STAGE_APP" >/dev/null 2>&1 || true
 
+LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+if [ -d "$LEGACY_APP_DIR" ]; then
+  if [ -x "$LSREG" ]; then
+    "$LSREG" -u "$LEGACY_APP_DIR" >/dev/null 2>&1 || true
+  fi
+  rm -rf "$LEGACY_APP_DIR"
+fi
+
 rm -rf "$APP_DIR"
 mv "$STAGE_APP" "$APP_DIR"
 
-LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 if [ -x "$LSREG" ]; then
   "$LSREG" -f "$APP_DIR" >/dev/null 2>&1 || true
 fi

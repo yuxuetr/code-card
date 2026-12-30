@@ -485,9 +485,9 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
     Theme::Light
   };
   let window_title = if is_dirty {
-    format!("● {display_name} — CodeCard Studio")
+    format!("● {display_name} — CodeCard")
   } else {
-    format!("{display_name} — CodeCard Studio")
+    format!("{display_name} — CodeCard")
   };
   let cur_selected = selected_callout();
   let cur_ctx_menu = context_menu();
@@ -573,7 +573,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
           div {
             class: "studio-brand",
             span { class: "studio-brand-badge", "</>" }
-            span { "CodeCard Studio" }
+            span { "CodeCard" }
           }
           div {
             class: "studio-file-chip",

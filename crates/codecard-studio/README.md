@@ -19,6 +19,6 @@ cargo run --release -p codecard-studio -- --sample video
 # 打开并实时监听磁盘上的 CodeCard IR 文件
 cargo run --release -p codecard-studio -- fixtures/ppt-tokio-mutex.codecard.yaml
 
-# 一键构建并安装原生 macOS CodeCard Studio.app（默认安装至 /Applications，或传 --user 至 ~/Applications）
+# 一键构建并安装原生 macOS CodeCard.app（默认安装至 /Applications，或传 --user 至 ~/Applications）
 ./scripts/install-studio-app.sh
 ```
