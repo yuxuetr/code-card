@@ -17,8 +17,9 @@ use codecard_core::animate::{CompiledStoryboard, Storyboard, build_storyboard};
 use codecard_core::config::UserConfig;
 use codecard_core::diagnostics::{Diagnostic, ValidationReport};
 use codecard_core::ir::{
-  AnnotationOverride, AnnotationPlacement, Backdrop, CanvasPreset, Card, ChromeStyle, Document,
-  OffsetOverride, Overrides, ShadowStyle, ThemePreset, ViewportOverride, WrapMode,
+  AnnotationOverride, AnnotationPlacement, Backdrop, CanvasPreset, Card, ChromeStyle, DiffView,
+  Document, OffsetOverride, Overrides, ShadowStyle, SplitLayout, TerminalDock, ThemePreset,
+  ViewportOverride, WrapMode,
 };
 use codecard_core::lint::{FixResult, fix_document, validate_document};
 use codecard_core::render::export::{RenderedPixmap, render_svg_to_pixmap_with_fontdb};
@@ -147,11 +148,15 @@ struct HistoryEntry {
   active_step: usize,
 }
 
+const COALESCE_WINDOW: Duration = Duration::from_millis(1_200);
+
 /// Bounded Undo/Redo stack recording discrete semantic & `overrides` edits.
 #[derive(Debug, Clone, Default)]
 pub struct HistoryStack {
   undo: VecDeque<HistoryEntry>,
   redo: Vec<HistoryEntry>,
+  last_coalesce_key: Option<String>,
+  last_push_at: Option<Instant>,
 }
 
 impl HistoryStack {
@@ -181,11 +186,36 @@ impl HistoryStack {
     }
     self.undo.push_back(entry);
     self.redo.clear();
+    self.reset_coalesce();
+  }
+
+  fn push_undo_coalesced(&mut self, coalesce_key: &str, entry: HistoryEntry) {
+    let within_window = self
+      .last_push_at
+      .is_some_and(|ts| ts.elapsed() < COALESCE_WINDOW);
+    if within_window && self.last_coalesce_key.as_deref() == Some(coalesce_key) {
+      self.last_push_at = Some(Instant::now());
+      self.redo.clear();
+      return;
+    }
+    if self.undo.len() >= MAX_HISTORY_ENTRIES {
+      self.undo.pop_front();
+    }
+    self.undo.push_back(entry);
+    self.redo.clear();
+    self.last_coalesce_key = Some(coalesce_key.to_owned());
+    self.last_push_at = Some(Instant::now());
+  }
+
+  fn reset_coalesce(&mut self) {
+    self.last_coalesce_key = None;
+    self.last_push_at = None;
   }
 
   fn clear(&mut self) {
     self.undo.clear();
     self.redo.clear();
+    self.reset_coalesce();
   }
 }
 
@@ -899,6 +929,364 @@ impl StudioWorkspace {
     })
   }
 
+  /// Updates `meta` fields (title, subtitle, caption, slug) from the Visual Editor.
+  pub fn set_meta_title(&mut self, title: String) -> Result<(), String> {
+    self.mutate_document_coalesced("meta.title", "Edit Title", |doc| {
+      doc.meta.title = title;
+    })
+  }
+
+  pub fn set_meta_subtitle(&mut self, subtitle: String) -> Result<(), String> {
+    let next = opt_non_empty(subtitle);
+    self.mutate_document_coalesced("meta.subtitle", "Edit Subtitle", |doc| {
+      doc.meta.subtitle = next;
+    })
+  }
+
+  pub fn set_meta_caption(&mut self, caption: String) -> Result<(), String> {
+    let next = opt_non_empty(caption);
+    self.mutate_document_coalesced("meta.caption", "Edit Caption", |doc| {
+      doc.meta.caption = next;
+    })
+  }
+
+  pub fn set_meta_slug(&mut self, slug: String) -> Result<(), String> {
+    let clean = slug.trim().to_owned();
+    if clean.is_empty() {
+      return Ok(());
+    }
+    self.mutate_document_coalesced("meta.slug", "Edit Slug", |doc| {
+      doc.meta.slug = clean;
+    })
+  }
+
+  /// Updates `Card::Single` filename, language, line_start, or code body.
+  pub fn set_single_filename(&mut self, filename: String) -> Result<(), String> {
+    let next = opt_non_empty(filename);
+    self.mutate_document_coalesced("single.filename", "Edit Filename", |doc| {
+      if let Card::Single(ref mut c) = doc.card {
+        c.filename = next;
+      }
+    })
+  }
+
+  pub fn set_single_language(&mut self, language: String) -> Result<(), String> {
+    let clean = language.trim().to_owned();
+    if clean.is_empty() {
+      return Ok(());
+    }
+    self.mutate_document("Change Language", |doc| {
+      if let Card::Single(ref mut c) = doc.card {
+        c.language = clean;
+      }
+    })
+  }
+
+  pub fn set_single_line_start(&mut self, line_start: u32) -> Result<(), String> {
+    let clamped = line_start.max(1);
+    self.mutate_document("Change Start Line", |doc| {
+      if let Card::Single(ref mut c) = doc.card {
+        c.line_start = clamped;
+      }
+    })
+  }
+
+  pub fn set_single_code(&mut self, code: String) -> Result<(), String> {
+    self.mutate_document_coalesced("single.code", "Edit Code", |doc| {
+      if let Card::Single(ref mut c) = doc.card {
+        c.code = code;
+      }
+    })
+  }
+
+  /// Updates `Card::Split` direction (`horizontal` / `vertical`).
+  pub fn set_split_layout(&mut self, layout: SplitLayout) -> Result<(), String> {
+    self.mutate_document("Change Split Layout", |doc| {
+      if let Card::Split(ref mut c) = doc.card {
+        c.layout = layout;
+      }
+    })
+  }
+
+  /// Updates one field of the left or right pane in a `Card::Split`.
+  pub fn update_split_pane(
+    &mut self,
+    is_right: bool,
+    coalesce_key: Option<&str>,
+    action_label: &str,
+    mutate_pane: impl FnOnce(&mut codecard_core::ir::CodePane),
+  ) -> Result<(), String> {
+    let apply = |doc: &mut Document| {
+      if let Card::Split(ref mut split) = doc.card {
+        let pane = if is_right {
+          &mut split.right
+        } else {
+          &mut split.left
+        };
+        mutate_pane(pane);
+      }
+    };
+    if let Some(key) = coalesce_key {
+      self.mutate_document_coalesced(key, action_label, apply)
+    } else {
+      self.mutate_document(action_label, apply)
+    }
+  }
+
+  /// Updates `Card::Diff` metadata, view mode, or before/after/patch payloads.
+  pub fn set_diff_view(&mut self, view: DiffView) -> Result<(), String> {
+    self.mutate_document("Change Diff View", |doc| {
+      if let Card::Diff(ref mut c) = doc.card {
+        c.view = view;
+      }
+    })
+  }
+
+  pub fn set_diff_filename(&mut self, filename: String) -> Result<(), String> {
+    let next = opt_non_empty(filename);
+    self.mutate_document_coalesced("diff.filename", "Edit Filename", |doc| {
+      if let Card::Diff(ref mut c) = doc.card {
+        c.filename = next;
+      }
+    })
+  }
+
+  pub fn set_diff_language(&mut self, language: String) -> Result<(), String> {
+    let clean = language.trim().to_owned();
+    if clean.is_empty() {
+      return Ok(());
+    }
+    self.mutate_document("Change Language", |doc| {
+      if let Card::Diff(ref mut c) = doc.card {
+        c.language = clean;
+      }
+    })
+  }
+
+  pub fn set_diff_line_start(&mut self, line_start: u32) -> Result<(), String> {
+    let clamped = line_start.max(1);
+    self.mutate_document("Change Start Line", |doc| {
+      if let Card::Diff(ref mut c) = doc.card {
+        c.line_start = clamped;
+      }
+    })
+  }
+
+  pub fn set_diff_before(&mut self, before: String) -> Result<(), String> {
+    self.mutate_document_coalesced("diff.before", "Edit Diff Before", |doc| {
+      if let Card::Diff(ref mut c) = doc.card {
+        c.patch = None;
+        c.before = Some(before);
+        if c.after.is_none() {
+          c.after = Some(String::new());
+        }
+      }
+    })
+  }
+
+  pub fn set_diff_after(&mut self, after: String) -> Result<(), String> {
+    self.mutate_document_coalesced("diff.after", "Edit Diff After", |doc| {
+      if let Card::Diff(ref mut c) = doc.card {
+        c.patch = None;
+        c.after = Some(after);
+        if c.before.is_none() {
+          c.before = Some(String::new());
+        }
+      }
+    })
+  }
+
+  pub fn set_diff_patch(&mut self, patch: String) -> Result<(), String> {
+    self.mutate_document_coalesced("diff.patch", "Edit Diff Patch", |doc| {
+      if let Card::Diff(ref mut c) = doc.card {
+        c.before = None;
+        c.after = None;
+        c.patch = Some(patch);
+      }
+    })
+  }
+
+  /// Updates shared `Card::Sequence` filename/language/line_start or active step content.
+  pub fn set_sequence_filename(&mut self, filename: String) -> Result<(), String> {
+    let next = opt_non_empty(filename);
+    self.mutate_document_coalesced("seq.filename", "Edit Filename", |doc| {
+      if let Card::Sequence(ref mut c) = doc.card {
+        c.filename = next;
+      }
+    })
+  }
+
+  pub fn set_sequence_language(&mut self, language: String) -> Result<(), String> {
+    let clean = language.trim().to_owned();
+    if clean.is_empty() {
+      return Ok(());
+    }
+    self.mutate_document("Change Language", |doc| {
+      if let Card::Sequence(ref mut c) = doc.card {
+        c.language = clean;
+      }
+    })
+  }
+
+  pub fn set_sequence_line_start(&mut self, line_start: u32) -> Result<(), String> {
+    let clamped = line_start.max(1);
+    self.mutate_document("Change Start Line", |doc| {
+      if let Card::Sequence(ref mut c) = doc.card {
+        c.line_start = clamped;
+      }
+    })
+  }
+
+  pub fn set_active_step_title(&mut self, title: String) -> Result<(), String> {
+    let idx = self.active_step;
+    let next = opt_non_empty(title);
+    self.mutate_document_coalesced(&format!("seq.step.{idx}.title"), "Edit Step Title", |doc| {
+      if let Card::Sequence(ref mut seq) = doc.card
+        && let Some(step) = seq.steps.get_mut(idx)
+      {
+        step.title = next;
+      }
+    })
+  }
+
+  pub fn set_active_step_filename(&mut self, filename: String) -> Result<(), String> {
+    let idx = self.active_step;
+    let next = opt_non_empty(filename);
+    self.mutate_document_coalesced(
+      &format!("seq.step.{idx}.filename"),
+      "Edit Step Filename",
+      |doc| {
+        if let Card::Sequence(ref mut seq) = doc.card
+          && let Some(step) = seq.steps.get_mut(idx)
+        {
+          step.filename = next;
+        }
+      },
+    )
+  }
+
+  pub fn set_active_step_code(&mut self, code: Option<String>) -> Result<(), String> {
+    let idx = self.active_step;
+    self.mutate_document_coalesced(&format!("seq.step.{idx}.code"), "Edit Step Code", |doc| {
+      if let Card::Sequence(ref mut seq) = doc.card
+        && let Some(step) = seq.steps.get_mut(idx)
+      {
+        step.code = code;
+      }
+    })
+  }
+
+  /// Returns the effective terminal dock for the active card (or active `sequence` step).
+  #[must_use]
+  pub fn active_terminal(&self) -> Option<&TerminalDock> {
+    match &self.doc.card {
+      Card::Single(c) => c.terminal.as_ref(),
+      Card::Split(c) => c.terminal.as_ref(),
+      Card::Diff(c) => c.terminal.as_ref(),
+      Card::Sequence(c) => c
+        .steps
+        .get(self.active_step)
+        .and_then(|s| s.terminal.as_ref()),
+    }
+  }
+
+  /// Enables or disables the bottom terminal output dock on the active card/step.
+  pub fn set_terminal_enabled(&mut self, enabled: bool) -> Result<(), String> {
+    let idx = self.active_step;
+    self.mutate_document(
+      if enabled {
+        "Enable Terminal Dock"
+      } else {
+        "Disable Terminal Dock"
+      },
+      |doc| {
+        let slot = terminal_slot_mut(doc, idx);
+        if let Some(target) = slot {
+          if enabled && target.is_none() {
+            *target = Some(TerminalDock {
+              command: Some("cargo test".to_owned()),
+              output: "test result: ok. 1 passed; 0 failed".to_owned(),
+              exit_code: Some(0),
+              ansi: true,
+            });
+          } else if !enabled {
+            *target = None;
+          }
+        }
+      },
+    )
+  }
+
+  pub fn set_terminal_command(&mut self, command: String) -> Result<(), String> {
+    let idx = self.active_step;
+    let next = opt_non_empty(command);
+    self.mutate_document_coalesced("term.cmd", "Edit Terminal Command", |doc| {
+      if let Some(Some(term)) = terminal_slot_mut(doc, idx) {
+        term.command = next;
+      }
+    })
+  }
+
+  pub fn set_terminal_output(&mut self, output: String) -> Result<(), String> {
+    let idx = self.active_step;
+    self.mutate_document_coalesced("term.out", "Edit Terminal Output", |doc| {
+      if let Some(Some(term)) = terminal_slot_mut(doc, idx) {
+        term.output = output;
+      }
+    })
+  }
+
+  pub fn set_terminal_exit_code(&mut self, exit_code: Option<i32>) -> Result<(), String> {
+    let idx = self.active_step;
+    self.mutate_document("Change Exit Code", |doc| {
+      if let Some(Some(term)) = terminal_slot_mut(doc, idx) {
+        term.exit_code = exit_code;
+      }
+    })
+  }
+
+  pub fn set_terminal_ansi(&mut self, ansi: bool) -> Result<(), String> {
+    let idx = self.active_step;
+    self.mutate_document("Toggle Terminal ANSI", |doc| {
+      if let Some(Some(term)) = terminal_slot_mut(doc, idx) {
+        term.ansi = ansi;
+      }
+    })
+  }
+
+  /// Mutates `Document` with keystroke coalescing so continuous typing in one Visual form
+  /// input forms a single clean Undo step instead of one entry per character.
+  pub fn mutate_document_coalesced(
+    &mut self,
+    coalesce_key: &str,
+    label: &str,
+    mutate: impl FnOnce(&mut Document),
+  ) -> Result<(), String> {
+    let mut next_doc = self.doc.clone();
+    mutate(&mut next_doc);
+    if next_doc == self.doc {
+      return Ok(());
+    }
+    let serialized = serialize_document(&next_doc, self.format)?;
+    self.history.push_undo_coalesced(
+      coalesce_key,
+      HistoryEntry {
+        label: label.to_owned(),
+        raw_source: self.raw_source.clone(),
+        doc: self.doc.clone(),
+        active_step: self.active_step,
+      },
+    );
+    self.doc = next_doc;
+    self.raw_source = serialized;
+    self.dirty = true;
+    self.parse_error = None;
+    self.parse_error_report = None;
+    self.clamp_active_step();
+    self.rebuild_derived()?;
+    Ok(())
+  }
+
   /// Mutates `Document` (e.g. theme/canvas settings in Inspector) with atomic Undo support.
   pub fn mutate_document(
     &mut self,
@@ -958,6 +1346,7 @@ impl StudioWorkspace {
     let Some(prev) = self.history.undo.pop_back() else {
       return Ok(None);
     };
+    self.history.reset_coalesce();
     let label = prev.label.clone();
     self.history.redo.push(HistoryEntry {
       label: label.clone(),
@@ -981,6 +1370,7 @@ impl StudioWorkspace {
     let Some(next) = self.history.redo.pop() else {
       return Ok(None);
     };
+    self.history.reset_coalesce();
     let label = next.label.clone();
     self.history.undo.push_back(HistoryEntry {
       label: label.clone(),
@@ -1295,6 +1685,23 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
   })
 }
 
+fn opt_non_empty(raw: String) -> Option<String> {
+  if raw.trim().is_empty() {
+    None
+  } else {
+    Some(raw)
+  }
+}
+
+fn terminal_slot_mut(doc: &mut Document, active_step: usize) -> Option<&mut Option<TerminalDock>> {
+  match &mut doc.card {
+    Card::Single(c) => Some(&mut c.terminal),
+    Card::Split(c) => Some(&mut c.terminal),
+    Card::Diff(c) => Some(&mut c.terminal),
+    Card::Sequence(c) => c.steps.get_mut(active_step).map(|s| &mut s.terminal),
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -1490,5 +1897,72 @@ mod tests {
       assert!(ws.custom_font_face_css().contains("font-family: 'Monaco';"));
       assert!(ws.lint_report.is_strict_ok());
     }
+  }
+
+  #[test]
+  fn visual_editor_content_mutators_sync_ir_preserve_overrides_and_support_undo() {
+    // 1. Single card: metadata, code, terminal dock, overrides preservation, and coalesced Undo.
+    let mut ws = StudioWorkspace::from_sample(BuiltInSample::PptSingle).expect("load single");
+    ws.nudge_annotation_override("snapshot_copy", 8.0, -4.0)
+      .expect("add override");
+    ws.set_meta_title("Visual Edited Title".to_owned())
+      .expect("set title");
+    ws.set_meta_title("Visual Edited Title v2".to_owned())
+      .expect("coalesced second title edit");
+    assert_eq!(ws.doc.meta.title, "Visual Edited Title v2");
+    assert!(ws.raw_source.contains("Visual Edited Title v2"));
+    assert!(ws.preview.svg.contains("Visual Edited Title v2"));
+    // Manual override must stay intact across visual edits.
+    assert_eq!(ws.doc.overrides.annotations["snapshot_copy"].dx, 8.0);
+
+    // Coalesced title edits revert in ONE undo step back to the original title.
+    ws.undo().expect("undo coalesced title");
+    assert_ne!(ws.doc.meta.title, "Visual Edited Title v2");
+    assert_ne!(ws.doc.meta.title, "Visual Edited Title");
+
+    ws.set_single_filename("src/new_worker.rs".to_owned())
+      .expect("set filename");
+    ws.set_single_language("rust".to_owned()).expect("set lang");
+    ws.set_terminal_enabled(false).expect("disable terminal");
+    assert!(ws.active_terminal().is_none());
+    ws.set_terminal_enabled(true).expect("re-enable terminal");
+    ws.set_terminal_command("cargo test --workspace".to_owned())
+      .expect("set terminal cmd");
+    assert_eq!(
+      ws.active_terminal().and_then(|t| t.command.as_deref()),
+      Some("cargo test --workspace")
+    );
+
+    // 2. Split card: left/right pane editing + layout direction toggle.
+    let mut split_ws = StudioWorkspace::from_sample(BuiltInSample::PdfSplit).expect("load split");
+    split_ws
+      .set_split_layout(SplitLayout::Vertical)
+      .expect("set vertical");
+    split_ws
+      .update_split_pane(true, Some("split.right.label"), "Edit Right Label", |p| {
+        p.label = "After (Lock-Free)".to_owned();
+      })
+      .expect("update right label");
+    assert!(split_ws.raw_source.contains("After (Lock-Free)"));
+    assert!(split_ws.preview.svg.contains("After (Lock-Free)"));
+
+    // 3. Diff card: before/after editing & view switch.
+    let mut diff_ws = StudioWorkspace::from_sample(BuiltInSample::DiffAuth).expect("load diff");
+    diff_ws
+      .set_diff_view(DiffView::Unified)
+      .expect("switch diff view");
+    diff_ws
+      .set_diff_after("pub fn verify(a: &[u8], b: &[u8]) -> bool { ct_eq(a, b) }".to_owned())
+      .expect("edit diff after");
+    assert!(diff_ws.raw_source.contains("ct_eq(a, b)"));
+
+    // 4. Sequence card: active step title & code update.
+    let mut seq_ws =
+      StudioWorkspace::from_sample(BuiltInSample::VideoSequence).expect("load sequence");
+    seq_ws.select_step(1).expect("select step 1");
+    seq_ws
+      .set_active_step_title("Step 2: Constant-Time Guard".to_owned())
+      .expect("set step title");
+    assert!(seq_ws.raw_source.contains("Constant-Time Guard"));
   }
 }

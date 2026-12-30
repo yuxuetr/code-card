@@ -45,6 +45,7 @@ use crate::viewport::{
   CalloutEntityKind, FREE_DRAG_GRID_STEP, MAX_ZOOM, MIN_ZOOM, ViewportCamera, ViewportCommand,
   ViewportEvent, viewport_eval_script,
 };
+use crate::visual_editor::VisualCardEditor;
 use crate::watcher::{FileWatcher, WatchEvent};
 
 const STUDIO_CSS: &str = include_str!("../assets/studio.css");
@@ -76,6 +77,7 @@ pub struct StudioLaunchConfig {
   pub initial_sample: BuiltInSample,
   pub initial_left_collapsed: bool,
   pub initial_right_collapsed: bool,
+  pub initial_left_mode: Option<String>,
   pub initial_dark_chrome: bool,
   pub initial_selected_callout: Option<SelectedCallout>,
   pub initial_context_menu: Option<CanvasContextMenuState>,
@@ -90,6 +92,7 @@ impl Default for StudioLaunchConfig {
       initial_sample: BuiltInSample::PptSingle,
       initial_left_collapsed: false,
       initial_right_collapsed: false,
+      initial_left_mode: None,
       initial_dark_chrome: true,
       initial_selected_callout: None,
       initial_context_menu: None,
@@ -120,6 +123,12 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
   let mut right_size = use_signal(|| 24.0_f64);
   let mut left_collapsed = use_signal(move || config.initial_left_collapsed);
   let mut right_collapsed = use_signal(move || config.initial_right_collapsed);
+  let mut left_mode = use_signal(move || {
+    config
+      .initial_left_mode
+      .clone()
+      .unwrap_or_else(|| "visual".to_owned())
+  });
   let mut dark_chrome = use_signal(move || config.initial_dark_chrome);
   let mut show_checker = use_signal(|| true);
   let mut right_tab = use_signal(|| "design".to_owned());
@@ -732,7 +741,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
             variant: ButtonVariant::Ghost,
             size: ButtonSize::Xs,
             onclick: move |_| left_collapsed.set(!left_collapsed()),
-            if left_collapsed() { "Show IR" } else { "Hide IR" }
+            if left_collapsed() { "Show Editor" } else { "Hide Editor" }
           }
           Button {
             variant: ButtonVariant::Ghost,
@@ -767,73 +776,101 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                 div {
                   class: "studio-editor-toolbar",
                   div {
-                    class: "flex items-center gap-2",
-                    span { class: "studio-pane-title", "IR Source" }
-                    Switch {
-                      checked: auto_apply(),
-                      size: SwitchSize::Sm,
-                      on_checked_change: move |checked: bool| auto_apply.set(checked),
+                    class: "studio-mode-tabs",
+                    "data-testid": "studio-left-mode-tabs",
+                    button {
+                      r#type: "button",
+                      class: "studio-mode-btn",
+                      "data-testid": "studio-mode-visual-btn",
+                      "data-active": if left_mode() == "visual" { "true" } else { "false" },
+                      onclick: move |_| left_mode.set("visual".to_owned()),
+                      "Visual"
                     }
-                    span { class: "text-xs text-muted-foreground", "Live" }
+                    button {
+                      r#type: "button",
+                      class: "studio-mode-btn",
+                      "data-testid": "studio-mode-source-btn",
+                      "data-active": if left_mode() == "source" { "true" } else { "false" },
+                      onclick: move |_| left_mode.set("source".to_owned()),
+                      "IR Source"
+                    }
                   }
-                  div {
-                    class: "flex items-center gap-1",
-                    if !auto_apply() {
+                  if left_mode() == "source" {
+                    div {
+                      class: "flex items-center gap-1.5",
+                      Switch {
+                        checked: auto_apply(),
+                        size: SwitchSize::Sm,
+                        on_checked_change: move |checked: bool| auto_apply.set(checked),
+                      }
+                      span { class: "text-xs text-muted-foreground", "Live" }
+                      if !auto_apply() {
+                        Button {
+                          variant: ButtonVariant::Primary,
+                          size: ButtonSize::Xs,
+                          onclick: move |_| {
+                            let draft = editor_draft();
+                            if let Err(err) = workspace.write().apply_raw_source(draft, "Apply IR") {
+                              push_notice("IR Parse Error", err, NoticeLevel::Error);
+                            }
+                          },
+                          "Apply"
+                        }
+                      }
                       Button {
-                        variant: ButtonVariant::Primary,
+                        variant: ButtonVariant::Outline,
                         size: ButtonSize::Xs,
                         onclick: move |_| {
-                          let draft = editor_draft();
-                          if let Err(err) = workspace.write().apply_raw_source(draft, "Apply IR") {
-                            push_notice("IR Parse Error", err, NoticeLevel::Error);
+                          match workspace.write().format_source() {
+                            Ok(()) => push_notice("Formatted", "Canonical IR formatted.".to_owned(), NoticeLevel::Info),
+                            Err(err) => push_notice("Format Failed", err, NoticeLevel::Error),
                           }
                         },
-                        "Apply"
+                        "Format"
                       }
                     }
-                    Button {
-                      variant: ButtonVariant::Outline,
-                      size: ButtonSize::Xs,
-                      onclick: move |_| {
-                        match workspace.write().format_source() {
-                          Ok(()) => push_notice("Formatted", "Canonical IR formatted.".to_owned(), NoticeLevel::Info),
-                          Err(err) => push_notice("Format Failed", err, NoticeLevel::Error),
-                        }
-                      },
-                      "Format"
+                  } else {
+                    Badge {
+                      variant: BadgeVariant::Secondary,
+                      size: BadgeSize::Sm,
+                      "{card_kind}"
                     }
                   }
                 }
 
-                div {
-                  class: "studio-editor-wrap",
-                  "data-testid": "studio-ir-editor",
-                  pre {
-                    class: "studio-editor-gutter",
-                    "aria-hidden": "true",
-                    dangerous_inner_html: "{gutter_html}",
-                  }
+                if left_mode() == "visual" {
+                  VisualCardEditor { workspace }
+                } else {
                   div {
-                    class: "studio-editor-surface",
+                    class: "studio-editor-wrap",
+                    "data-testid": "studio-ir-editor",
                     pre {
-                      class: "studio-editor-pre",
+                      class: "studio-editor-gutter",
                       "aria-hidden": "true",
-                      code { dangerous_inner_html: "{highlighted_html}" }
+                      dangerous_inner_html: "{gutter_html}",
                     }
-                    textarea {
-                      class: "studio-editor-textarea",
-                      spellcheck: "false",
-                      autocomplete: "off",
-                      autocapitalize: "off",
-                      value: "{editor_draft}",
-                      oninput: move |ev: FormEvent| {
-                        let next = ev.value();
-                        editor_draft.set(next.clone());
-                        if auto_apply() {
-                          last_synced_source.set(next.clone());
-                          let _ = workspace.write().apply_raw_source(next, "Edit IR");
-                        }
-                      },
+                    div {
+                      class: "studio-editor-surface",
+                      pre {
+                        class: "studio-editor-pre",
+                        "aria-hidden": "true",
+                        code { dangerous_inner_html: "{highlighted_html}" }
+                      }
+                      textarea {
+                        class: "studio-editor-textarea",
+                        spellcheck: "false",
+                        autocomplete: "off",
+                        autocapitalize: "off",
+                        value: "{editor_draft}",
+                        oninput: move |ev: FormEvent| {
+                          let next = ev.value();
+                          editor_draft.set(next.clone());
+                          if auto_apply() {
+                            last_synced_source.set(next.clone());
+                            let _ = workspace.write().apply_raw_source(next, "Edit IR");
+                          }
+                        },
+                      }
                     }
                   }
                 }
@@ -1632,6 +1669,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                                 onclick: move |_| {
                                   if let Some(line_no) = located_line {
                                     focus_source_line.set(Some(line_no));
+                                    left_mode.set("source".to_owned());
                                     if left_collapsed() {
                                       left_collapsed.set(false);
                                     }
@@ -2134,6 +2172,11 @@ mod tests {
 
       assert!(html.contains(r#"data-studio-root="true""#));
       assert!(html.contains(r#"data-testid="studio-left-panel""#));
+      assert!(html.contains(r#"data-testid="studio-left-mode-tabs""#));
+      assert!(html.contains(r#"data-testid="studio-visual-editor""#));
+      assert!(html.contains(r#"data-testid="studio-visual-meta""#));
+      assert!(html.contains(r#"data-testid="studio-visual-content""#));
+      assert!(html.contains(r#"data-testid="studio-visual-terminal""#));
       assert!(html.contains(r#"data-testid="studio-center-panel""#));
       assert!(html.contains(r#"data-testid="studio-right-panel""#));
       assert!(html.contains(r#"data-testid="studio-viewport-toolbar""#));
@@ -2177,6 +2220,17 @@ mod tests {
         assert!(html.contains(r#"data-testid="studio-sequence-timeline""#));
       }
     }
+
+    // Verify IR Source mode also renders syntax-highlighted YAML/JSON editor cleanly.
+    let src_cfg = StudioLaunchConfig {
+      initial_sample: BuiltInSample::PptSingle,
+      initial_left_mode: Some("source".to_owned()),
+      ..StudioLaunchConfig::default()
+    };
+    let mut src_dom = VirtualDom::new_with_props(StudioApp, StudioAppProps { config: src_cfg });
+    src_dom.rebuild_in_place();
+    let src_html = dioxus_ssr::render(&src_dom);
+    assert!(src_html.contains(r#"data-testid="studio-ir-editor""#));
   }
 
   #[test]

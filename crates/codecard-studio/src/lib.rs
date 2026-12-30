@@ -11,6 +11,7 @@ pub mod fonts;
 pub mod highlight;
 pub mod state;
 pub mod viewport;
+pub mod visual_editor;
 pub mod watcher;
 
 pub use app::{StudioApp, StudioLaunchConfig};
