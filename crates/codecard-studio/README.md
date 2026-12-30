@@ -22,4 +22,15 @@ cargo run --release -p codecard-studio -- fixtures/ppt-tokio-mutex.codecard.yaml
 
 # 一键构建并安装原生 macOS CodeCard.app（默认安装至 /Applications，或传 --user 至 ~/Applications）
 ./scripts/install-studio-app.sh
+
+# 打包带 /Applications 快捷方式的 macOS .dmg（支持 --sign-identity 传入 Developer ID Application）
+./scripts/install-studio-app.sh --dmg dist/CodeCard.dmg
 ```
+
+## macOS Developer ID 签名与 Apple 公证（Release CI）
+
+`.github/workflows/release.yml` 已接入条件式 Developer ID 签名与 Apple Notarization（覆盖 `CodeCard.app` `.dmg` 与 `codecard` macOS CLI 二进制）：
+- 在仓库 GitHub Actions Secrets 中配置以下 7 项时，Release 流水线自动执行 Hardened Runtime 签名、Apple `notarytool` 公证、`stapler` 装订与 `spctl` Gatekeeper 校验：
+  - 签名证书组：`APPLE_SIGNING_IDENTITY`、`APPLE_CERTIFICATE`（`.p12` Base64）、`APPLE_CERTIFICATE_PASSWORD`、`KEYCHAIN_PASSWORD`
+  - 公证密钥组：`APPLE_API_KEY`、`APPLE_API_ISSUER`、`APPLE_API_KEY_P8`（`.p8` Base64）
+- 未配置全部 Secrets 时（如 Fork / 本地测试）自动降级为完整 ad-hoc 签名；若仅配置部分 Secrets，流水线立即 fail-fast 阻止误发未公证包。

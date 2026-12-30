@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Build and install native macOS `CodeCard.app` with pure-vector Retina icon,
-# `.codecard` / `.codecard.yaml` / `.codecard.json` document association, and zero
-# `LD_LIBRARY_PATH` / Homebrew dylib pollution.
+# Build, sign, and install native macOS `CodeCard.app` (or package a signed `.dmg`)
+# with pure-vector Retina icon, `.codecard` / `.codecard.yaml` / `.codecard.json`
+# document association, and zero Homebrew dylib pollution.
 #
 # Usage:
-#   ./scripts/install-studio-app.sh                     # Install into /Applications
-#   ./scripts/install-studio-app.sh --user              # Install into ~/Applications
-#   ./scripts/install-studio-app.sh --dest /tmp/out     # Install into custom directory
-#   ./scripts/install-studio-app.sh --no-build          # Reuse existing release binary
+#   ./scripts/install-studio-app.sh                              # Build & install into /Applications (ad-hoc signed)
+#   ./scripts/install-studio-app.sh --user                       # Install into ~/Applications
+#   ./scripts/install-studio-app.sh --dest /tmp/out              # Install into custom directory
+#   ./scripts/install-studio-app.sh --no-build                   # Reuse existing release binary
+#   ./scripts/install-studio-app.sh --bin path/to/codecard-studio --version 0.5.0 --dmg dist/CodeCard.dmg
+#   ./scripts/install-studio-app.sh --sign-identity "Developer ID Application: Name (TEAMID)" --dmg dist/CodeCard.dmg
 
 set -euo pipefail
 
@@ -20,6 +22,18 @@ REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEST_DIR="/Applications"
 DO_BUILD=1
 OFFLINE_FLAG=""
+BIN_PATH=""
+VERSION_OVERRIDE=""
+SIGN_IDENTITY="${APPLE_SIGNING_IDENTITY:--}"
+DMG_PATH=""
+SKIP_LSREGISTER=0
+
+require_arg() {
+  if [ "$#" -lt 2 ] || [ -z "$2" ]; then
+    echo "error: option '$1' requires a non-empty argument" >&2
+    exit 2
+  fi
+}
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -28,7 +42,30 @@ while [ $# -gt 0 ]; do
       shift
       ;;
     --dest)
+      require_arg "$@"
       DEST_DIR="$2"
+      shift 2
+      ;;
+    --bin)
+      require_arg "$@"
+      BIN_PATH="$2"
+      DO_BUILD=0
+      shift 2
+      ;;
+    --version)
+      require_arg "$@"
+      VERSION_OVERRIDE="$2"
+      shift 2
+      ;;
+    --sign-identity)
+      require_arg "$@"
+      SIGN_IDENTITY="$2"
+      shift 2
+      ;;
+    --dmg)
+      require_arg "$@"
+      DMG_PATH="$2"
+      SKIP_LSREGISTER=1
       shift 2
       ;;
     --no-build)
@@ -39,8 +76,12 @@ while [ $# -gt 0 ]; do
       OFFLINE_FLAG="--offline"
       shift
       ;;
+    --skip-lsregister)
+      SKIP_LSREGISTER=1
+      shift
+      ;;
     -h|--help)
-      sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -50,8 +91,16 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-VERSION="$(awk -F'"' '/^version *= *"/ { print $2; exit }' "$REPO_ROOT/Cargo.toml")"
-VERSION="${VERSION:-0.5.0}"
+if [ -z "$SIGN_IDENTITY" ]; then
+  SIGN_IDENTITY="-"
+fi
+
+if [ -n "$VERSION_OVERRIDE" ]; then
+  VERSION="$VERSION_OVERRIDE"
+else
+  VERSION="$(awk -F'"' '/^version *= *"/ { print $2; exit }' "$REPO_ROOT/Cargo.toml")"
+  VERSION="${VERSION:-0.5.0}"
+fi
 
 # Scrub LD_LIBRARY_PATH / DYLD_LIBRARY_PATH so Apple ShareKit/ImageIO never loads Homebrew dylibs.
 unset LD_LIBRARY_PATH DYLD_LIBRARY_PATH
@@ -61,10 +110,15 @@ if [ "$DO_BUILD" -eq 1 ]; then
   (cd "$REPO_ROOT" && env -u LD_LIBRARY_PATH -u DYLD_LIBRARY_PATH cargo build --release ${OFFLINE_FLAG:+$OFFLINE_FLAG} -p codecard-studio)
 fi
 
-TARGET_DIR="$(cd "$REPO_ROOT" && cargo metadata --no-deps --format-version 1 | awk -F'"target_directory":"' '{print $2}' | awk -F'"' '{print $1}')"
-BIN_PATH="$TARGET_DIR/release/codecard-studio"
+if [ -z "$BIN_PATH" ]; then
+  TARGET_DIR="$(cd "$REPO_ROOT" && cargo metadata --no-deps --format-version 1 | awk -F'"target_directory":"' '{print $2}' | awk -F'"' '{print $1}')"
+  BIN_PATH="$TARGET_DIR/release/codecard-studio"
+elif [[ "$BIN_PATH" != /* ]]; then
+  BIN_PATH="$(pwd)/$BIN_PATH"
+fi
+
 if [ ! -x "$BIN_PATH" ]; then
-  echo "error: release binary not found at $BIN_PATH" >&2
+  echo "error: release binary not found or not executable at $BIN_PATH" >&2
   exit 1
 fi
 
@@ -75,9 +129,6 @@ if otool -L "$BIN_PATH" | grep -Eq '/opt/homebrew|/usr/local/opt|/usr/local/Cell
   exit 1
 fi
 
-mkdir -p "$DEST_DIR"
-APP_DIR="$DEST_DIR/CodeCard.app"
-LEGACY_APP_DIR="$DEST_DIR/CodeCard Studio.app"
 WORK_TMP="$(mktemp -d "${TMPDIR:-/tmp}/codecard-app-build.XXXXXX")"
 trap 'rm -rf "$WORK_TMP"' EXIT
 
@@ -104,7 +155,7 @@ for spec in \
 done
 iconutil -c icns "$ICONSET" -o "$WORK_TMP/CodeCard.icns"
 
-echo "==> Assembling $APP_DIR ..."
+echo "==> Assembling CodeCard.app (v${VERSION}) ..."
 STAGE_APP="$WORK_TMP/CodeCard.app"
 mkdir -p "$STAGE_APP/Contents/MacOS" "$STAGE_APP/Contents/Resources"
 cp "$BIN_PATH" "$STAGE_APP/Contents/MacOS/codecard-studio"
@@ -202,11 +253,52 @@ cat > "$STAGE_APP/Contents/Info.plist" <<EOF
 EOF
 
 plutil -lint "$STAGE_APP/Contents/Info.plist" >/dev/null
-codesign --force --deep --sign - "$STAGE_APP" >/dev/null 2>&1 || true
 
+# Sign inside-out: Mach-O executable first, then the enclosing .app bundle.
+if [ "$SIGN_IDENTITY" = "-" ]; then
+  echo "==> Ad-hoc signing CodeCard.app ..."
+  codesign --force --sign - "$STAGE_APP/Contents/MacOS/codecard-studio"
+  codesign --force --sign - "$STAGE_APP"
+else
+  echo "==> Signing CodeCard.app with Hardened Runtime ($SIGN_IDENTITY) ..."
+  codesign --force --options runtime --timestamp --verbose=2 \
+    --sign "$SIGN_IDENTITY" "$STAGE_APP/Contents/MacOS/codecard-studio"
+  codesign --force --options runtime --timestamp --verbose=2 \
+    --sign "$SIGN_IDENTITY" "$STAGE_APP"
+fi
+
+codesign --verify --deep --strict --verbose=2 "$STAGE_APP"
+
+if [ -n "$DMG_PATH" ]; then
+  if [[ "$DMG_PATH" != /* ]]; then
+    DMG_PATH="$(pwd)/$DMG_PATH"
+  fi
+  mkdir -p "$(dirname "$DMG_PATH")"
+  DMG_ROOT="$WORK_TMP/dmg-root"
+  mkdir -p "$DMG_ROOT"
+  mv "$STAGE_APP" "$DMG_ROOT/CodeCard.app"
+  ln -s /Applications "$DMG_ROOT/Applications"
+
+  echo "==> Packaging DMG: $DMG_PATH ..."
+  hdiutil create -volname "CodeCard" -srcfolder "$DMG_ROOT" -ov -format UDZO "$DMG_PATH"
+
+  if [ "$SIGN_IDENTITY" != "-" ]; then
+    echo "==> Signing DMG with Developer ID ($SIGN_IDENTITY) ..."
+    codesign --force --timestamp --verbose=2 --sign "$SIGN_IDENTITY" "$DMG_PATH"
+    codesign --verify --verbose=2 "$DMG_PATH"
+  fi
+
+  echo "==> Packaged cleanly: $DMG_PATH"
+  exit 0
+fi
+
+mkdir -p "$DEST_DIR"
+APP_DIR="$DEST_DIR/CodeCard.app"
+LEGACY_APP_DIR="$DEST_DIR/CodeCard Studio.app"
 LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+
 if [ -d "$LEGACY_APP_DIR" ]; then
-  if [ -x "$LSREG" ]; then
+  if [ "$SKIP_LSREGISTER" -eq 0 ] && [ -x "$LSREG" ]; then
     "$LSREG" -u "$LEGACY_APP_DIR" >/dev/null 2>&1 || true
   fi
   rm -rf "$LEGACY_APP_DIR"
@@ -215,7 +307,7 @@ fi
 rm -rf "$APP_DIR"
 mv "$STAGE_APP" "$APP_DIR"
 
-if [ -x "$LSREG" ]; then
+if [ "$SKIP_LSREGISTER" -eq 0 ] && [ -x "$LSREG" ]; then
   "$LSREG" -f "$APP_DIR" >/dev/null 2>&1 || true
 fi
 

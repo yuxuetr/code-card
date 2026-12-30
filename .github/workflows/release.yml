@@ -86,8 +86,52 @@ jobs:
         id: tag
         shell: bash
         run: echo "value=${GITHUB_REF_NAME:-${{ inputs.tag }}}" >> "$GITHUB_OUTPUT"
+      - name: Detect Apple signing & notarization credentials
+        if: runner.os == 'macOS'
+        id: apple
+        shell: bash
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: ./scripts/macos-notarize.sh detect-secrets
+      - name: Import Apple Developer ID certificate
+        if: runner.os == 'macOS' && steps.apple.outputs.sign == 'true'
+        shell: bash
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: ./scripts/macos-notarize.sh setup-keychain
       - name: Build single-binary codecard CLI
         run: cargo build --release -p codecard-cli --target ${{ matrix.target }}
+      - name: Sign & notarize macOS CLI binary
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          BIN="target/${{ matrix.target }}/release/codecard"
+          if [ "${{ steps.apple.outputs.sign }}" = "true" ]; then
+            ./scripts/macos-notarize.sh sign-binary "$BIN"
+            if [ "${{ steps.apple.outputs.notarize }}" = "true" ]; then
+              NOTARY_ZIP="$RUNNER_TEMP/codecard-${{ matrix.target }}-notarize.zip"
+              ditto -c -k --keepParent "$BIN" "$NOTARY_ZIP"
+              ./scripts/macos-notarize.sh notarize "$NOTARY_ZIP"
+              rm -f "$NOTARY_ZIP"
+            fi
+          else
+            codesign --force --sign - "$BIN"
+            codesign --verify --strict --verbose=2 "$BIN"
+          fi
       - name: Package CLI archive
         shell: bash
         run: |
@@ -102,6 +146,10 @@ jobs:
           else
             tar -czf "dist/codecard-${TAG}-${{ matrix.target }}.tar.gz" -C dist/stage .
           fi
+      - name: Clean up Apple signing keychain
+        if: always() && runner.os == 'macOS'
+        shell: bash
+        run: ./scripts/macos-notarize.sh cleanup
       - uses: actions/upload-artifact@v4
         with:
           name: cli-${{ matrix.target }}
@@ -141,49 +189,47 @@ jobs:
         id: tag
         shell: bash
         run: echo "value=${GITHUB_REF_NAME:-${{ inputs.tag }}}" >> "$GITHUB_OUTPUT"
+      - name: Detect Apple signing & notarization credentials
+        if: runner.os == 'macOS'
+        id: apple
+        shell: bash
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: ./scripts/macos-notarize.sh detect-secrets
+      - name: Import Apple Developer ID certificate
+        if: runner.os == 'macOS' && steps.apple.outputs.sign == 'true'
+        shell: bash
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: ./scripts/macos-notarize.sh setup-keychain
       - name: Build codecard-studio
         run: cargo build --release -p codecard-studio --target ${{ matrix.target }}
       - name: Package Desktop Studio
         shell: bash
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
           TAG="${{ steps.tag.outputs.value }}"
           mkdir -p dist
           if [ "${{ matrix.kind }}" = "dmg" ]; then
-            APP="dist/CodeCard.app"
-            mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-            cp "target/${{ matrix.target }}/release/codecard-studio" "$APP/Contents/MacOS/codecard-studio"
-            ICONSET="dist/CodeCard.iconset"
-            mkdir -p "$ICONSET"
-            "$APP/Contents/MacOS/codecard-studio" --export-icon "dist/icon-1024.png"
-            for sz in 16 32 128 256 512; do
-              sips -z "$sz" "$sz" "dist/icon-1024.png" --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null
-              dbl=$((sz * 2))
-              sips -z "$dbl" "$dbl" "dist/icon-1024.png" --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null
-            done
-            iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/CodeCard.icns"
-            cat > "$APP/Contents/Info.plist" <<EOF
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0"><dict>
-            <key>CFBundleDisplayName</key><string>CodeCard</string>
-            <key>CFBundleExecutable</key><string>codecard-studio</string>
-            <key>CFBundleIconFile</key><string>CodeCard</string>
-            <key>CFBundleIdentifier</key><string>dev.codecard.app</string>
-            <key>CFBundleName</key><string>CodeCard</string>
-            <key>CFBundleShortVersionString</key><string>${TAG#v}</string>
-            <key>CFBundlePackageType</key><string>APPL</string>
-            <key>NSHighResolutionCapable</key><true/>
-            <key>CFBundleDocumentTypes</key>
-            <array><dict>
-              <key>CFBundleTypeName</key><string>CodeCard Document</string>
-              <key>CFBundleTypeRole</key><string>Editor</string>
-              <key>CFBundleTypeExtensions</key>
-              <array><string>codecard</string><string>yaml</string><string>yml</string><string>json</string></array>
-            </dict></array>
-          </dict></plist>
-          EOF
-            hdiutil create -volname "CodeCard" -srcfolder "$APP" -ov -format UDZO \
-              "dist/codecard-studio-${TAG}-${{ matrix.target }}.dmg"
+            SIGN_ID="-"
+            if [ "${{ steps.apple.outputs.sign }}" = "true" ]; then
+              SIGN_ID="$APPLE_SIGNING_IDENTITY"
+            fi
+            ./scripts/install-studio-app.sh \
+              --bin "target/${{ matrix.target }}/release/codecard-studio" \
+              --version "${TAG#v}" \
+              --sign-identity "$SIGN_ID" \
+              --dmg "dist/codecard-studio-${TAG}-${{ matrix.target }}.dmg"
           elif [ "${{ matrix.kind }}" = "zip" ]; then
             mkdir -p dist/stage
             cp "target/${{ matrix.target }}/release/codecard-studio.exe" dist/stage/
@@ -195,6 +241,20 @@ jobs:
             cp LICENSE README.md dist/stage/
             tar -czf "dist/codecard-studio-${TAG}-${{ matrix.target }}.tar.gz" -C dist/stage .
           fi
+      - name: Notarize & staple macOS DMG
+        if: runner.os == 'macOS' && steps.apple.outputs.notarize == 'true'
+        shell: bash
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          TAG="${{ steps.tag.outputs.value }}"
+          ./scripts/macos-notarize.sh notarize "dist/codecard-studio-${TAG}-${{ matrix.target }}.dmg"
+      - name: Clean up Apple signing keychain
+        if: always() && runner.os == 'macOS'
+        shell: bash
+        run: ./scripts/macos-notarize.sh cleanup
       - uses: actions/upload-artifact@v4
         with:
           name: studio-${{ matrix.target }}
