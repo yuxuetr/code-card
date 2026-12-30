@@ -236,7 +236,10 @@ name = "codecard-core"
 version = "0.1.0"
 dependencies = [
  "cosmic-text",
+ "crc32fast",
+ "flate2",
  "resvg",
+ "roxmltree 0.21.3",
  "schemars",
  "serde",
  "serde-saphyr",

@@ -12,14 +12,17 @@ default = ["bundled-fonts", "export-raster", "export-pdf", "export-pptx", "schem
 bundled-fonts = []
 export-raster = ["dep:resvg"]
 export-pdf = ["export-raster", "dep:svg2pdf"]
-export-pptx = []
+export-pptx = ["export-raster", "dep:crc32fast", "dep:flate2", "dep:roxmltree"]
 schema = ["dep:schemars"]
 animate = ["export-raster"]
 wasm = []
 
 [dependencies]
 cosmic-text.workspace = true
+crc32fast = { workspace = true, optional = true }
+flate2 = { workspace = true, optional = true }
 resvg = { workspace = true, optional = true }
+roxmltree = { workspace = true, optional = true }
 schemars = { workspace = true, optional = true }
 serde.workspace = true
 serde-saphyr.workspace = true

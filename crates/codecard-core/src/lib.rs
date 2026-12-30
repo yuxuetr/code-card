@@ -6,6 +6,7 @@
 pub mod anchor;
 pub mod diagnostics;
 pub mod diff;
+pub mod export;
 pub mod highlight;
 pub mod ir;
 pub mod layout;
