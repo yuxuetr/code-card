@@ -1,4 +1,4 @@
-# CodeCard (`v0.5.0`)
+# CodeCard (`v0.5.1`)
 
 **AI-Native Declarative Code Card & Code Animation Engine (Pure Rust)**
 
