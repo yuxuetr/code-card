@@ -1,0 +1,128 @@
+---
+name: codecard
+license: MIT
+description: >-
+  Generate pixel-exact, publication-grade technical code cards (`single`,
+  `split`, `diff`, and multi-step `sequence`) from a single declarative IR
+  (`.codecard.yaml` / `.codecard.json`) using the Pure-Rust `codecard` CLI or
+  stdio MCP server. Eliminates code hallucination, broken indentation, missing
+  CJK/monospace fonts, and clipping across SVG, high-DPI transparent PNG,
+  zero-raster vector PDF, standalone 16:9 PPTX decks, and in-place `.pptx`
+  template placeholder injection (`{{code:<slug>}}` / `descr="codecard:<slug>"`),
+  with first-class single-line, multi-line, and disjoint multi-group focus
+  highlighting (`spotlight`, `band`, `box`, `popout`), intraline word diff,
+  and 13 deterministic readability/visual quality gates. Use whenever the user
+  asks to create code slides for a PPT/Keynote deck, code figures for a PDF or
+  paper, Before/After code comparisons, syntax-highlighted Diff cards, or
+  step-by-step code visuals for technical videos.
+---
+
+# `CodeCard` — AI-Native Declarative Code Cards & Progressive Slides
+
+Write **semantic code intent only** (`.codecard.yaml` or `.codecard.json`); never ask an image model to paint code pixels and never calculate pixel coordinates by hand. Let `codecard` (CLI or stdio MCP Server) perform pure-Rust `syntect`+`two-face` (199 languages + ANSI) highlighting, `cosmic-text` mixed CJK/monospace shaping, adaptive readability layout, 13-gate deterministic self-checking, and pure-vector rendering.
+
+## 0. Environment Check
+
+Check whether the `codecard` CLI or MCP server is available:
+
+```bash
+command -v codecard && codecard info --json
+```
+
+If using MCP, call `codecard_schema` (`include_schema: false`) to confirm server readiness and view supported presets/themes/modes.
+
+## 1. Choose the Right Card Kind, Preset & Theme
+
+| Goal | `card.kind` | Recommended `canvas.preset` | Recommended `theme.preset` |
+| :--- | :--- | :--- | :--- |
+| Keynote / PPT code slide | `single` | `ppt-16x9` (or `ppt-half`) | `tokyo-night` / `github-dark` |
+| Before vs After / Dual-language | `split` | `ppt-16x9` or `a4-print` | `academic-print` (PDF) / `tokyo-night` (PPT) |
+| Bugfix / Refactor / PR review | `diff` | `ppt-16x9` | `github-dark` (`view: "word-inline"`) |
+| Step-by-step slides / video storyboard | `sequence` | `video-16x9` / `video-9x16` / `ppt-16x9` | `catppuccin-mocha` / `tokyo-night` |
+| Technical blog / README card | `single` | `auto` | `tokyo-night` or `github-light` |
+
+### Key Authoring Principles
+1. **Prefer semantic anchors over hand-counted line numbers**: Use `{ match: "snippet" }` and `{ range: { start_match: "...", end_match: "..." } }` in `focus`, `diff`, `fold`, and `annotations` so you never miscount lines.
+2. **Use `focus` deliberately for single/multi-line emphasis**:
+   - `mode: "spotlight"` (default): dims surrounding context, highlights focused lines with a 4px accent bar + tinted band (best for PPT/video).
+   - `mode: "band"`: highlights focused lines without dimming context (best for `diff`).
+   - `mode: "box"`: crisp rounded vector outline around each focus group (best for `a4-print` light PDF).
+   - `mode: "popout"`: lifts key 1–3 lines into an elevated focus card (best for high-impact emphasis).
+   - Combine `context_lines: 2` with `focus` to auto-fold long boilerplate into `··· K lines hidden ···`.
+   - Use multiple `focus.items[]` with `badge: "1"` / `"2"` and concise `label` strings for multi-point walkthroughs.
+3. **Avoid unsupported color emojis** (`🚀`, `⚠️`): Use crisp vector-safe Unicode glyphs (`✓`, `✗`, `⚠`, `→`, `①`) to prevent `MISSING_GLYPH`.
+4. **PDF print cleanliness**: Set `canvas.preset: "a4-print"`, `canvas.transparent: false`, `theme.preset: "academic-print"`, `theme.ligatures: false`, and `theme.shadow: "layered"` (guarantees 0 raster XObjects in PDF).
+5. **External fonts**: Built-in SIL OFL 1.1 `JetBrains Mono` + `Inter` + `Noto Sans SC` work offline out of the box. For strict 2:1 CJK/Latin monospace alignment with `Maple Mono CN`, pass `--font-dir <DIR>` and set `theme.font_family: "Maple Mono CN"`.
+
+Consult [references/ir-quickref.md](references/ir-quickref.md) for the exact field reference and [examples/](examples/) for 4 strict-validated templates.
+
+## 2. Mandatory 3-Step Self-Healing Workflow (1–2 Turns to Zero Warnings)
+
+### Step 1 — Scaffold or Author IR
+Start from a clean 0-lint scaffold via CLI or MCP:
+
+```bash
+codecard init single --slug tokio-mutex --preset ppt-16x9 --theme tokyo-night -o card.codecard.yaml
+```
+
+*(MCP: call `codecard_init` with `kind`, `slug`, `preset`, `theme`, `out_path`.)*
+
+### Step 2 — Strict Validation & Safe Auto-Fix
+Always run strict validation before delivering final outputs:
+
+```bash
+codecard validate card.codecard.yaml --strict --json
+```
+
+If any error or warning is reported:
+- For `fixable: true` diagnostics (`LINE_OVERFLOW`, `ANNOTATION_COLLISION`, `ORPHAN_OVERRIDE`), run:
+  ```bash
+  codecard validate card.codecard.yaml --fix --strict --json
+  ```
+- For non-auto-fixable diagnostics, apply the `suggestion` directly (see Repair Table below) and re-validate until `ok: true`, `error_count: 0`, `warning_count: 0`.
+
+### Step 3 — Render & Visual Self-Inspection
+Export to SVG, 2×/3× transparent PNG, pure-vector PDF, or 16:9 PPTX:
+
+```bash
+codecard render card.codecard.yaml --format svg,png,pdf,pptx --scale 2.0 -o ./out --strict --json
+```
+
+When using MCP, pass **`include_png_preview: true`** to `codecard_render` (with local `path` instead of pasting huge inline strings) to inspect the actual rendered PNG image visually and confirm typography, contrast, and focus hierarchy before handing off to the user.
+
+## 3. Existing `.pptx` Template In-Place Injection Workflow
+
+When the user already has a presentation deck (`deck.pptx`) with placeholder boxes containing `{{code:<slug>}}` text or alt-text `descr="codecard:<slug>"`:
+
+```bash
+# 1. Discover every code placeholder and its exact 300 DPI pixel budget
+codecard pptx scan deck.pptx --json
+
+# 2. Author one .codecard.yaml per slug (set meta.slug to match the slot)
+# 3. Validate all cards strictly, then inject 300 DPI transparent PNGs in-place
+codecard pptx inject deck.pptx card1.codecard.yaml card2.codecard.yaml -o deck-filled.pptx --scale 3.0 --json
+```
+
+*(MCP: use `codecard_pptx` with `action: "scan"` followed by `action: "inject"`.)*
+
+## 4. Quick Diagnostic Repair Reference (All 13 Gates)
+
+| Code | Auto-fix | Immediate Fix |
+| :--- | :---: | :--- |
+| `IR_SCHEMA_ERROR` | No | Follow `line`/`column` and `Did you mean` hint; verify keys in `references/ir-quickref.md` |
+| `UNSUPPORTED_LANGUAGE` | No | Apply suggested grammar name or use `ansi` / `text` |
+| `ANCHOR_NOT_FOUND` | No | Copy exact substring from `Closest line (LN): ...` hint |
+| `EMPTY_CODE` | No | Provide non-empty `code`, `before`+`after`, or `patch` (mutually exclusive) |
+| `LINE_OVERFLOW` | Yes | Run `--fix` (switches `canvas.wrap: "auto"`) or widen `canvas.width` |
+| `FONT_BELOW_MIN` | No | Add `focus.context_lines: 2`, `fold`, shorten snippet, or split into `sequence` |
+| `EXCESSIVE_DENSITY` | No | Fold boilerplate via `focus.context_lines` or split into a multi-step `sequence` |
+| `MISSING_GLYPH` | No | Replace color emoji / `U+FE0F` with `✓`, `✗`, `⚠`, `→`, or pass `--font-dir` |
+| `ANNOTATION_COLLISION` | Yes | Run `--fix` (moves colliding callouts to non-overlapping `below` rows) |
+| `CONTRAST_BELOW_AA` | No | Raise `focus.dim_opacity` (`>= 0.38` dark, `>= 0.58` light/PDF) or use built-in preset |
+| `ORPHAN_OVERRIDE` | Yes | Run `--fix` or `codecard fmt --prune-overrides --write` |
+| `FORBIDDEN_TERM` | No | Remove matched term listed in `meta.forbidden` |
+| `INVALID_TIMELINE` | No | Ensure `>= 2` steps, monotonic `at` (`MM:SS.mmm`), and `transition_ms < duration_ms` |
+
+## 5. Optional `PostToolUse` Auto-Validation Hook
+
+Wire [hooks/post-tool-use-validate.sh](hooks/post-tool-use-validate.sh) into your agent's `PostToolUse` hook for `Write`/`Edit` tools so every edit to `*.codecard.yaml` / `*.codecard.json` is automatically strict-checked immediately after save.
