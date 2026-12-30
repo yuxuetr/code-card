@@ -572,6 +572,7 @@ dependencies = [
  "clap",
  "clap_complete",
  "codecard-core",
+ "notify",
  "serde",
  "serde_json",
 ]

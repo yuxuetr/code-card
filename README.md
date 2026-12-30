@@ -13,11 +13,11 @@
 - **统一声明式 IR（`.codecard.yaml` / `.codecard.json` / `.codecard`）**：一份真相源覆盖单卡（`single`）、对比卡（`split`）、差异卡（`diff`）与多步分镜演进（`sequence`）；内置代码子串**语义锚点**防 AI 数错行，内置单行/多行/多组非连续重点行着重提示（`spotlight` / `band` / `box` / `popout` + `context_lines` 自动折叠 + Token 标注 + `meta.watermark` 创作者署名角标），支持 **20 套 WCAG-AA 内置主题**与 **10 套纯矢量渐变壁纸**（及自定义角度/色标线性渐变）。
 - **零 `<foreignObject>` 纯 Rust 像素级渲染**：`syntect (regex-fancy)` + `two-face`（199 门语法 + ANSI 终端解析）+ `cosmic-text 0.19` + 内置 7 份 SIL OFL 1.1 字体（`JetBrains Mono` + `Inter` + `Noto Sans SC`，支持 `--font-dir` 外挂 `Maple Mono CN`），零 C 工具链依赖、零外部动态库依赖，精准输出：
   - **SVG / 高清透明 PNG**（`resvg 0.45`）
-  - **0 光栅纯矢量 PDF & 已有 PDF 留白坐标无损矢量叠图**（`svg2pdf 0.13` + `lopdf 0.34`，标准 PDF Form XObject）
+  - **0 光栅纯矢量 PDF（含 `sequence` 单步与多页讲义合并）& 已有 PDF 留白坐标无损矢量叠图**（`svg2pdf 0.13` + `lopdf 0.34`，标准 PDF Form XObject）
   - **16:9 原生 PPTX 幻灯片 & 已有 `.pptx` 占位框原位注入**（`codecard pptx scan` / `inject`，`sequence` 自动一步一页跨步零抖动对齐）
   - **AI 视频辅助透明通道代码动画**（Token 级 Magic Move + 聚光灯滑移 + 16:9/9:16 矢量推镜头相机 + UTF-8 打字机 + SRT/TTS 时间戳绑定 + `rayon` 并行出帧 + ProRes 4444 / WebM VP9 Alpha / 零依赖 PNG 序列 + `codecard video composite`）
-- **AI 自愈闭环 + 真实源码直取**：单文件 CLI + 8 工具 stdio MCP Server（支持 `include_png_preview` / `include_keyframe_preview` 多模态自检 + `codecard_from_file` 真实文件/Git 提取）+ 开源 AI Agent Skill（[skills/codecard/](skills/codecard/)）+ 13 项确定性红→绿门禁与无损 `--fix`。
-- **完整生态出口**：Dioxus 0.7 + `dioxus-shadcn` 原生桌面应用（`CodeCard.app`，Visual/IR 双模式编辑器、序列实时播放、Finder 双击/拖放打开与源码导入、自定义渐变/版式/Token/折叠可视化、60fps 零逐帧 IPC、空闲 CPU `0.0%`、macOS 纯 PNG 剪贴板）、`codecard md --write/--check` Markdown/Slidev/Marp 增量管线，以及 `3.76 MiB` 零 `'unsafe-eval'` 浏览器 WASM Playground。
+- **AI 自愈闭环 + 真实源码直取**：单文件 CLI + 10 工具 stdio MCP Server（含 `include_png_preview` / `include_keyframe_preview` 多模态自检、`codecard_from_file` 真实文件/Git 提取、`codecard_pdf` 无损矢量叠图与 `codecard_md` Markdown 刷新）+ 开源 AI Agent Skill（[skills/codecard/](skills/codecard/)）+ 13 项确定性红→绿门禁与无损 `--fix`。
+- **完整生态出口**：Dioxus 0.7 + `dioxus-shadcn` 原生桌面应用（`CodeCard.app`，Visual/IR 双模式编辑器、序列实时播放、后台异步导出、快捷键/Recent Files/未保存保护、Finder 双击/拖放打开与源码导入、自定义渐变/版式/Token/折叠/Diff 标记可视化、60fps 零逐帧 IPC、空闲 CPU `0.0%`、macOS 纯 PNG 剪贴板）、`codecard md --write/--check` Markdown/Slidev/Marp 增量管线、`notify` 零轮询 `codecard watch`，以及 `3.76 MiB` 零 `'unsafe-eval'` 浏览器 WASM Playground。
 
 ---
 
@@ -107,7 +107,7 @@ codecard video composite --base speaker.mp4 --overlay code.webm --position cente
 codecard md docs/ --write --strict
 codecard md docs/ --check --strict
 
-# 9. 启动 8 工具 stdio MCP Server（供 AI Agent 自主调用）
+# 9. 启动 10 工具 stdio MCP Server（供 AI Agent 自主调用）
 codecard mcp
 
 # 10. 管理 20 套 WCAG-AA 内置主题、10 套纯矢量渐变壁纸与自定义代码字体（持久化至 ~/.config/codecard/config.yaml）

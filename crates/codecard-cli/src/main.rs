@@ -11,7 +11,7 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::thread;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
@@ -38,6 +38,7 @@ use codecard_core::text::{
 };
 use codecard_core::theme::{ThemeCategory, builtin_backdrops, builtin_themes};
 use codecard_core::{IrFormat, detect_ir_format};
+use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::json;
 
 use crate::from_file::{FromFileArgs, run_from_file};
@@ -1158,52 +1159,8 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
     } => {
       let policy = ThemePolicy::resolve(theme_override)?;
       let mut engine = build_text_engine(font_override, font_dirs, font_files, no_system_fonts)?;
-      let mut last_mtime = fs::metadata(&input).and_then(|m| m.modified()).ok();
-      match render_once(
-        &input,
-        &format,
-        &out,
-        scale,
-        policy,
-        None,
-        0,
-        false,
-        false,
-        &mut engine,
-      ) {
-        Ok(val) => println!(
-          "[watch] rendered {} ({:.1} ms)",
-          input.display(),
-          val["elapsed_ms"].as_f64().unwrap_or(0.0)
-        ),
-        Err(err) => eprintln!("[watch] error: {err}"),
-      }
-      loop {
-        thread::sleep(Duration::from_millis(250));
-        let cur_mtime = fs::metadata(&input).and_then(|m| m.modified()).ok();
-        if cur_mtime != last_mtime {
-          last_mtime = cur_mtime;
-          match render_once(
-            &input,
-            &format,
-            &out,
-            scale,
-            policy,
-            None,
-            0,
-            false,
-            false,
-            &mut engine,
-          ) {
-            Ok(val) => println!(
-              "[watch] re-rendered {} ({:.1} ms)",
-              input.display(),
-              val["elapsed_ms"].as_f64().unwrap_or(0.0)
-            ),
-            Err(err) => eprintln!("[watch] error: {err}"),
-          }
-        }
-      }
+      watch_and_render(&input, &format, &out, scale, policy, &mut engine)?;
+      Ok(None)
     }
     Command::Schema { output } => {
       let schema = Document::json_schema_pretty().map_err(|e| e.to_string())?;
@@ -1229,6 +1186,85 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
       Ok(None)
     }
   }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn watch_and_render(
+  input: &Path,
+  format: &str,
+  out: &Path,
+  scale: f32,
+  policy: ThemePolicy,
+  engine: &mut TextEngine,
+) -> Result<(), String> {
+  match render_once(
+    input, format, out, scale, policy, None, 0, false, false, engine,
+  ) {
+    Ok(val) => println!(
+      "[watch] rendered {} ({:.1} ms)",
+      input.display(),
+      val["elapsed_ms"].as_f64().unwrap_or(0.0)
+    ),
+    Err(err) => eprintln!("[watch] error: {err}"),
+  }
+
+  let (watcher, rx) = start_file_change_receiver(input)?;
+  let _keep_watcher_alive = watcher;
+  println!(
+    "[watch] listening for event-driven updates on {} (0 polling)",
+    input.display()
+  );
+
+  let debounce = Duration::from_millis(120);
+  while rx.recv().is_ok() {
+    // Coalesce burst editor write + atomic rename events within 120ms.
+    while rx.recv_timeout(debounce).is_ok() {}
+    match render_once(
+      input, format, out, scale, policy, None, 0, false, false, engine,
+    ) {
+      Ok(val) => println!(
+        "[watch] re-rendered {} ({:.1} ms)",
+        input.display(),
+        val["elapsed_ms"].as_f64().unwrap_or(0.0)
+      ),
+      Err(err) => eprintln!("[watch] error: {err}"),
+    }
+  }
+  Ok(())
+}
+
+/// Starts a zero-polling `notify` watcher on `target`'s parent directory so both direct
+/// writes and atomic editor temp-file renames emit a single notification on the channel.
+fn start_file_change_receiver(
+  target: &Path,
+) -> Result<(RecommendedWatcher, mpsc::Receiver<()>), String> {
+  let abs_target = fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+  let watch_dir = abs_target
+    .parent()
+    .filter(|p| !p.as_os_str().is_empty())
+    .unwrap_or_else(|| Path::new("."))
+    .to_path_buf();
+  let target_name = abs_target.file_name().map(std::ffi::OsStr::to_os_string);
+
+  let (tx, rx) = mpsc::channel();
+  let mut watcher = notify::recommended_watcher(move |res: Result<Event, notify::Error>| {
+    let Ok(ev) = res else {
+      return;
+    };
+    let matches_target = ev.paths.iter().any(|p| {
+      p == &abs_target || (target_name.is_some() && p.file_name() == target_name.as_deref())
+    });
+    if matches_target {
+      let _ = tx.send(());
+    }
+  })
+  .map_err(|e| format!("failed to initialize file watcher: {e}"))?;
+
+  watcher
+    .watch(&watch_dir, RecursiveMode::NonRecursive)
+    .map_err(|e| format!("failed to watch '{}': {e}", watch_dir.display()))?;
+
+  Ok((watcher, rx))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2072,6 +2108,27 @@ mod tests {
         .windows(b"/Subtype /Image".len())
         .any(|w| w == b"/Subtype /Image"),
       "all-steps PDF must stay 0-raster pure vector"
+    );
+    let _ = fs::remove_dir_all(&tmp);
+  }
+
+  #[test]
+  fn event_driven_watch_detects_direct_and_atomic_saves_without_polling() {
+    let tmp = std::env::temp_dir().join(format!("codecard-cli-watch-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("mkdir");
+    let target = tmp.join("watched.codecard.yaml");
+    fs::write(&target, "version: \"0.1\"\n").expect("write initial");
+
+    let (_watcher, rx) = start_file_change_receiver(&target).expect("start watcher");
+    // Atomic save via temp file + rename (the Vim/VS Code/macOS pattern).
+    let tmp_swap = tmp.join(".watched.tmp");
+    fs::write(&tmp_swap, "version: \"0.1\"\n# updated\n").expect("write swap");
+    fs::rename(&tmp_swap, &target).expect("atomic rename");
+
+    assert!(
+      rx.recv_timeout(Duration::from_secs(3)).is_ok(),
+      "event-driven notify watcher must detect atomic rename without polling"
     );
     let _ = fs::remove_dir_all(&tmp);
   }

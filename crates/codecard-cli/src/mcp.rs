@@ -1,13 +1,15 @@
 //! Minimal zero-dependency stdio JSON-RPC 2.0 MCP Server (`codecard mcp`).
 //!
-//! Reuses a single long-lived [`TextEngine`] across tool calls and exposes 8 tools:
+//! Reuses a single long-lived [`TextEngine`] across tool calls and exposes 10 tools:
 //! - `codecard_schema`: IR v0.1 JSON Schema + presets/themes/modes summary
 //! - `codecard_init`: generate a 0-lint starter `.codecard.yaml` / `.codecard.json`
 //! - `codecard_from_file`: deterministically extract a real source file slice, Git diff, or Git history sequence into IR
 //! - `codecard_validate`: parse + run all 13 deterministic lint gates (supports `path`, `srt_path`, `tts_json_path`, `fix`, `strict`)
-//! - `codecard_render`: render SVG / PNG / PDF / PPTX + optional `include_png_preview: true` multimodal image
+//! - `codecard_render`: render SVG / PNG / PDF (step or multi-page) / PPTX + optional `include_png_preview: true` multimodal image
 //! - `codecard_format`: canonicalize YAML/JSON formatting and optionally prune orphan overrides
 //! - `codecard_pptx`: scan existing `.pptx` placeholders, export multi-card decks, or inject cards in-place
+//! - `codecard_pdf`: inspect existing PDF pages or overlay a pure-vector code card Form XObject onto whitespace
+//! - `codecard_md`: incrementally render (`write`) or CI-verify (`check`) fenced ` ```codecard ` blocks in Markdown/Slidev/Marp docs
 //! - `codecard_video`: render parallel transparent code animations (`prores-alpha`, `webm-alpha`, `mp4`, `gif`, `png-seq`) with optional SRT/TTS sync or composite onto a base video
 
 use std::collections::BTreeMap;
@@ -21,6 +23,9 @@ use codecard_core::animate::{
   CompiledStoryboard, DEFAULT_FRAME_BATCH_SIZE, apply_schedule_to_storyboard, build_storyboard,
 };
 use codecard_core::diagnostics::ValidationReport;
+use codecard_core::export::pdf::{
+  PdfCoordOrigin, PdfOverlayPlacement, inspect_pdf_pages, overlay_document_on_pdf,
+};
 use codecard_core::export::pptx::{
   export_document_pptx, export_pptx_slides, inject_pptx_placeholders, render_document_slides,
   render_document_step_payload, scan_pptx_placeholders,
@@ -39,6 +44,7 @@ use serde_json::{Value, json};
 
 use crate::from_file::{ExtractOptions, extract_document};
 use crate::load_and_bind_external_timeline;
+use crate::markdown::{MdArgs, MdAssetFormat, run_md};
 use crate::templates::StarterKind;
 use crate::video::{OverlayPosition, VideoFormat, composite_overlay, render_video_source};
 
@@ -366,6 +372,52 @@ fn tool_definitions() -> Value {
         },
         "required": ["file"]
       }
+    },
+    {
+      "name": "codecard_pdf",
+      "description": "Inspects an existing PDF's page dimensions (`action: \"info\"`) or losslessly overlays a CodeCard IR document as a 0-raster pure-vector Form XObject onto a target page whitespace box (`action: \"overlay\"`).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": { "type": "string", "enum": ["info", "overlay"], "description": "Operation to perform." },
+          "base_pdf": { "type": "string", "description": "Existing `.pdf` file path." },
+          "path": { "type": "string", "description": "Local `.codecard.yaml` / `.json` file path (for `overlay`)." },
+          "source": { "type": "string", "description": "Inline YAML/JSON IR source (alternative to `path` for `overlay`)." },
+          "page": { "type": "integer", "description": "1-based target page number (default 1)." },
+          "x": { "type": "number", "description": "Left offset in PDF points (`1 pt = 1/72 in`)." },
+          "y": { "type": "number", "description": "Vertical offset in PDF points (from top edge by default; see `origin`)." },
+          "width": { "type": "number", "description": "Target whitespace box width in PDF points." },
+          "height": { "type": "number", "description": "Optional target whitespace box height in PDF points (defaults to card aspect ratio)." },
+          "origin": { "type": "string", "enum": ["top-left", "bottom-left"], "description": "Coordinate origin (default `top-left`)." },
+          "step": { "type": "integer", "description": "0-based step index when overlaying a `sequence` card (default 0)." },
+          "theme": { "type": "string", "enum": theme_ids, "description": "Optional theme preset override." },
+          "backdrop": { "type": "string", "enum": backdrop_ids, "description": "Optional built-in gradient backdrop override." },
+          "out_path": { "type": "string", "description": "Output `.pdf` file path (required for `overlay`)." }
+        },
+        "required": ["action", "base_pdf"]
+      }
+    },
+    {
+      "name": "codecard_md",
+      "description": "Scans Markdown / MDX / Slidev / Marp files or directories for fenced ```codecard blocks, incrementally renders SVG/PNG assets (`mode: \"write\"`), or runs a zero-write CI freshness gate (`mode: \"check\"`).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "paths": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "One or more `.md`/`.mdx` files or directories to scan recursively."
+          },
+          "mode": { "type": "string", "enum": ["write", "check"], "description": "Whether to render & update Markdown links (`write`) or verify freshness (`check`)." },
+          "assets_dir": { "type": "string", "description": "Relative asset output directory next to each Markdown file (default `codecards`)." },
+          "format": { "type": "string", "enum": ["svg", "png"], "description": "Default asset format (default `svg`)." },
+          "scale": { "type": "number", "description": "PNG scale factor when rendering PNG assets (default 2.0)." },
+          "assets_only": { "type": "boolean", "description": "Export assets without inserting or modifying Markdown image links." },
+          "strict": { "type": "boolean", "description": "Fail when any block emits lint warnings." },
+          "theme": { "type": "string", "enum": theme_ids, "description": "Optional theme preset override." }
+        },
+        "required": ["paths", "mode"]
+      }
     }
   ])
 }
@@ -379,6 +431,8 @@ fn handle_tool_call(engine: &mut TextEngine, name: &str, args: &Value) -> Value 
     "codecard_render" => tool_render(engine, args),
     "codecard_format" => tool_format(args),
     "codecard_pptx" => tool_pptx(engine, args),
+    "codecard_pdf" => tool_pdf(engine, args),
+    "codecard_md" => tool_md(engine, args),
     "codecard_video" => tool_video(engine, args),
     other => tool_err(format!("Unknown tool '{other}'")),
   }
@@ -1207,6 +1261,181 @@ fn tool_video(engine: &mut TextEngine, args: &Value) -> Value {
   }
 }
 
+fn tool_pdf(engine: &mut TextEngine, args: &Value) -> Value {
+  let Some(action) = args.get("action").and_then(Value::as_str) else {
+    return tool_err("`action` is required (`info` or `overlay`)");
+  };
+  let Some(base_pdf_str) = args.get("base_pdf").and_then(Value::as_str) else {
+    return tool_err("`base_pdf` is required");
+  };
+  let base_bytes = match fs::read(base_pdf_str) {
+    Ok(b) => b,
+    Err(e) => return tool_err(format!("failed to read '{base_pdf_str}': {e}")),
+  };
+
+  match action {
+    "info" => match inspect_pdf_pages(&base_bytes) {
+      Ok(pages) => tool_ok(json!({
+        "ok": true,
+        "base_pdf": base_pdf_str,
+        "page_count": pages.len(),
+        "pages": pages,
+      })),
+      Err(e) => tool_err(e.to_string()),
+    },
+    "overlay" => {
+      let (source, _path) = match load_source(args) {
+        Ok(v) => v,
+        Err(e) => return tool_err(e),
+      };
+      let Some(out_path_str) = args.get("out_path").and_then(Value::as_str) else {
+        return tool_err("`out_path` is required for `action: \"overlay\"`");
+      };
+      let Some(x) = args.get("x").and_then(Value::as_f64) else {
+        return tool_err("`x` (pt) is required for `action: \"overlay\"`");
+      };
+      let Some(y) = args.get("y").and_then(Value::as_f64) else {
+        return tool_err("`y` (pt) is required for `action: \"overlay\"`");
+      };
+      let Some(width) = args.get("width").and_then(Value::as_f64) else {
+        return tool_err("`width` (pt) is required for `action: \"overlay\"`");
+      };
+      let height = args.get("height").and_then(Value::as_f64).map(|v| v as f32);
+      let page = args
+        .get("page")
+        .and_then(Value::as_u64)
+        .map_or(1u32, |v| v as u32);
+      let step = args
+        .get("step")
+        .and_then(Value::as_u64)
+        .map_or(0usize, |v| v as usize);
+      let origin = match args
+        .get("origin")
+        .and_then(Value::as_str)
+        .unwrap_or("top-left")
+      {
+        "top-left" => PdfCoordOrigin::TopLeft,
+        "bottom-left" => PdfCoordOrigin::BottomLeft,
+        other => {
+          return tool_err(format!(
+            "invalid origin '{other}'; expected top-left|bottom-left"
+          ));
+        }
+      };
+
+      let mut doc = match Document::parse_with_diagnostics(&source) {
+        Ok(d) => d,
+        Err(report) => return tool_ok(json!({ "ok": false, "report": report })),
+      };
+      let theme_policy =
+        match crate::ThemePolicy::resolve(args.get("theme").and_then(Value::as_str)) {
+          Ok(p) => p,
+          Err(e) => return tool_err(e),
+        };
+      theme_policy.apply(&mut doc, &source);
+      if let Some(bd_str) = args.get("backdrop").and_then(Value::as_str) {
+        match BackdropPreset::parse(bd_str) {
+          Some(bp) => doc.canvas.backdrop = Some(Backdrop::Preset(bp)),
+          None => return tool_err(format!("unknown backdrop preset '{bd_str}'")),
+        }
+      }
+      let report = validate_document(&doc, engine);
+      if !report.ok {
+        return tool_ok(json!({ "ok": false, "report": report }));
+      }
+
+      let placement = PdfOverlayPlacement {
+        page,
+        x_pt: x as f32,
+        y_pt: y as f32,
+        width_pt: width as f32,
+        height_pt: height,
+        origin,
+      };
+      let (out_pdf, summary) =
+        match overlay_document_on_pdf(&base_bytes, &doc, step, engine, &placement) {
+          Ok(v) => v,
+          Err(e) => return tool_err(e.to_string()),
+        };
+      let out_path = PathBuf::from(out_path_str);
+      if let Err(e) = write_file_creating_parents(&out_path, &out_pdf) {
+        return tool_err(e);
+      }
+      tool_ok(json!({
+        "ok": true,
+        "output": out_path_str,
+        "bytes": out_pdf.len(),
+        "placement": summary,
+      }))
+    }
+    other => tool_err(format!(
+      "unknown pdf action '{other}'; expected info|overlay"
+    )),
+  }
+}
+
+fn tool_md(engine: &mut TextEngine, args: &Value) -> Value {
+  let Some(paths_arr) = args.get("paths").and_then(Value::as_array) else {
+    return tool_err("`paths` array is required for `codecard_md`");
+  };
+  let paths: Vec<PathBuf> = paths_arr
+    .iter()
+    .filter_map(Value::as_str)
+    .map(PathBuf::from)
+    .collect();
+  if paths.is_empty() {
+    return tool_err("`paths` must contain at least one Markdown file or directory");
+  }
+  let mode = args.get("mode").and_then(Value::as_str).unwrap_or("write");
+  let (write, check) = match mode {
+    "write" => (true, false),
+    "check" => (false, true),
+    other => return tool_err(format!("invalid mode '{other}'; expected write|check")),
+  };
+  let format = match args.get("format").and_then(Value::as_str).unwrap_or("svg") {
+    "svg" => MdAssetFormat::Svg,
+    "png" => MdAssetFormat::Png,
+    other => return tool_err(format!("invalid format '{other}'; expected svg|png")),
+  };
+  let theme_policy = match crate::ThemePolicy::resolve(args.get("theme").and_then(Value::as_str)) {
+    Ok(p) => p,
+    Err(e) => return tool_err(e),
+  };
+  let md_args = MdArgs {
+    paths,
+    write,
+    check,
+    assets_dir: args
+      .get("assets_dir")
+      .and_then(Value::as_str)
+      .unwrap_or("codecards")
+      .to_owned(),
+    format,
+    scale: args
+      .get("scale")
+      .and_then(Value::as_f64)
+      .map_or(2.0f32, |v| (v as f32).clamp(0.25, 6.0)),
+    assets_only: args
+      .get("assets_only")
+      .and_then(Value::as_bool)
+      .unwrap_or(false),
+    strict: args.get("strict").and_then(Value::as_bool).unwrap_or(false),
+    json: true,
+  };
+
+  match run_md(md_args, theme_policy, engine) {
+    Ok(Some(json_str)) => match serde_json::from_str::<Value>(&json_str) {
+      Ok(val) => tool_ok(val),
+      Err(_) => tool_ok(json!({ "ok": true, "output": json_str })),
+    },
+    Ok(None) => tool_ok(json!({ "ok": true })),
+    Err(err_msg) => match serde_json::from_str::<Value>(&err_msg) {
+      Ok(val) => tool_ok(val),
+      Err(_) => tool_err(err_msg),
+    },
+  }
+}
+
 fn render_video_preview_png(
   source: &str,
   srt_path: Option<&Path>,
@@ -1311,7 +1540,7 @@ mod tests {
     assert_eq!(lines[0]["result"]["serverInfo"]["name"], "codecard");
     assert_eq!(
       lines[1]["result"]["tools"].as_array().expect("tools").len(),
-      8
+      10
     );
 
     // Extract starter YAML and invoke codecard_render with include_png_preview: true!
@@ -1397,5 +1626,218 @@ mod tests {
     assert_eq!(vcontent[1]["type"], "image");
     assert!(tmp_frames.join("00001.png").exists());
     let _ = fs::remove_dir_all(&tmp_frames);
+  }
+
+  #[test]
+  fn mcp_pdf_overlay_and_md_pipeline_work_end_to_end() {
+    let tmp = std::env::temp_dir().join(format!("codecard-mcp-pdf-md-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("mkdir");
+
+    // 1. Render a clean base single-page PDF via codecard_render, inspect via codecard_pdf(info),
+    //    then overlay another card losslessly via codecard_pdf(overlay) with 0 raster XObjects.
+    let ppt_fixture =
+      Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ppt-tokio-mutex.codecard.yaml");
+    let diff_fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+      .join("../../fixtures/diff-auth-constant-time.codecard.yaml");
+    let base_pdf = tmp.join("base.pdf");
+    let overlaid_pdf = tmp.join("overlaid.pdf");
+
+    let reqs = format!(
+      "{}\n{}\n{}\n",
+      json!({
+        "jsonrpc": "2.0",
+        "id": 10,
+        "method": "tools/call",
+        "params": {
+          "name": "codecard_render",
+          "arguments": {
+            "path": ppt_fixture.to_str().expect("str"),
+            "formats": ["pdf"],
+            "out_path": base_pdf.to_str().expect("str")
+          }
+        }
+      }),
+      json!({
+        "jsonrpc": "2.0",
+        "id": 11,
+        "method": "tools/call",
+        "params": {
+          "name": "codecard_pdf",
+          "arguments": {
+            "action": "info",
+            "base_pdf": base_pdf.to_str().expect("str")
+          }
+        }
+      }),
+      json!({
+        "jsonrpc": "2.0",
+        "id": 12,
+        "method": "tools/call",
+        "params": {
+          "name": "codecard_pdf",
+          "arguments": {
+            "action": "overlay",
+            "base_pdf": base_pdf.to_str().expect("str"),
+            "path": diff_fixture.to_str().expect("str"),
+            "page": 1,
+            "x": 24.0,
+            "y": 24.0,
+            "width": 260.0,
+            "out_path": overlaid_pdf.to_str().expect("str")
+          }
+        }
+      })
+    );
+    let mut out = Vec::new();
+    serve_stdio(
+      Cursor::new(reqs.into_bytes()),
+      &mut out,
+      TextEngine::with_default_fonts(),
+    )
+    .expect("serve pdf mcp");
+    let responses: Vec<Value> = String::from_utf8(out)
+      .expect("utf8")
+      .lines()
+      .map(|l| serde_json::from_str(l).expect("jsonrpc"))
+      .collect();
+    assert_eq!(responses.len(), 3);
+    let info_payload: Value = serde_json::from_str(
+      responses[1]["result"]["content"][0]["text"]
+        .as_str()
+        .expect("info text"),
+    )
+    .expect("info json");
+    assert_eq!(info_payload["ok"], true);
+    assert_eq!(info_payload["page_count"], 1);
+
+    let overlay_payload: Value = serde_json::from_str(
+      responses[2]["result"]["content"][0]["text"]
+        .as_str()
+        .expect("overlay text"),
+    )
+    .expect("overlay json");
+    assert_eq!(overlay_payload["ok"], true);
+    let overlaid_bytes = fs::read(&overlaid_pdf).expect("read overlaid pdf");
+    assert!(overlaid_bytes.starts_with(b"%PDF-"));
+    assert!(
+      !overlaid_bytes
+        .windows(b"/Subtype /Image".len())
+        .any(|w| w == b"/Subtype /Image"),
+      "MCP PDF overlay must contain 0 raster images"
+    );
+
+    // 2. Run `codecard_md` in `write` mode, verify `check` passes, then mutate asset and verify `check` catches drift.
+    let doc_path = tmp.join("guide.md");
+    let md_src = r#"# Guide
+
+```codecard
+version: "0.1"
+meta:
+  slug: "mcp-md-demo"
+  title: "MCP Markdown Card"
+canvas:
+  preset: "auto"
+card:
+  kind: "single"
+  language: "rust"
+  code: |
+    fn add(a: i32, b: i32) -> i32 {
+      a + b
+    }
+```
+"#;
+    fs::write(&doc_path, md_src).expect("write md");
+
+    let md_reqs = format!(
+      "{}\n{}\n",
+      json!({
+        "jsonrpc": "2.0",
+        "id": 20,
+        "method": "tools/call",
+        "params": {
+          "name": "codecard_md",
+          "arguments": {
+            "paths": [doc_path.to_str().expect("str")],
+            "mode": "write",
+            "strict": true
+          }
+        }
+      }),
+      json!({
+        "jsonrpc": "2.0",
+        "id": 21,
+        "method": "tools/call",
+        "params": {
+          "name": "codecard_md",
+          "arguments": {
+            "paths": [doc_path.to_str().expect("str")],
+            "mode": "check",
+            "strict": true
+          }
+        }
+      })
+    );
+    let mut md_out = Vec::new();
+    serve_stdio(
+      Cursor::new(md_reqs.into_bytes()),
+      &mut md_out,
+      TextEngine::with_default_fonts(),
+    )
+    .expect("serve md mcp");
+    let md_resps: Vec<Value> = String::from_utf8(md_out)
+      .expect("utf8")
+      .lines()
+      .map(|l| serde_json::from_str(l).expect("jsonrpc"))
+      .collect();
+    assert_eq!(md_resps.len(), 2);
+    let write_json: Value = serde_json::from_str(
+      md_resps[0]["result"]["content"][0]["text"]
+        .as_str()
+        .expect("write text"),
+    )
+    .expect("write json");
+    assert_eq!(write_json["ok"], true);
+    let check_json: Value = serde_json::from_str(
+      md_resps[1]["result"]["content"][0]["text"]
+        .as_str()
+        .expect("check text"),
+    )
+    .expect("check json");
+    assert_eq!(check_json["ok"], true);
+    assert!(tmp.join("codecards/mcp-md-demo.svg").exists());
+
+    // Tamper with generated SVG asset and verify `codecard_md(check)` reports ok=false.
+    fs::write(tmp.join("codecards/mcp-md-demo.svg"), "<svg/>").expect("tamper svg");
+    let stale_req = json!({
+      "jsonrpc": "2.0",
+      "id": 22,
+      "method": "tools/call",
+      "params": {
+        "name": "codecard_md",
+        "arguments": {
+          "paths": [doc_path.to_str().expect("str")],
+          "mode": "check",
+          "strict": true
+        }
+      }
+    });
+    let mut stale_out = Vec::new();
+    serve_stdio(
+      Cursor::new(format!("{stale_req}\n").into_bytes()),
+      &mut stale_out,
+      TextEngine::with_default_fonts(),
+    )
+    .expect("serve stale md check");
+    let stale_resp: Value = serde_json::from_slice(&stale_out).expect("stale jsonrpc");
+    let stale_json: Value = serde_json::from_str(
+      stale_resp["result"]["content"][0]["text"]
+        .as_str()
+        .expect("stale text"),
+    )
+    .expect("stale json");
+    assert_eq!(stale_json["ok"], false);
+
+    let _ = fs::remove_dir_all(&tmp);
   }
 }

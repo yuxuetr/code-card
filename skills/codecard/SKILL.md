@@ -85,13 +85,17 @@ If any error or warning is reported:
 - For non-auto-fixable diagnostics, apply the `suggestion` directly (see Repair Table below) and re-validate until `ok: true`, `error_count: 0`, `warning_count: 0`.
 
 ### Step 3 — Render & Visual Self-Inspection
-Export to SVG, 2×/3× transparent PNG, pure-vector PDF, or 16:9 PPTX:
+Export to SVG, 2×/3× transparent PNG, pure-vector PDF (single step `--step N` or unified multi-page handout `--all-steps`), or 16:9 PPTX:
 
 ```bash
 codecard render card.codecard.yaml --format svg,png,pdf,pptx --scale 2.0 -o ./out --strict --json
+# Multi-page pure-vector PDF handout for a `sequence` card (0 raster images):
+codecard render evolution.codecard.json --format pdf --all-steps -o handout.pdf --strict --json
 ```
 
-When using MCP, pass **`include_png_preview: true`** to `codecard_render` (with local `path` instead of pasting huge inline strings) to inspect the actual rendered PNG image visually and confirm typography, contrast, and focus hierarchy before handing off to the user.
+When using MCP, pass **`include_png_preview: true`** to `codecard_render` (with local `path` instead of pasting huge inline strings; pass `all_steps: true` for multi-page `sequence` PDFs) to inspect the actual rendered PNG image visually and confirm typography, contrast, and focus hierarchy before handing off to the user.
+
+For existing PDFs or Markdown/Slidev/Marp documents, MCP also exposes **`codecard_pdf`** (`action: "info"` / `"overlay"` for lossless 0-raster Form XObject placement) and **`codecard_md`** (`mode: "write"` / `"check"` for fenced ` ```codecard ` blocks).
 
 ## 2.5 Zero-Transcription Source & Git Extraction (`from-file`)
 
