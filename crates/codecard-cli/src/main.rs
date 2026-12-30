@@ -2,6 +2,7 @@
 
 mod mcp;
 mod templates;
+mod video;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -30,6 +31,7 @@ use serde_json::json;
 
 use crate::mcp::{parse_canvas_preset, parse_theme_preset, write_file_creating_parents};
 use crate::templates::{StarterKind, starter_content};
+use crate::video::{VideoCommand, run_video};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -166,6 +168,11 @@ enum Command {
     #[command(subcommand)]
     action: PptxCommand,
   },
+  /// Parallel transparent video animation rendering and background video compositing.
+  Video {
+    #[command(subcommand)]
+    action: VideoCommand,
+  },
   /// Canonicalizes YAML/JSON IR formatting and converts between YAML and JSON.
   Fmt {
     /// Input `.codecard.yaml` / `.codecard.json` file (or `-` for stdin).
@@ -267,7 +274,7 @@ fn build_text_engine(font_dir: Option<&Path>) -> Result<TextEngine, String> {
   Ok(TextEngine::new(bundle))
 }
 
-fn read_input(path: &Path) -> Result<String, String> {
+pub(crate) fn read_input(path: &Path) -> Result<String, String> {
   if path == Path::new("-") {
     let mut buf = String::new();
     io::stdin()
@@ -429,6 +436,10 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
     Command::Pptx { action } => {
       let mut engine = build_text_engine(font_dir)?;
       run_pptx(action, &mut engine)
+    }
+    Command::Video { action } => {
+      let mut engine = build_text_engine(font_dir)?;
+      run_video(action, &mut engine)
     }
     Command::Fmt {
       input,
@@ -819,7 +830,7 @@ fn run_pptx(action: PptxCommand, engine: &mut TextEngine) -> Result<Option<Strin
   }
 }
 
-fn load_and_bind_external_timeline(
+pub(crate) fn load_and_bind_external_timeline(
   doc: &Document,
   srt_path: Option<&Path>,
   tts_json_path: Option<&Path>,
@@ -885,7 +896,7 @@ fn load_and_bind_external_timeline(
   })
 }
 
-fn format_report_human(report: &codecard_core::diagnostics::ValidationReport) -> String {
+pub(crate) fn format_report_human(report: &codecard_core::diagnostics::ValidationReport) -> String {
   let mut lines = vec![report.summary.clone()];
   for d in &report.diagnostics {
     let loc = match (d.line, d.column) {

@@ -9,9 +9,13 @@
 //!   band gliding, UTF-8 typewriter reveal, crossfade, and callout pop-in animations.
 //! - [`timeline`]: Standard `.srt` and TTS word/segment JSON timestamp parsing, step
 //!   binding, monotonicity/readability validation, and schedule application.
+//! - [`render`]: Batched `rayon`-accelerated straight-RGBA streaming and zero-dependency
+//!   transparent PNG sequence export (when `export-raster` is enabled).
 
 pub mod effects;
 pub mod magic_move;
+#[cfg(feature = "export-raster")]
+pub mod render;
 pub mod storyboard;
 pub mod timeline;
 
@@ -25,6 +29,11 @@ pub use magic_move::{
   LineNumberTrajectory, MagicMovePlan, MagicMoveStats, TimelineSample, TokenPose, TokenTrajectory,
   build_magic_move_plan, cubic_bezier, ease_in_out_cubic, ease_magic_move, lerp, lerp_rect,
   render_magic_move_svg, render_magic_move_svg_with_effects,
+};
+#[cfg(feature = "export-raster")]
+pub use render::{
+  DEFAULT_FRAME_BATCH_SIZE, PngSequenceError, VideoRenderStats, export_png_sequence,
+  stream_straight_rgba_frames, video_frame_dimensions,
 };
 pub use storyboard::{DEFAULT_STEP_DURATION_MS, Storyboard, StoryboardStep, build_storyboard};
 pub use timeline::{
