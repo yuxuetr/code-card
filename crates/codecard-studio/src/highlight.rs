@@ -187,6 +187,9 @@ pub fn highlight_code_html(
 
 /// Renders a synchronized line-number gutter starting at `line_start` matching
 /// [`highlight_code_html`], marking 0-based `focused_lines` with `.is-focused`.
+///
+/// Each line is a `display: block` span without literal `\n` separators so `<pre>`
+/// never inserts blank vertical rows between consecutive line numbers.
 #[must_use]
 pub fn code_gutter_html(source: &str, line_start: u32, focused_lines: &[(usize, usize)]) -> String {
   let raw = normalize_newlines(source);
@@ -201,9 +204,6 @@ pub fn code_gutter_html(source: &str, line_start: u32, focused_lines: &[(usize, 
       "hl-gutter-line"
     };
     out.push_str(&format!(r#"<span class="{cls}">{display_no}</span>"#));
-    if idx + 1 < line_count {
-      out.push('\n');
-    }
   }
   out
 }
@@ -245,6 +245,9 @@ pub fn highlight_code_line_fragments(
 }
 
 /// Renders a synchronized 1-based line-number gutter matching `highlight_ir_html`.
+///
+/// Uses `display: block` spans without `\n` separators to guarantee exact 1-to-1 row height
+/// parity with the syntax-highlighted `<pre>` buffer.
 #[must_use]
 pub fn gutter_html(source: &str, error_line: Option<usize>, focus_line: Option<usize>) -> String {
   let line_count = source.split('\n').count().max(1);
@@ -258,9 +261,6 @@ pub fn gutter_html(source: &str, error_line: Option<usize>, focus_line: Option<u
       "hl-gutter-line"
     };
     out.push_str(&format!(r#"<span class="{cls}">{line_no}</span>"#));
-    if line_no < line_count {
-      out.push('\n');
-    }
   }
   out
 }
@@ -567,6 +567,10 @@ mod tests {
     // 4 logical lines + 1 trailing empty line after `\n` = 5 `<textarea>` rows.
     assert_eq!(html.matches(r#"class="hl-line"#).count(), 5);
     assert_eq!(gutter.matches(r#"class="hl-gutter-line"#).count(), 5);
+    assert!(
+      !gutter.contains('\n'),
+      "block gutter spans must not contain literal newlines that double-space rows inside <pre>"
+    );
     assert!(gutter.contains(r#"<span class="hl-gutter-line">18</span>"#));
     assert!(gutter.contains(r#"<span class="hl-gutter-line is-focused">19</span>"#));
     assert!(gutter.contains(r#"<span class="hl-gutter-line is-focused">20</span>"#));

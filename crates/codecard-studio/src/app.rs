@@ -3663,6 +3663,21 @@ mod tests {
     assert!(ppt_html.contains("studio-svg-frame is-transparent"));
     assert!(ppt_html.contains("data-dxui-roving-item"));
 
+    if let Ok(dump_dir) = std::env::var("CODECARD_SSR_DUMP_DIR")
+      && !dump_dir.is_empty()
+    {
+      let dir = PathBuf::from(dump_dir);
+      let _ = std::fs::create_dir_all(&dir);
+      let wrap = |body: &str, dark: bool| {
+        let cls = if dark { "dark" } else { "" };
+        format!(
+          "<!doctype html><html class=\"{cls}\"><head><meta charset=\"utf-8\"></head><body>{body}</body></html>"
+        )
+      };
+      let _ = std::fs::write(dir.join("studio-en-dark.html"), wrap(&ppt_html, true));
+      let _ = std::fs::write(dir.join("studio-zh-dark.html"), wrap(&zh_html, true));
+    }
+
     // Verify unsaved confirmation banner and recent files dropdown render cleanly.
     let guard_cfg = StudioLaunchConfig {
       initial_recent_files: vec![PathBuf::from("/tmp/demo.codecard.yaml")],
