@@ -48,6 +48,12 @@ class MockElement {
     return this.attrs.has(k);
   }
   matches(selector) {
+    if (selector.includes(",")) {
+      return selector
+        .split(",")
+        .map((part) => part.trim())
+        .some((part) => this.matches(part));
+    }
     if (selector.startsWith("[data-studio-stage=")) {
       const want = selector.slice(selector.indexOf('"') + 1, selector.lastIndexOf('"'));
       return this.getAttribute("data-studio-stage") === want;
@@ -55,8 +61,17 @@ class MockElement {
     if (selector === "[data-studio-transform]") {
       return this.hasAttribute("data-studio-transform");
     }
-    if (selector === "svg") {
-      return this.tag === "svg";
+    if (selector === "[data-studio-viewport-ignore]") {
+      return this.hasAttribute("data-studio-viewport-ignore");
+    }
+    if (selector === '[data-testid="studio-viewport-toolbar"]') {
+      return this.getAttribute("data-testid") === "studio-viewport-toolbar";
+    }
+    if (selector === ".studio-stage-toolbar") {
+      return (this.getAttribute("class") || "").split(/\s+/).includes("studio-stage-toolbar");
+    }
+    if (["svg", "button", "input", "select", "textarea", "a"].includes(selector)) {
+      return this.tag === selector;
     }
     if (selector === ".codecard-callout") {
       return (this.getAttribute("class") || "").split(/\s+/).includes("codecard-callout");
@@ -313,13 +328,60 @@ assert.equal(sent[0].type, "camera_commit");
 assert.ok(sent[0].zoom > 1.0, "negative deltaY must zoom in");
 sent.length = 0;
 
-// 7. Rust downlink set_camera updates transform immediately, destroy cleans up listeners.
+// 7. Rust downlink set_camera updates transform immediately AND cancels any pending wheel commit.
+stage.dispatch("wheel", { clientX: 500, clientY: 300, deltaX: 0, deltaY: -120, ctrlKey: true });
 pushCmd({ type: "set_camera", zoom: 0.75, pan_x: 12, pan_y: 34 });
-await new Promise((r) => setTimeout(r, 10));
+await new Promise((r) => setTimeout(r, 230));
 assert.equal(transformEl.style.transform, "matrix(0.7500, 0, 0, 0.7500, 12.00, 34.00)");
+assert.equal(sent.length, 0, "set_camera must cancel stale pending wheel commit");
+
+// 8. Interactive controls / toolbar buttons must NEVER be hijacked by stage pointer capture.
+const toolbar = new MockElement("div", {
+  class: "studio-stage-toolbar",
+  "data-testid": "studio-viewport-toolbar",
+  "data-studio-viewport-ignore": "true",
+});
+const zoomInBtn = new MockElement("button");
+toolbar.appendChild(zoomInBtn);
+stage.appendChild(toolbar);
+
+let prevented = false;
+stage.dispatch("pointerdown", {
+  button: 0,
+  pointerId: 99,
+  clientX: 480,
+  clientY: 600,
+  target: zoomInBtn,
+  preventDefault() {
+    prevented = true;
+  },
+});
+assert.equal(stage.hasPointerCapture(99), false, "stage must NOT capture pointer on toolbar buttons");
+assert.equal(prevented, false, "stage must NOT preventDefault on toolbar buttons");
+stage.dispatch("wheel", {
+  clientX: 480,
+  clientY: 600,
+  deltaX: 0,
+  deltaY: -120,
+  target: zoomInBtn,
+  preventDefault() {
+    prevented = true;
+  },
+});
+assert.equal(prevented, false, "stage wheel handler must ignore interactive controls");
+stage.dispatch("contextmenu", {
+  clientX: 480,
+  clientY: 600,
+  target: zoomInBtn,
+  preventDefault() {
+    prevented = true;
+  },
+});
+assert.equal(prevented, false, "stage contextmenu handler must ignore interactive controls");
+assert.equal(sent.length, 0, "toolbar button interactions must emit 0 stage IPC");
 
 pushCmd({ type: "destroy" });
 await runPromise;
 assert.equal(stage.__codecardViewportCleanup, undefined, "destroy must unregister cleanup hook");
 
-console.log("viewport_js_test.mjs: ALL 7 SUITES PASSED (0 per-frame IPC verified)");
+console.log("viewport_js_test.mjs: ALL 8 SUITES PASSED (0 per-frame IPC verified)");

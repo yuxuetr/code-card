@@ -102,6 +102,31 @@ impl ViewportCamera {
     }
   }
 
+  /// Centers `(canvas_w, canvas_h)` inside `(viewport_w, viewport_h)` at an explicit `zoom`
+  /// while leaving breathing room above the floating bottom viewport toolbar.
+  #[must_use]
+  pub fn center_at_zoom(
+    canvas_w: f64,
+    canvas_h: f64,
+    viewport_w: f64,
+    viewport_h: f64,
+    zoom: f64,
+  ) -> Self {
+    let clamped_zoom = if zoom.is_finite() {
+      zoom.clamp(MIN_ZOOM, MAX_ZOOM)
+    } else {
+      1.0
+    };
+    if canvas_w <= 0.0 || canvas_h <= 0.0 || viewport_w <= 0.0 || viewport_h <= 0.0 {
+      return Self::new(clamped_zoom, 24.0, 24.0);
+    }
+    let avail_w = (viewport_w - STAGE_FIT_INSET_LEFT - STAGE_FIT_INSET_RIGHT).max(64.0);
+    let avail_h = (viewport_h - STAGE_FIT_INSET_TOP - STAGE_FIT_INSET_BOTTOM).max(64.0);
+    let pan_x = STAGE_FIT_INSET_LEFT + (avail_w - canvas_w * clamped_zoom) * 0.5;
+    let pan_y = STAGE_FIT_INSET_TOP + (avail_h - canvas_h * clamped_zoom) * 0.5;
+    Self::new(clamped_zoom, pan_x, pan_y)
+  }
+
   /// Centers and fits `(canvas_w, canvas_h)` inside `(viewport_w, viewport_h)` while
   /// leaving breathing room above the floating bottom viewport toolbar.
   #[must_use]
@@ -114,9 +139,7 @@ impl ViewportCamera {
     let zoom = (avail_w / canvas_w)
       .min(avail_h / canvas_h)
       .clamp(MIN_ZOOM, 1.25);
-    let pan_x = STAGE_FIT_INSET_LEFT + (avail_w - canvas_w * zoom) * 0.5;
-    let pan_y = STAGE_FIT_INSET_TOP + (avail_h - canvas_h * zoom) * 0.5;
-    Self::new(zoom, pan_x, pan_y)
+    Self::center_at_zoom(canvas_w, canvas_h, viewport_w, viewport_h, zoom)
   }
 }
 
@@ -214,6 +237,18 @@ mod tests {
     assert!(cam.zoom >= MIN_ZOOM && cam.zoom <= 1.25);
     assert!(cam.pan_x >= STAGE_FIT_INSET_LEFT - 0.1);
     assert!(cam.pan_y >= STAGE_FIT_INSET_TOP - 0.1);
+  }
+
+  #[test]
+  fn center_at_zoom_centers_canvas_horizontally_and_vertically() {
+    let cam = ViewportCamera::center_at_zoom(1280.0, 720.0, 800.0, 600.0, 1.0);
+    assert_eq!(cam.zoom_percent(), 100);
+    let avail_w = 800.0 - STAGE_FIT_INSET_LEFT - STAGE_FIT_INSET_RIGHT;
+    let avail_h = 600.0 - STAGE_FIT_INSET_TOP - STAGE_FIT_INSET_BOTTOM;
+    let expected_x = STAGE_FIT_INSET_LEFT + (avail_w - 1280.0) * 0.5;
+    let expected_y = STAGE_FIT_INSET_TOP + (avail_h - 720.0) * 0.5;
+    assert!((cam.pan_x - expected_x).abs() < 1e-6);
+    assert!((cam.pan_y - expected_y).abs() < 1e-6);
   }
 
   #[test]

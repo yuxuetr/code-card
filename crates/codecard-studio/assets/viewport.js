@@ -128,8 +128,18 @@ export async function run(dioxus) {
     return target.closest(".codecard-callout[data-entity-kind][data-entity-id]");
   }
 
+  function isInteractiveControlTarget(target) {
+    if (!target || typeof target.closest !== "function") return false;
+    return Boolean(
+      target.closest(
+        '[data-studio-viewport-ignore], [data-testid="studio-viewport-toolbar"], .studio-stage-toolbar, button, input, select, textarea, a'
+      )
+    );
+  }
+
   function onPointerDown(e) {
     if (stopped) return;
+    if (isInteractiveControlTarget(e.target)) return;
     // Ignore secondary button here; handled by contextmenu.
     if (e.button === 2) return;
 
@@ -257,6 +267,7 @@ export async function run(dioxus) {
 
   function onWheel(e) {
     if (stopped) return;
+    if (isInteractiveControlTarget(e.target)) return;
     if (typeof e.preventDefault === "function") e.preventDefault();
     const rect = typeof stage.getBoundingClientRect === "function"
       ? stage.getBoundingClientRect()
@@ -292,6 +303,7 @@ export async function run(dioxus) {
 
   function onContextMenu(e) {
     if (stopped) return;
+    if (isInteractiveControlTarget(e.target)) return;
     if (typeof e.preventDefault === "function") e.preventDefault();
     const calloutEl = findCalloutTarget(e.target);
     const kind = calloutEl ? calloutEl.getAttribute("data-entity-kind") : null;
@@ -388,6 +400,10 @@ export async function run(dioxus) {
       break;
     }
     if (cmd.type === "set_camera") {
+      if (wheelTimer !== null) {
+        clearTimeout(wheelTimer);
+        wheelTimer = null;
+      }
       camera.zoom = clamp(Number(cmd.zoom) || 1.0, MIN_ZOOM, MAX_ZOOM);
       camera.pan_x = Number(cmd.pan_x) || 0.0;
       camera.pan_y = Number(cmd.pan_y) || 0.0;

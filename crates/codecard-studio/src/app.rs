@@ -41,8 +41,8 @@ use crate::state::{
   BuiltInSample, NoticeLevel, ReloadOutcome, StudioFontOptions, StudioNotice, StudioWorkspace,
 };
 use crate::viewport::{
-  CalloutEntityKind, FREE_DRAG_GRID_STEP, ViewportCamera, ViewportCommand, ViewportEvent,
-  viewport_eval_script,
+  CalloutEntityKind, FREE_DRAG_GRID_STEP, MAX_ZOOM, MIN_ZOOM, ViewportCamera, ViewportCommand,
+  ViewportEvent, viewport_eval_script,
 };
 use crate::watcher::{FileWatcher, WatchEvent};
 
@@ -197,6 +197,15 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
     };
     let (vw, vh) = stage_size();
     sync_camera_to_js(ViewportCamera::fit_stage(cw, ch, vw, vh));
+  };
+
+  let mut center_100_camera = move || {
+    let (cw, ch) = {
+      let ws = workspace.read();
+      (f64::from(ws.preview.width), f64::from(ws.preview.height))
+    };
+    let (vw, vh) = stage_size();
+    sync_camera_to_js(ViewportCamera::center_at_zoom(cw, ch, vw, vh, 1.0));
   };
 
   // Mount the thin 60fps JS viewport controller once on client startup (zero per-frame IPC).
@@ -523,6 +532,24 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
               }
             }
           }
+          Key::Character(ref ch) if primary && (ch == "+" || ch == "=") => {
+            ev.prevent_default();
+            let (vw, vh) = stage_size();
+            sync_camera_to_js(camera().zoom_around(vw * 0.5, vh * 0.5, 1.2));
+          }
+          Key::Character(ref ch) if primary && ch == "-" => {
+            ev.prevent_default();
+            let (vw, vh) = stage_size();
+            sync_camera_to_js(camera().zoom_around(vw * 0.5, vh * 0.5, 1.0 / 1.2));
+          }
+          Key::Character(ref ch) if primary && ch == "0" => {
+            ev.prevent_default();
+            fit_stage_camera();
+          }
+          Key::Character(ref ch) if primary && ch == "1" => {
+            ev.prevent_default();
+            center_100_camera();
+          }
           _ => {}
         }
       },
@@ -846,28 +873,36 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
             div {
               class: "studio-stage-shell",
               div {
-                class: if show_checker() && transparent_card { "studio-stage is-checker" } else { "studio-stage" },
-                "data-studio-stage": "{STAGE_ID}",
+                class: "studio-stage-viewport",
                 div {
-                  class: "studio-transform",
-                  "data-studio-transform": "true",
-                  style: "transform: {cam_matrix};",
+                  class: if show_checker() && transparent_card { "studio-stage is-checker" } else { "studio-stage" },
+                  "data-studio-stage": "{STAGE_ID}",
                   div {
-                    class: "studio-svg-frame",
-                    "data-testid": "studio-svg-preview",
-                    dangerous_inner_html: "{preview.svg}",
+                    class: "studio-transform",
+                    "data-studio-transform": "true",
+                    style: "transform: {cam_matrix};",
+                    div {
+                      class: "studio-svg-frame",
+                      "data-testid": "studio-svg-preview",
+                      dangerous_inner_html: "{preview.svg}",
+                    }
                   }
                 }
 
-                // Floating 60fps viewport controls toolbar.
+                // Floating 60fps viewport controls toolbar mounted strictly OUTSIDE
+                // `[data-studio-stage]` so stage pointer-capture panning never hijacks clicks.
                 div {
                   class: "studio-stage-toolbar",
                   "data-testid": "studio-viewport-toolbar",
+                  "data-studio-viewport-ignore": "true",
                   Toolbar {
                     ToolbarGroup {
                       Button {
                         variant: ButtonVariant::Ghost,
                         size: ButtonSize::Xs,
+                        disabled: cur_cam.zoom <= MIN_ZOOM + 0.001,
+                        title: "Zoom out (Cmd/Ctrl -)",
+                        "aria-label": "Zoom out",
                         onclick: move |_| {
                           let (vw, vh) = stage_size();
                           sync_camera_to_js(camera().zoom_around(vw * 0.5, vh * 0.5, 1.0 / 1.2));
@@ -878,6 +913,9 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                       Button {
                         variant: ButtonVariant::Ghost,
                         size: ButtonSize::Xs,
+                        disabled: cur_cam.zoom >= MAX_ZOOM - 0.001,
+                        title: "Zoom in (Cmd/Ctrl +)",
+                        "aria-label": "Zoom in",
                         onclick: move |_| {
                           let (vw, vh) = stage_size();
                           sync_camera_to_js(camera().zoom_around(vw * 0.5, vh * 0.5, 1.2));
@@ -890,13 +928,15 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                       Button {
                         variant: ButtonVariant::Ghost,
                         size: ButtonSize::Xs,
+                        title: "Fit card to viewport (Cmd/Ctrl 0)",
                         onclick: move |_| fit_stage_camera(),
                         "Fit"
                       }
                       Button {
                         variant: ButtonVariant::Ghost,
                         size: ButtonSize::Xs,
-                        onclick: move |_| sync_camera_to_js(ViewportCamera::new(1.0, 24.0, 24.0)),
+                        title: "Zoom to 100% (Cmd/Ctrl 1)",
+                        onclick: move |_| center_100_camera(),
                         "100%"
                       }
                       Button {
@@ -1759,7 +1799,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
               r#type: "button",
               class: "studio-context-item",
               onclick: move |_| {
-                sync_camera_to_js(ViewportCamera::new(1.0, 24.0, 24.0));
+                center_100_camera();
                 context_menu.set(None);
               },
               "Zoom to 100%"
@@ -2005,6 +2045,28 @@ mod tests {
       assert!(html.contains(r#"data-studio-overlays="true""#));
       assert!(html.contains("<svg "));
       assert!(!html.contains("foreignObject"));
+      let stage_start = html
+        .find(r#"data-studio-stage="codecard-stage-main""#)
+        .expect("stage start present");
+      let toolbar_pos = html
+        .find(r#"data-testid="studio-viewport-toolbar""#)
+        .expect("viewport toolbar present");
+      assert!(
+        toolbar_pos > stage_start,
+        "viewport toolbar must be rendered after stage"
+      );
+      let toolbar_div_start = html[..toolbar_pos]
+        .rfind("<div")
+        .expect("toolbar div start");
+      let between = &html[stage_start..toolbar_div_start];
+      // Count `<div` openings (starting from the stage div itself = 1) vs `</div>` closings
+      // to guarantee `[data-studio-stage]` closed completely before the viewport toolbar begins.
+      let opened_divs = 1 + between.matches("<div").count();
+      let closed_divs = between.matches("</div>").count();
+      assert_eq!(
+        opened_divs, closed_divs,
+        "viewport toolbar MUST be mounted outside [data-studio-stage] so stage pointer capture never hijacks zoom clicks"
+      );
       if sample == BuiltInSample::VideoSequence {
         assert!(html.contains(r#"data-testid="studio-sequence-timeline""#));
       }
