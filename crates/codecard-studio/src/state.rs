@@ -9,11 +9,12 @@
 //!   (`annotations`, `focus_labels`, `viewport`) and surfacing `ORPHAN_OVERRIDE` warnings.
 //! - Maintains an atomic Undo/Redo [`HistoryStack`] ready for Stage 3 visual edits.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use codecard_core::animate::{CompiledStoryboard, Storyboard, build_storyboard};
+use codecard_core::config::UserConfig;
 use codecard_core::diagnostics::{Diagnostic, ValidationReport};
 use codecard_core::ir::{
   AnnotationOverride, AnnotationPlacement, CanvasPreset, Card, ChromeStyle, Document,
@@ -22,8 +23,12 @@ use codecard_core::ir::{
 use codecard_core::lint::{FixResult, fix_document, validate_document};
 use codecard_core::render::export::{RenderedPixmap, render_svg_to_pixmap_with_fontdb};
 use codecard_core::render::{SvgTarget, render_document_step_svg};
-use codecard_core::text::{TextEngine, TextRenderMode};
+use codecard_core::text::{
+  CodeFontPolicy, DEFAULT_CODE_FONT_FAMILY, FontBundle, FontRole, TextEngine, TextRenderMode,
+};
 use codecard_core::{IrFormat, detect_ir_format};
+
+use crate::fonts::build_custom_font_face_css;
 
 const SAMPLE_PPT: &str = include_str!("../../../fixtures/ppt-tokio-mutex.codecard.yaml");
 const SAMPLE_PDF: &str = include_str!("../../../fixtures/pdf-lock-comparison.codecard.yaml");
@@ -197,6 +202,66 @@ pub struct PreviewSnapshot {
   pub step_title: Option<String>,
 }
 
+/// Font loading & default-family options shared across Studio workspace switches.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StudioFontOptions {
+  pub default_font_family: Option<String>,
+  pub font_dirs: Vec<PathBuf>,
+  pub font_files: Vec<PathBuf>,
+  pub allow_system_fonts: bool,
+}
+
+impl StudioFontOptions {
+  /// Builds font options from `~/.config/codecard/config.yaml` and `CODECARD_FONT*` env vars.
+  #[must_use]
+  pub fn from_user_config() -> Self {
+    let cfg = UserConfig::load_default().unwrap_or_default();
+    let mut font_dirs = cfg.font_dirs;
+    for dir in UserConfig::env_font_dirs() {
+      if !font_dirs.contains(&dir) {
+        font_dirs.push(dir);
+      }
+    }
+    let default_font_family = UserConfig::env_font_family().or(cfg.font_family);
+    Self {
+      default_font_family,
+      font_dirs,
+      font_files: cfg.font_files,
+      allow_system_fonts: cfg.system_fonts,
+    }
+  }
+
+  fn build_text_engine(&self) -> TextEngine {
+    let mut bundle = FontBundle::default_bundle();
+    for dir in &self.font_dirs {
+      if dir.is_dir() {
+        let _ = bundle.load_dir(dir);
+      }
+    }
+    for file in &self.font_files {
+      if file.is_file() {
+        let _ = bundle.load_file(file);
+      }
+    }
+    let policy = match self
+      .default_font_family
+      .as_deref()
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+    {
+      Some(family) => CodeFontPolicy::FallbackDefault(family.to_owned()),
+      None => CodeFontPolicy::DocumentOrBundled,
+    };
+    let mut engine = TextEngine::new(bundle)
+      .with_system_font_lookup(self.allow_system_fonts)
+      .with_code_font_policy(policy);
+    if let Some(req) = engine.requested_code_family(None).map(str::to_owned) {
+      engine.ensure_family_loaded(&req);
+    }
+    engine
+  }
+}
+
 /// Complete Studio workspace state.
 pub struct StudioWorkspace {
   pub file_path: Option<PathBuf>,
@@ -215,36 +280,66 @@ pub struct StudioWorkspace {
   pub compiled_storyboard: Option<CompiledStoryboard>,
   pub history: HistoryStack,
   text_engine: TextEngine,
+  font_options: StudioFontOptions,
+  custom_font_css: String,
+  loaded_face_count: usize,
   last_self_write_at: Option<Instant>,
   last_disk_source: Option<String>,
 }
 
 impl StudioWorkspace {
-  /// Opens one of the 4 built-in golden samples.
+  /// Opens one of the 4 built-in golden samples (strict bundled fonts).
   pub fn from_sample(sample: BuiltInSample) -> Result<Self, String> {
-    let mut ws = Self::from_raw_source(sample.source().to_owned(), None)?;
+    Self::from_sample_with_fonts(sample, StudioFontOptions::default())
+  }
+
+  /// Opens one of the 4 built-in golden samples using explicit font options.
+  pub fn from_sample_with_fonts(
+    sample: BuiltInSample,
+    font_options: StudioFontOptions,
+  ) -> Result<Self, String> {
+    let mut ws = Self::from_raw_source_with_fonts(sample.source().to_owned(), None, font_options)?;
     ws.active_sample = Some(sample);
     Ok(ws)
   }
 
   /// Opens a `.codecard.yaml` / `.codecard.json` / `.codecard` file from disk.
   pub fn from_file(path: impl AsRef<Path>) -> Result<Self, String> {
+    Self::from_file_with_fonts(path, StudioFontOptions::default())
+  }
+
+  /// Opens a `.codecard` file from disk using explicit font options.
+  pub fn from_file_with_fonts(
+    path: impl AsRef<Path>,
+    font_options: StudioFontOptions,
+  ) -> Result<Self, String> {
     let path_buf = path.as_ref().to_path_buf();
     let raw = std::fs::read_to_string(&path_buf)
       .map_err(|e| format!("failed to read {}: {e}", path_buf.display()))?;
-    let mut ws = Self::from_raw_source(raw.clone(), Some(path_buf))?;
+    let mut ws = Self::from_raw_source_with_fonts(raw.clone(), Some(path_buf), font_options)?;
     ws.last_disk_source = Some(raw);
     Ok(ws)
   }
 
-  /// Constructs a workspace from raw YAML or JSON IR text.
+  /// Constructs a workspace from raw YAML or JSON IR text (strict bundled fonts).
   pub fn from_raw_source(raw_source: String, file_path: Option<PathBuf>) -> Result<Self, String> {
+    Self::from_raw_source_with_fonts(raw_source, file_path, StudioFontOptions::default())
+  }
+
+  /// Constructs a workspace from raw YAML or JSON IR text with custom font options.
+  pub fn from_raw_source_with_fonts(
+    raw_source: String,
+    file_path: Option<PathBuf>,
+    font_options: StudioFontOptions,
+  ) -> Result<Self, String> {
     let format = detect_ir_format(&raw_source);
     let doc = Document::parse(&raw_source).map_err(|e| e.to_string())?;
-    let mut text_engine = TextEngine::with_default_fonts();
+    let mut text_engine = font_options.build_text_engine();
     let lint_report = validate_document(&doc, &mut text_engine);
     let (storyboard, compiled_storyboard, preview) =
       build_preview(&doc, 0, None, &mut text_engine)?;
+    let custom_font_css = build_custom_font_face_css(text_engine.bundle());
+    let loaded_face_count = text_engine.bundle().faces().len();
 
     Ok(Self {
       file_path,
@@ -263,6 +358,9 @@ impl StudioWorkspace {
       compiled_storyboard,
       history: HistoryStack::default(),
       text_engine,
+      font_options,
+      custom_font_css,
+      loaded_face_count,
       last_self_write_at: None,
       last_disk_source: None,
     })
@@ -313,6 +411,137 @@ impl StudioWorkspace {
   /// Returns a mutable reference to the shared [`TextEngine`] for export tasks.
   pub fn text_engine_mut(&mut self) -> &mut TextEngine {
     &mut self.text_engine
+  }
+
+  /// Returns active Studio font options (preserved across file/sample switches).
+  #[must_use]
+  pub fn font_options(&self) -> &StudioFontOptions {
+    &self.font_options
+  }
+
+  /// Returns dynamically generated `@font-face` CSS for loaded custom `.ttf`/`.otf` faces.
+  #[must_use]
+  pub fn custom_font_face_css(&self) -> &str {
+    &self.custom_font_css
+  }
+
+  /// Returns the effective rendered code font family name (e.g. `"Monaco"` or `"JetBrains Mono"`).
+  #[must_use]
+  pub fn active_code_font_family(&self) -> String {
+    self
+      .text_engine
+      .primary_family(FontRole::Code, self.doc.theme.font_family.as_deref())
+  }
+
+  /// Returns the human-readable label for the implicit `Default (...)` font option.
+  #[must_use]
+  pub fn default_code_font_label(&self) -> String {
+    let fallback = self
+      .font_options
+      .default_font_family
+      .as_deref()
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+      .unwrap_or(DEFAULT_CODE_FONT_FAMILY);
+    format!("Default ({fallback})")
+  }
+
+  /// Returns sorted unique monospace code font choices combining bundled, loaded custom,
+  /// discovered local system fonts, and any family currently referenced in the active IR.
+  #[must_use]
+  pub fn available_code_fonts(&self, system_mono: &[String]) -> Vec<String> {
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut out = Vec::new();
+
+    let mut push_unique = |name: &str| {
+      let trimmed = name.trim();
+      if trimmed.is_empty() {
+        return;
+      }
+      if seen.insert(trimmed.to_ascii_lowercase()) {
+        out.push(trimmed.to_owned());
+      }
+    };
+
+    push_unique(DEFAULT_CODE_FONT_FAMILY);
+    if let Some(ref cur) = self.doc.theme.font_family {
+      push_unique(cur);
+    }
+    if let Some(ref def) = self.font_options.default_font_family {
+      push_unique(def);
+    }
+    for loaded in self.text_engine.loaded_families() {
+      if !loaded.bundled {
+        push_unique(&loaded.family);
+      }
+    }
+    for sys in system_mono {
+      push_unique(sys);
+    }
+    out.sort_by_key(|a| a.to_ascii_lowercase());
+    out
+  }
+
+  /// Updates `theme.font_family` with atomic Undo/Redo support and refreshes custom `@font-face` CSS.
+  pub fn set_font_family(&mut self, font_family: Option<String>) -> Result<(), String> {
+    let cleaned = font_family
+      .map(|s| s.trim().to_owned())
+      .filter(|s| !s.is_empty());
+    let label = match cleaned.as_deref() {
+      Some(name) => format!("Font {name}"),
+      None => "Font Default".to_owned(),
+    };
+    if let Some(ref name) = cleaned {
+      self.text_engine.ensure_family_loaded(name);
+    }
+    self.mutate_document(&label, |doc| {
+      doc.theme.font_family = cleaned;
+    })
+  }
+
+  /// Loads a local `.ttf`/`.otf`/`.ttc` font file into Studio and immediately activates
+  /// its primary family on the current document (with atomic Undo/Redo).
+  pub fn load_custom_font_file(&mut self, path: &Path) -> Result<String, String> {
+    let families = self
+      .text_engine
+      .load_font_file(path)
+      .map_err(|e| format!("failed to load font '{}': {e}", path.display()))?;
+    let path_buf = path.to_path_buf();
+    if !self.font_options.font_files.contains(&path_buf) {
+      self.font_options.font_files.push(path_buf);
+    }
+    self.loaded_face_count = self.text_engine.bundle().faces().len();
+    self.custom_font_css = build_custom_font_face_css(self.text_engine.bundle());
+    let primary = families
+      .into_iter()
+      .next()
+      .ok_or_else(|| format!("no font family found in '{}'", path.display()))?;
+    self.set_font_family(Some(primary.clone()))?;
+    Ok(primary)
+  }
+
+  /// Persists the currently active code font (and any custom loaded font paths) to
+  /// `~/.config/codecard/config.yaml` as the user's global default.
+  pub fn save_active_font_as_default(&mut self) -> Result<(String, PathBuf), String> {
+    let active = self.active_code_font_family();
+    let mut cfg = UserConfig::load_default().unwrap_or_default();
+    cfg.font_family = Some(active.clone());
+    for file in &self.font_options.font_files {
+      if !cfg.font_files.contains(file) {
+        cfg.font_files.push(file.clone());
+      }
+    }
+    for dir in &self.font_options.font_dirs {
+      if !cfg.font_dirs.contains(dir) {
+        cfg.font_dirs.push(dir.clone());
+      }
+    }
+    let path = cfg.save_default()?;
+    self.font_options.default_font_family = Some(active.clone());
+    self
+      .text_engine
+      .set_code_font_policy(CodeFontPolicy::FallbackDefault(active.clone()));
+    Ok((active, path))
   }
 
   /// Rasterizes the active card (or active sequence step / scrubbed frame) at `scale`
@@ -861,6 +1090,11 @@ impl StudioWorkspace {
     self.lint_report = validate_document(&self.doc, &mut self.text_engine);
     let (storyboard, compiled, preview) =
       build_preview(&self.doc, self.active_step, None, &mut self.text_engine)?;
+    let cur_faces = self.text_engine.bundle().faces().len();
+    if cur_faces != self.loaded_face_count {
+      self.loaded_face_count = cur_faces;
+      self.custom_font_css = build_custom_font_face_css(self.text_engine.bundle());
+    }
     self.storyboard = storyboard;
     self.compiled_storyboard = compiled;
     self.preview = preview;
@@ -1173,5 +1407,37 @@ mod tests {
     assert_eq!(ws.doc.canvas.preset, CanvasPreset::Ppt16x9);
     ws.undo().expect("undo theme");
     assert_eq!(ws.doc.theme.preset, ThemePreset::TokyoNight);
+  }
+
+  #[test]
+  fn studio_custom_font_selection_supports_undo_and_dynamic_font_face() {
+    let mut ws = StudioWorkspace::from_sample(BuiltInSample::PptSingle).expect("load");
+    assert_eq!(ws.active_code_font_family(), "JetBrains Mono");
+
+    ws.set_font_family(Some("UnknownCustomMono".to_owned()))
+      .expect("set unknown font");
+    assert_eq!(
+      ws.doc.theme.font_family.as_deref(),
+      Some("UnknownCustomMono")
+    );
+    assert!(
+      ws.lint_report
+        .diagnostics
+        .iter()
+        .any(|d| d.code == codecard_core::diagnostics::DiagnosticCode::FontNotFound)
+    );
+
+    ws.undo().expect("undo font");
+    assert!(ws.doc.theme.font_family.is_none());
+
+    let monaco = Path::new("/System/Library/Fonts/Monaco.ttf");
+    if monaco.exists() {
+      let family = ws.load_custom_font_file(monaco).expect("load monaco");
+      assert_eq!(family, "Monaco");
+      assert_eq!(ws.active_code_font_family(), "Monaco");
+      assert!(ws.preview.svg.contains("Monaco"));
+      assert!(ws.custom_font_face_css().contains("font-family: 'Monaco';"));
+      assert!(ws.lint_report.is_strict_ok());
+    }
   }
 }

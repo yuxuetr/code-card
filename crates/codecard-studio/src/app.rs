@@ -21,6 +21,7 @@ use codecard_core::diagnostics::DiagnosticSeverity;
 use codecard_core::ir::{
   AnnotationPlacement, CanvasPreset, Card, ChromeStyle, ShadowStyle, ThemePreset, WrapMode,
 };
+use codecard_core::text::discover_system_monospace_fonts;
 use dioxus::document::Eval;
 use dioxus::prelude::*;
 use dioxus_shadcn::{
@@ -36,7 +37,9 @@ use crate::clipboard;
 use crate::export::{StudioExportFormat, export_workspace_to_path, ffmpeg_available};
 use crate::fonts::bundled_font_face_css;
 use crate::highlight;
-use crate::state::{BuiltInSample, NoticeLevel, ReloadOutcome, StudioNotice, StudioWorkspace};
+use crate::state::{
+  BuiltInSample, NoticeLevel, ReloadOutcome, StudioFontOptions, StudioNotice, StudioWorkspace,
+};
 use crate::viewport::{
   CalloutEntityKind, FREE_DRAG_GRID_STEP, ViewportCamera, ViewportCommand, ViewportEvent,
   viewport_eval_script,
@@ -75,6 +78,7 @@ pub struct StudioLaunchConfig {
   pub initial_dark_chrome: bool,
   pub initial_selected_callout: Option<SelectedCallout>,
   pub initial_context_menu: Option<CanvasContextMenuState>,
+  pub font_options: StudioFontOptions,
 }
 
 impl Default for StudioLaunchConfig {
@@ -88,6 +92,7 @@ impl Default for StudioLaunchConfig {
       initial_dark_chrome: true,
       initial_selected_callout: None,
       initial_context_menu: None,
+      font_options: StudioFontOptions::default(),
     }
   }
 }
@@ -120,6 +125,17 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
   let mut auto_apply = use_signal(|| true);
   let mut focus_source_line = use_signal(|| Option::<usize>::None);
   let has_ffmpeg = use_hook(ffmpeg_available);
+  let allow_sys_fonts = config.font_options.allow_system_fonts;
+  let system_mono_fonts = use_hook(move || {
+    if cfg!(test) || !allow_sys_fonts {
+      Vec::new()
+    } else {
+      discover_system_monospace_fonts()
+        .into_iter()
+        .map(|f| f.family)
+        .collect::<Vec<_>>()
+    }
+  });
 
   let mut stage_size = use_signal(|| (DEFAULT_STAGE_W, DEFAULT_STAGE_H));
   let mut has_initial_fit = use_signal(|| false);
@@ -385,6 +401,11 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
   let shadow_style_enum = ws_read.doc.theme.shadow;
   let line_numbers_on = ws_read.doc.theme.line_numbers;
   let ligatures_on = ws_read.doc.theme.ligatures;
+  let doc_font_family = ws_read.doc.theme.font_family.clone().unwrap_or_default();
+  let active_code_font = ws_read.active_code_font_family();
+  let default_font_label = ws_read.default_code_font_label();
+  let available_code_fonts = ws_read.available_code_fonts(&system_mono_fonts);
+  let custom_font_css = ws_read.custom_font_face_css().to_owned();
   let canvas_preset_enum = ws_read.doc.canvas.preset;
   let wrap_mode_enum = ws_read.doc.canvas.wrap;
   let transparent_card = ws_read.doc.canvas.transparent;
@@ -453,6 +474,9 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
   rsx! {
     document::Title { "{window_title}" }
     StaticStudioStyles {}
+    if !custom_font_css.is_empty() {
+      style { dangerous_inner_html: "{custom_font_css}" }
+    }
 
     ThemeController {
       theme: chrome_theme,
@@ -536,7 +560,8 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
             "aria-label": "Select built-in sample",
             on_value_change: move |val: String| {
               if let Some(sample) = BuiltInSample::from_id(&val) {
-                match StudioWorkspace::from_sample(sample) {
+                let font_opts = workspace.read().font_options().clone();
+                match StudioWorkspace::from_sample_with_fonts(sample, font_opts) {
                   Ok(next) => {
                     workspace.set(next);
                     focus_source_line.set(None);
@@ -575,7 +600,8 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                 .add_filter("CodeCard IR", &["yaml", "yml", "json", "codecard"])
                 .pick_file()
               {
-                match StudioWorkspace::from_file(&path) {
+                let font_opts = workspace.read().font_options().clone();
+                match StudioWorkspace::from_file_with_fonts(&path, font_opts) {
                   Ok(next) => {
                     workspace.set(next);
                     focus_source_line.set(None);
@@ -1198,6 +1224,73 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                                 "{label}"
                               }
                             }
+                          }
+                        }
+                        div {
+                          class: "studio-kv",
+                          span { class: "studio-kv-key", "Code Font" }
+                          NativeSelect {
+                            size: NativeSelectSize::Sm,
+                            "aria-label": "Code font family",
+                            "data-testid": "studio-font-select",
+                            on_value_change: move |val: String| {
+                              let next = if val.is_empty() { None } else { Some(val) };
+                              if let Err(err) = workspace.write().set_font_family(next) {
+                                push_notice("Font Error", err, NoticeLevel::Error);
+                              }
+                            },
+                            NativeSelectOption {
+                              value: "".to_owned(),
+                              selected: doc_font_family.is_empty(),
+                              "{default_font_label}"
+                            }
+                            for font_name in &available_code_fonts {
+                              NativeSelectOption {
+                                key: "font-{font_name}",
+                                value: font_name.clone(),
+                                selected: !doc_font_family.is_empty() && doc_font_family.eq_ignore_ascii_case(font_name),
+                                "{font_name}"
+                              }
+                            }
+                          }
+                        }
+                        div {
+                          class: "flex items-center gap-1.5",
+                          Button {
+                            variant: ButtonVariant::Outline,
+                            size: ButtonSize::Xs,
+                            "data-testid": "studio-load-font-btn",
+                            onclick: move |_| {
+                              if let Some(path) = rfd::FileDialog::new()
+                                .add_filter("Monospace Fonts", &["ttf", "otf", "ttc", "otc"])
+                                .pick_file()
+                              {
+                                match workspace.write().load_custom_font_file(&path) {
+                                  Ok(family) => push_notice(
+                                    "Font Loaded",
+                                    format!("Applied '{family}' from {}.", path.display()),
+                                    NoticeLevel::Success,
+                                  ),
+                                  Err(err) => push_notice("Font Load Failed", err, NoticeLevel::Error),
+                                }
+                              }
+                            },
+                            "+ Load .ttf/.otf"
+                          }
+                          Button {
+                            variant: ButtonVariant::Ghost,
+                            size: ButtonSize::Xs,
+                            onclick: move |_| {
+                              match workspace.write().save_active_font_as_default() {
+                                Ok((family, path)) => push_notice(
+                                  "Default Font Saved",
+                                  format!("Saved '{family}' in {}.", path.display()),
+                                  NoticeLevel::Success,
+                                ),
+                                Err(err) => push_notice("Save Default Failed", err, NoticeLevel::Error),
+                              }
+                            },
+                            "Set Default ({active_code_font})"
                           }
                         }
                         div {
@@ -1826,19 +1919,21 @@ fn nudge_callout(
 }
 
 fn init_workspace(config: &StudioLaunchConfig) -> StudioWorkspace {
+  let font_opts = config.font_options.clone();
   if let Some(ref path) = config.initial_file
-    && let Ok(ws) = StudioWorkspace::from_file(path)
+    && let Ok(ws) = StudioWorkspace::from_file_with_fonts(path, font_opts.clone())
   {
     return ws;
   }
   if let Some(ref raw) = config.initial_source
-    && let Ok(ws) = StudioWorkspace::from_raw_source(raw.clone(), None)
+    && let Ok(ws) =
+      StudioWorkspace::from_raw_source_with_fonts(raw.clone(), None, font_opts.clone())
   {
     return ws;
   }
-  match StudioWorkspace::from_sample(config.initial_sample) {
+  match StudioWorkspace::from_sample_with_fonts(config.initial_sample, font_opts.clone()) {
     Ok(ws) => ws,
-    Err(_) => match StudioWorkspace::from_sample(BuiltInSample::PptSingle) {
+    Err(_) => match StudioWorkspace::from_sample_with_fonts(BuiltInSample::PptSingle, font_opts) {
       Ok(ws) => ws,
       Err(err) => unreachable!("built-in golden PPT sample failed to parse: {err}"),
     },
@@ -1904,6 +1999,7 @@ mod tests {
       assert!(html.contains(r#"data-testid="studio-viewport-toolbar""#));
       assert!(html.contains(r#"data-testid="studio-copy-png-btn""#));
       assert!(html.contains(r#"data-testid="studio-theme-inspector""#));
+      assert!(html.contains(r#"data-testid="studio-font-select""#));
       assert!(html.contains(r#"data-testid="studio-canvas-inspector""#));
       assert!(html.contains(r#"data-testid="studio-svg-preview""#));
       assert!(html.contains(r#"data-studio-overlays="true""#));

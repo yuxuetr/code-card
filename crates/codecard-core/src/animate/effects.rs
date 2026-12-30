@@ -709,7 +709,9 @@ pub fn render_typewriter_svg(
   );
 
   svg.push_str("  <g clip-path=\"url(#card-clip)\">\n");
-  emit_chrome(&mut svg, &layout.chrome, theme, text_mode);
+  let gutter_font_raw = layout.gutter_font_family(text_mode);
+  let gutter_font = escape_xml(gutter_font_raw);
+  emit_chrome(&mut svg, &layout.chrome, theme, gutter_font_raw, text_mode);
 
   if let Some(ref hdr) = layout.header
     && hdr.embedded
@@ -824,7 +826,7 @@ pub fn render_typewriter_svg(
         {
           let _ = writeln!(
             svg,
-            r##"    <text x="{num_right:.1}" y="{:.1}" text-anchor="end" font-family="JetBrains Mono" font-size="{g_font_size:.1}" fill="{g_color}">{line_n}</text>"##,
+            r##"    <text x="{num_right:.1}" y="{:.1}" text-anchor="end" font-family="{gutter_font}" font-size="{g_font_size:.1}" fill="{g_color}">{line_n}</text>"##,
             c.baseline_y
           );
         }

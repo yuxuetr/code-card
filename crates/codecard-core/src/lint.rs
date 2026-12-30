@@ -101,6 +101,25 @@ pub fn validate_document(doc: &Document, text_engine: &mut TextEngine) -> Valida
   // 6. Orphan overrides (`ORPHAN_OVERRIDE`).
   diagnostics.extend(doc.resolve_overrides().warnings);
 
+  // 6b. Custom code font availability (`FONT_NOT_FOUND`).
+  if let Some(requested_font) = text_engine
+    .requested_code_family(doc.theme.font_family.as_deref())
+    .map(str::to_owned)
+    && !text_engine.is_empty_fontdb()
+    && !text_engine.ensure_family_loaded(&requested_font)
+    && !text_engine.has_family(&requested_font)
+  {
+    diagnostics.push(Diagnostic::warning(
+      DiagnosticCode::FontNotFound,
+      Some("theme.font_family"),
+      format!(
+        "Requested code font family '{requested_font}' was not found in bundled, loaded, or system fonts; falling back to '{}'",
+        crate::text::DEFAULT_CODE_FONT_FAMILY
+      ),
+      Some("Pass `--font-file <path.ttf>` / `--font-dir <dir>`, install the font locally, or run `codecard fonts` to list available monospace families."),
+    ));
+  }
+
   // 7. Theme resolution + layout-driven checks (anchors, overflow, font floor,
   //    density, missing glyphs, annotation collisions, WCAG-AA contrast).
   let resolved_theme = match ResolvedTheme::resolve(&doc.theme) {
@@ -1393,5 +1412,27 @@ card:
 
     let clean = Document::parse(FIXTURE_VIDEO).expect("parse");
     assert!(validate_document(&clean, &mut engine).is_strict_ok());
+  }
+
+  // Gate 14 (Red -> Green): FONT_NOT_FOUND
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn gate_font_not_found_red_then_green() {
+    let mut engine = TextEngine::with_default_fonts();
+    let mut doc = Document::parse(FIXTURE_PPT).expect("parse");
+    doc.theme.font_family = Some("NonExistentCodeFontXYZ".to_string());
+    let r_red = validate_document(&doc, &mut engine);
+    assert!(
+      r_red
+        .diagnostics
+        .iter()
+        .any(|d| d.code == DiagnosticCode::FontNotFound
+          && d.path.as_deref() == Some("theme.font_family")),
+      "expected FONT_NOT_FOUND warning, got: {:?}",
+      r_red.diagnostics
+    );
+
+    doc.theme.font_family = Some("JetBrains Mono".to_string());
+    assert!(validate_document(&doc, &mut engine).is_strict_ok());
   }
 }

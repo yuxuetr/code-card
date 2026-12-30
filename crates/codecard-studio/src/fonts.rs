@@ -55,6 +55,27 @@ pub fn build_font_face_css() -> String {
   css
 }
 
+/// Builds `@font-face` rules for any dynamically loaded custom `.ttf`/`.otf` faces
+/// inside `bundle` (such as user-selected `.ttf` files or on-demand system `Monaco.ttf`)
+/// so `WKWebView` preview text stays pixel-aligned with `cosmic-text` / `resvg` / `svg2pdf`.
+#[must_use]
+pub fn build_custom_font_face_css(bundle: &FontBundle) -> String {
+  let assets = bundle.custom_face_assets();
+  if assets.is_empty() {
+    return String::new();
+  }
+  let mut css = String::with_capacity(assets.len() * 32 * 1024);
+  for asset in assets {
+    let encoded = encode_base64(&asset.bytes);
+    let escaped_family = asset.family.replace('\\', "\\\\").replace('\'', "\\'");
+    css.push_str(&format!(
+      "@font-face {{\n  font-family: '{}';\n  font-style: {};\n  font-weight: {};\n  font-display: block;\n  src: url('data:{};base64,{}') format('{}');\n}}\n",
+      escaped_family, asset.style, asset.weight, asset.mime, encoded, asset.format
+    ));
+  }
+  css
+}
+
 /// Returns a process-cached `@font-face` stylesheet so repeated renders do not
 /// re-encode the bundled font binaries.
 #[must_use]

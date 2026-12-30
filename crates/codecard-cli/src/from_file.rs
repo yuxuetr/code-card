@@ -107,11 +107,15 @@ pub struct ExtractOptions {
   pub title: Option<String>,
   pub preset: Option<CanvasPreset>,
   pub theme: Option<ThemePreset>,
+  pub font_family: Option<String>,
   pub dedent: bool,
 }
 
 /// Runs the CLI `codecard from-file` subcommand.
-pub fn run_from_file(args: FromFileArgs) -> Result<Option<String>, String> {
+pub fn run_from_file(
+  args: FromFileArgs,
+  font_override: Option<&str>,
+) -> Result<Option<String>, String> {
   let preset = match args.preset.as_deref() {
     Some(raw) => {
       Some(parse_canvas_preset(raw).ok_or_else(|| format!("unknown canvas preset '{raw}'"))?)
@@ -138,6 +142,10 @@ pub fn run_from_file(args: FromFileArgs) -> Result<Option<String>, String> {
     title: args.title,
     preset,
     theme,
+    font_family: font_override
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+      .map(ToOwned::to_owned),
     dedent: !args.no_dedent,
   };
 
@@ -240,6 +248,12 @@ pub fn extract_document(opts: &ExtractOptions) -> Result<Document, String> {
   let preset = opts.preset.unwrap_or(default_preset);
   let theme = ThemeConfig {
     preset: opts.theme.unwrap_or(ThemePreset::TokyoNight),
+    font_family: opts
+      .font_family
+      .as_deref()
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+      .map(ToOwned::to_owned),
     ..ThemeConfig::default()
   };
   let canvas = CanvasConfig {
@@ -835,6 +849,7 @@ mod tests {
       title: Some("Worker Helper".to_owned()),
       preset: Some(CanvasPreset::Ppt16x9),
       theme: Some(ThemePreset::TokyoNight),
+      font_family: None,
       dedent: true,
     })
     .expect("extract single");
@@ -931,6 +946,7 @@ mod tests {
       title: None,
       preset: Some(CanvasPreset::Ppt16x9),
       theme: None,
+      font_family: None,
       dedent: true,
     })
     .expect("extract git diff");
@@ -954,6 +970,7 @@ mod tests {
       title: None,
       preset: Some(CanvasPreset::Video16x9),
       theme: None,
+      font_family: None,
       dedent: true,
     })
     .expect("extract git sequence");

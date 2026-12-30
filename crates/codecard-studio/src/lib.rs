@@ -15,5 +15,7 @@ pub mod watcher;
 
 pub use app::{StudioApp, StudioLaunchConfig};
 pub use export::StudioExportFormat;
-pub use state::{BuiltInSample, HistoryStack, NoticeLevel, ReloadOutcome, StudioWorkspace};
+pub use state::{
+  BuiltInSample, HistoryStack, NoticeLevel, ReloadOutcome, StudioFontOptions, StudioWorkspace,
+};
 pub use viewport::{CalloutEntityKind, ViewportCamera, ViewportCommand, ViewportEvent};

@@ -53,7 +53,7 @@ If using MCP, call `codecard_schema` (`include_schema: false`) to confirm server
    - Use multiple `focus.items[]` with `badge: "1"` / `"2"` and concise `label` strings for multi-point walkthroughs.
 3. **Avoid unsupported color emojis** (`🚀`, `⚠️`): Use crisp vector-safe Unicode glyphs (`✓`, `✗`, `⚠`, `→`, `①`) to prevent `MISSING_GLYPH`.
 4. **PDF print cleanliness**: Set `canvas.preset: "a4-print"`, `canvas.transparent: false`, `theme.preset: "academic-print"`, `theme.ligatures: false`, and `theme.shadow: "layered"` (guarantees 0 raster XObjects in PDF).
-5. **External fonts**: Built-in SIL OFL 1.1 `JetBrains Mono` + `Inter` + `Noto Sans SC` work offline out of the box. For strict 2:1 CJK/Latin monospace alignment with `Maple Mono CN`, pass `--font-dir <DIR>` and set `theme.font_family: "Maple Mono CN"`.
+5. **Custom code fonts (`Monaco`, `Fira Code`, `Maple Mono CN`, etc.)**: Built-in SIL OFL 1.1 `JetBrains Mono` + `Inter` + `Noto Sans SC` work offline out of the box. Any locally installed monospace font (such as macOS `Monaco` or `Monaco Nerd Font`) resolves automatically on demand when setting `theme.font_family: "Monaco"`, passing `--font Monaco`, or saving a user default with `codecard fonts set Monaco` (`~/.config/codecard/config.yaml`). For custom `.ttf`/`.otf`/`.ttc` files not installed in OS font directories, pass `--font-file <path>` or `--font-dir <dir>` (pass `--no-system-fonts` in strict CI to force bundled-only fonts). Missing requested fonts trigger `FONT_NOT_FOUND`.
 
 Consult [references/ir-quickref.md](references/ir-quickref.md) for the exact field reference and [examples/](examples/) for 4 strict-validated templates.
 

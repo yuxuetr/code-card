@@ -65,6 +65,13 @@ cargo build --release -p codecard-studio
 ## 全流程快速开始
 
 ```bash
+# 0. 查看本机等宽字体，或将偏好字体（如 Monaco）设为全局默认
+codecard fonts list
+codecard fonts set Monaco
+# 或单次覆盖 / 加载任意 .ttf/.otf/.ttc 文件：
+codecard --font "Monaco" render fixtures/ppt-tokio-mutex.codecard.yaml -o ./out --strict
+codecard --font-file /path/to/MyMono.ttf --font "MyMono" render card.codecard.yaml -o ./out
+
 # 1. 从真实源码或 Git 提交历史直接提取 IR（杜绝 AI 手抄误差）
 codecard from-file src/worker.rs --lines 18..=28 --focus "guard.snapshot()" -o card.codecard.yaml
 codecard from-file src/auth.rs --git HEAD~1..HEAD -o diff.codecard.yaml

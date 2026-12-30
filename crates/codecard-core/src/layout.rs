@@ -287,6 +287,10 @@ pub struct CardLayout {
   pub transparent: bool,
   pub theme: ResolvedTheme,
   pub theme_config: ThemeConfig,
+  /// Resolved primary code font family (e.g. `"Monaco"` or `"JetBrains Mono"`).
+  pub code_font_family: String,
+  /// CSS `font-family` fallback stack for `BrowserClean` SVG output.
+  pub code_font_css: String,
   pub effective_font_size: f32,
   pub min_font_size: f32,
   pub header: Option<HeaderBlockLayout>,
@@ -326,6 +330,16 @@ pub struct StepLayoutOverrides {
 }
 
 impl CardLayout {
+  /// Returns the effective SVG `font-family` string for code gutters, diff signs, and
+  /// terminal chrome matching `text_mode` (`BrowserClean` CSS stack vs exact `UsvgExact` name).
+  #[must_use]
+  pub fn gutter_font_family(&self, text_mode: TextRenderMode) -> &str {
+    match text_mode {
+      TextRenderMode::BrowserClean => &self.code_font_css,
+      TextRenderMode::UsvgExact => &self.code_font_family,
+    }
+  }
+
   /// Returns the natural vertical span (content bottom + canvas padding) of this layout
   /// before any extra fixed-height centering margin is added.
   #[must_use]
@@ -495,6 +509,14 @@ fn build_layout_pass(
   let pad = doc.canvas.padding as f32;
   let tab_size = doc.canvas.tab_size;
   let custom_font = doc.theme.font_family.as_deref();
+  if let Some(requested) = text_engine
+    .requested_code_family(custom_font)
+    .map(str::to_owned)
+  {
+    text_engine.ensure_family_loaded(&requested);
+  }
+  let code_font_family = text_engine.primary_family(FontRole::Code, custom_font);
+  let code_font_css = text_engine.css_font_stack(FontRole::Code, custom_font);
   let mut metrics = LayoutMetrics::default();
 
   // Extract normalized pane inputs, header filename/language, and terminal dock.
@@ -708,6 +730,8 @@ fn build_layout_pass(
     transparent: doc.canvas.transparent,
     theme: theme.clone(),
     theme_config: doc.theme.clone(),
+    code_font_family,
+    code_font_css,
     effective_font_size: font_size,
     min_font_size: doc.canvas.effective_min_font_size(),
     header,

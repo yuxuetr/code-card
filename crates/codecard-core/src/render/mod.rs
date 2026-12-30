@@ -193,9 +193,11 @@ pub fn render_layout_svg(
     theme.card_bg.to_hex()
   );
 
+  let gutter_font = layout.gutter_font_family(text_mode);
+
   // Clipped inner card content (chrome + optional embedded header + panes + terminal).
   svg.push_str("  <g clip-path=\"url(#card-clip)\">\n");
-  emit_chrome(&mut svg, &layout.chrome, theme, text_mode);
+  emit_chrome(&mut svg, &layout.chrome, theme, gutter_font, text_mode);
 
   if let Some(ref hdr) = layout.header
     && hdr.embedded
@@ -251,6 +253,7 @@ pub fn render_layout_svg(
       &mut svg,
       pane,
       theme,
+      gutter_font,
       layout.theme_config.ligatures,
       text_mode,
       target,
@@ -303,6 +306,7 @@ pub fn render_layout_svg(
           pane,
           fg,
           theme,
+          gutter_font,
           layout.theme_config.ligatures,
           text_mode,
         );
@@ -374,6 +378,7 @@ pub(crate) fn emit_chrome(
   svg: &mut String,
   chrome: &crate::layout::ChromeLayout,
   theme: &ResolvedTheme,
+  code_font: &str,
   text_mode: TextRenderMode,
 ) {
   if chrome.style == ChromeStyle::None || chrome.rect.h <= 0.0 {
@@ -418,8 +423,9 @@ pub(crate) fn emit_chrome(
       let cy = r.y + r.h * 0.5 + 4.5;
       let _ = writeln!(
         svg,
-        r##"    <text x="{:.1}" y="{cy:.1}" font-family="'JetBrains Mono', monospace" font-size="13" font-weight="700" fill="{}">&gt;_</text>"##,
+        r##"    <text x="{:.1}" y="{cy:.1}" font-family="{}" font-size="13" font-weight="700" fill="{}">&gt;_</text>"##,
         r.x + 14.0,
+        escape_xml(code_font),
         theme.tone(Tone::Success).stroke.to_hex()
       );
     }
@@ -471,6 +477,7 @@ fn emit_pane(
   svg: &mut String,
   pane: &PaneLayout,
   theme: &ResolvedTheme,
+  code_font: &str,
   ligatures: bool,
   text_mode: TextRenderMode,
   target: SvgTarget,
@@ -547,7 +554,7 @@ fn emit_pane(
             .is_some_and(|fg| fg.mode == FocusMode::Popout)
         });
         if !is_popout {
-          emit_code_row_text(svg, pane, c, theme, ligatures, text_mode, target);
+          emit_code_row_text(svg, pane, c, theme, code_font, ligatures, text_mode, target);
         }
       }
       PaneRow::Fold(f) => emit_fold_row(svg, pane, f, theme, text_mode),
@@ -678,11 +685,13 @@ pub(crate) fn emit_focus_badge(
   }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_popout_overlay(
   svg: &mut String,
   pane: &PaneLayout,
   fg: &FocusGroupLayout,
   theme: &ResolvedTheme,
+  code_font: &str,
   ligatures: bool,
   text_mode: TextRenderMode,
 ) {
@@ -745,21 +754,33 @@ fn emit_popout_overlay(
     if let PaneRow::Code(c) = row
       && c.focus_group_idx == Some(fg.item_index)
     {
-      emit_code_row_text(svg, pane, c, theme, ligatures, text_mode, SvgTarget::Raster);
+      emit_code_row_text(
+        svg,
+        pane,
+        c,
+        theme,
+        code_font,
+        ligatures,
+        text_mode,
+        SvgTarget::Raster,
+      );
     }
   }
   emit_focus_badge(svg, fg, theme, text_mode);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_code_row_text(
   svg: &mut String,
   pane: &PaneLayout,
   row: &CodeRowLayout,
   theme: &ResolvedTheme,
+  code_font: &str,
   ligatures: bool,
   text_mode: TextRenderMode,
   target: SvgTarget,
 ) {
+  let escaped_font = escape_xml(code_font);
   // On light-theme PDF targets, clamp dimmed opacity floor to >= 0.55 for clean printing.
   let opacity = if target == SvgTarget::Pdf && theme.is_light && row.opacity < 0.99 {
     row.opacity.max(0.55)
@@ -782,7 +803,7 @@ fn emit_code_row_text(
       if let Some(old_n) = row.old_line_no {
         let _ = writeln!(
           svg,
-          r##"    <text x="{:.1}" y="{:.1}" text-anchor="end" font-family="JetBrains Mono" font-size="{g_font_size:.1}" fill="{g_color}"{op_attr}>{old_n}</text>"##,
+          r##"    <text x="{:.1}" y="{:.1}" text-anchor="end" font-family="{escaped_font}" font-size="{g_font_size:.1}" fill="{g_color}"{op_attr}>{old_n}</text>"##,
           pane.gutter_x + col_w,
           row.baseline_y
         );
@@ -790,7 +811,7 @@ fn emit_code_row_text(
       if let Some(new_n) = row.display_line_no {
         let _ = writeln!(
           svg,
-          r##"    <text x="{:.1}" y="{:.1}" text-anchor="end" font-family="JetBrains Mono" font-size="{g_font_size:.1}" fill="{g_color}"{op_attr}>{new_n}</text>"##,
+          r##"    <text x="{:.1}" y="{:.1}" text-anchor="end" font-family="{escaped_font}" font-size="{g_font_size:.1}" fill="{g_color}"{op_attr}>{new_n}</text>"##,
           pane.gutter_x + col_w * 2.0 + 8.0,
           row.baseline_y
         );
@@ -804,7 +825,7 @@ fn emit_code_row_text(
         };
       let _ = writeln!(
         svg,
-        r##"    <text x="{num_right:.1}" y="{:.1}" text-anchor="end" font-family="JetBrains Mono" font-size="{g_font_size:.1}" fill="{g_color}"{op_attr}>{line_n}</text>"##,
+        r##"    <text x="{num_right:.1}" y="{:.1}" text-anchor="end" font-family="{escaped_font}" font-size="{g_font_size:.1}" fill="{g_color}"{op_attr}>{line_n}</text>"##,
         row.baseline_y
       );
     }
@@ -824,7 +845,7 @@ fn emit_code_row_text(
       let sx = pane.code_x - 19.0;
       let _ = writeln!(
         svg,
-        r##"    <text x="{sx:.1}" y="{:.1}" font-family="JetBrains Mono" font-size="{:.1}" font-weight="700" fill="{}">{sym}</text>"##,
+        r##"    <text x="{sx:.1}" y="{:.1}" font-family="{escaped_font}" font-size="{:.1}" font-weight="700" fill="{}">{sym}</text>"##,
         row.baseline_y,
         pane.font_size * 0.92,
         col.to_hex()

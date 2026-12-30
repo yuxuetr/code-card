@@ -3,14 +3,17 @@
 //! glyph auditing powered by `cosmic-text`.
 
 #[cfg(not(target_arch = "wasm32"))]
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 #[cfg(feature = "export-raster")]
-use std::sync::OnceLock;
+use std::sync::Mutex;
 
 use cosmic_text::{
   Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, Weight, Wrap, fontdb,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::highlight::{FontStyle, StyledSpan};
 use crate::theme::Color;
@@ -53,17 +56,56 @@ pub struct BundledFontAsset {
   pub bytes: &'static [u8],
 }
 
+/// Policy controlling how `TextEngine` resolves the primary monospace code font family.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum CodeFontPolicy {
+  /// Use `doc.theme.font_family` when present, otherwise bundled `JetBrains Mono`.
+  #[default]
+  DocumentOrBundled,
+  /// Use `doc.theme.font_family` when present, otherwise fall back to this user default
+  /// (e.g., from `CODECARD_FONT` or `~/.config/codecard/config.yaml`).
+  FallbackDefault(String),
+  /// Force this code font family even when `doc.theme.font_family` is specified
+  /// (e.g., explicit CLI `--font <FAMILY>` override).
+  ForceOverride(String),
+}
+
+/// Summary metadata for a loaded or system-discovered font family.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiscoveredFont {
+  pub family: String,
+  pub monospaced: bool,
+  pub bundled: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub path: Option<String>,
+}
+
+/// Dynamically loaded custom `.ttf`/`.otf` face asset suitable for `@font-face` CSS injection.
+#[derive(Debug, Clone)]
+pub struct CustomFontAsset {
+  pub family: String,
+  pub weight: u16,
+  pub style: &'static str,
+  pub mime: &'static str,
+  pub format: &'static str,
+  pub bytes: Arc<Vec<u8>>,
+}
+
 /// Collection of raw TrueType/OpenType font bytes shared by `cosmic-text` and `usvg`.
 #[derive(Debug, Clone, Default)]
 pub struct FontBundle {
   faces: Vec<Arc<Vec<u8>>>,
+  bundled_count: usize,
 }
 
 impl FontBundle {
   /// Creates an empty bundle (useful on `wasm32` where fonts are injected from JS).
   #[must_use]
   pub fn empty() -> Self {
-    Self { faces: Vec::new() }
+    Self {
+      faces: Vec::new(),
+      bundled_count: 0,
+    }
   }
 
   /// Returns static metadata and raw bytes for all 7 bundled SIL OFL 1.1 `jb_noto` faces.
@@ -137,11 +179,14 @@ impl FontBundle {
   #[cfg(feature = "bundled-fonts")]
   #[must_use]
   pub fn bundled() -> Self {
+    let faces: Vec<Arc<Vec<u8>>> = Self::bundled_assets()
+      .iter()
+      .map(|asset| Arc::new(asset.bytes.to_vec()))
+      .collect();
+    let bundled_count = faces.len();
     Self {
-      faces: Self::bundled_assets()
-        .iter()
-        .map(|asset| Arc::new(asset.bytes.to_vec()))
-        .collect(),
+      faces,
+      bundled_count,
     }
   }
 
@@ -158,23 +203,35 @@ impl FontBundle {
     }
   }
 
-  /// Appends raw `.ttf` / `.otf` font bytes to this bundle.
+  /// Appends raw `.ttf` / `.otf` / `.ttc` font bytes to this bundle.
   pub fn push_font_bytes(&mut self, bytes: Vec<u8>) {
     self.faces.push(Arc::new(bytes));
   }
 
-  /// Loads all `.ttf` and `.otf` files directly inside `dir` (sorted deterministically).
+  /// Loads a single `.ttf`, `.otf`, `.ttc`, or `.otc` font file and returns the sorted unique
+  /// font family names discovered inside that file.
+  #[cfg(not(target_arch = "wasm32"))]
+  pub fn load_file(&mut self, path: &Path) -> std::io::Result<Vec<String>> {
+    let bytes = std::fs::read(path)?;
+    let families = inspect_font_families(&bytes);
+    if families.is_empty() {
+      return Err(std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        format!("no valid font faces found in '{}'", path.display()),
+      ));
+    }
+    self.push_font_bytes(bytes);
+    Ok(families)
+  }
+
+  /// Loads all `.ttf`, `.otf`, `.ttc`, and `.otc` files directly inside `dir`
+  /// (sorted deterministically).
   #[cfg(not(target_arch = "wasm32"))]
   pub fn load_dir(&mut self, dir: &Path) -> std::io::Result<usize> {
     let mut paths: Vec<_> = std::fs::read_dir(dir)?
       .filter_map(Result::ok)
       .map(|entry| entry.path())
-      .filter(|path| {
-        path
-          .extension()
-          .and_then(|e| e.to_str())
-          .is_some_and(|ext| ext.eq_ignore_ascii_case("ttf") || ext.eq_ignore_ascii_case("otf"))
-      })
+      .filter(|path| is_supported_font_path(path))
       .collect();
     paths.sort();
 
@@ -185,6 +242,50 @@ impl FontBundle {
       loaded += 1;
     }
     Ok(loaded)
+  }
+
+  /// Returns metadata + shared raw bytes for all non-bundled `.ttf` / `.otf` faces in this bundle,
+  /// enabling Desktop Studio / WebView previews to emit matching `@font-face` rules.
+  #[must_use]
+  pub fn custom_face_assets(&self) -> Vec<CustomFontAsset> {
+    let mut assets = Vec::new();
+    let mut seen: std::collections::BTreeSet<(String, u16, &'static str)> =
+      std::collections::BTreeSet::new();
+
+    for buf in self.faces.iter().skip(self.bundled_count) {
+      let Some((mime, format)) = detect_single_face_web_format(buf) else {
+        continue;
+      };
+      let mut probe = fontdb::Database::new();
+      let cloned = Arc::clone(buf);
+      let shared: Arc<dyn AsRef<[u8]> + Send + Sync> = cloned;
+      probe.load_font_source(fontdb::Source::Binary(shared));
+
+      for face in probe.faces() {
+        let Some((family, _)) = face.families.first() else {
+          continue;
+        };
+        let weight = face.weight.0;
+        let style = match face.style {
+          fontdb::Style::Normal => "normal",
+          fontdb::Style::Italic => "italic",
+          fontdb::Style::Oblique => "oblique",
+        };
+        let key = (family.to_ascii_lowercase(), weight, style);
+        if seen.insert(key) {
+          assets.push(CustomFontAsset {
+            family: family.clone(),
+            weight,
+            style,
+            mime,
+            format,
+            bytes: Arc::clone(buf),
+          });
+        }
+      }
+    }
+
+    assets
   }
 
   /// Returns the shared font byte buffers (zero-copy feed into `cosmic-text` and `usvg`).
@@ -244,8 +345,12 @@ pub struct ShapedLine {
 pub struct TextEngine {
   font_system: FontSystem,
   bundle: FontBundle,
+  code_font_policy: CodeFontPolicy,
+  allow_system_fonts: bool,
+  #[cfg(not(target_arch = "wasm32"))]
+  missing_system_families: BTreeSet<String>,
   #[cfg(feature = "export-raster")]
-  usvg_fontdb: OnceLock<Arc<resvg::usvg::fontdb::Database>>,
+  usvg_fontdb: Mutex<Option<Arc<resvg::usvg::fontdb::Database>>>,
 }
 
 impl TextEngine {
@@ -257,8 +362,12 @@ impl TextEngine {
     Self {
       font_system,
       bundle,
+      code_font_policy: CodeFontPolicy::DocumentOrBundled,
+      allow_system_fonts: false,
+      #[cfg(not(target_arch = "wasm32"))]
+      missing_system_families: BTreeSet::new(),
       #[cfg(feature = "export-raster")]
-      usvg_fontdb: OnceLock::new(),
+      usvg_fontdb: Mutex::new(None),
     }
   }
 
@@ -268,47 +377,256 @@ impl TextEngine {
     Self::new(FontBundle::default_bundle())
   }
 
+  /// Enables or disables on-demand loading of matching system fonts (e.g. macOS `Monaco`)
+  /// when a custom code font family is requested. Disabled by default for strict CI sandboxing.
+  #[must_use]
+  pub fn with_system_font_lookup(mut self, enabled: bool) -> Self {
+    self.allow_system_fonts = enabled;
+    self
+  }
+
+  /// Updates whether on-demand local system font lookup is permitted.
+  pub fn set_system_font_lookup(&mut self, enabled: bool) {
+    self.allow_system_fonts = enabled;
+    #[cfg(not(target_arch = "wasm32"))]
+    self.missing_system_families.clear();
+  }
+
+  /// Configures the code font fallback/override policy applied across layout, lint, and render.
+  #[must_use]
+  pub fn with_code_font_policy(mut self, policy: CodeFontPolicy) -> Self {
+    self.code_font_policy = policy;
+    self
+  }
+
+  /// Replaces the active code font policy in-place.
+  pub fn set_code_font_policy(&mut self, policy: CodeFontPolicy) {
+    self.code_font_policy = policy;
+  }
+
+  /// Returns the active [`CodeFontPolicy`].
+  #[must_use]
+  pub fn code_font_policy(&self) -> &CodeFontPolicy {
+    &self.code_font_policy
+  }
+
   /// Returns a reference to the underlying [`FontBundle`] (for sharing with `resvg`/`usvg`).
   #[must_use]
   pub fn bundle(&self) -> &FontBundle {
     &self.bundle
   }
 
+  /// Returns `true` when zero font faces are loaded (e.g. minimal fontless WASM builds).
+  #[must_use]
+  pub fn is_empty_fontdb(&self) -> bool {
+    self.font_system.db().is_empty()
+  }
+
+  /// Loads raw `.ttf`/`.otf`/`.ttc` bytes into both `cosmic-text` and cached `usvg::fontdb`.
+  pub fn push_font_bytes(&mut self, bytes: Vec<u8>) {
+    let arc = Arc::new(bytes);
+    let cloned = Arc::clone(&arc);
+    let shared: Arc<dyn AsRef<[u8]> + Send + Sync> = cloned;
+    self.bundle.faces.push(arc);
+    self
+      .font_system
+      .db_mut()
+      .load_font_source(fontdb::Source::Binary(shared));
+    #[cfg(not(target_arch = "wasm32"))]
+    self.missing_system_families.clear();
+    self.invalidate_usvg_fontdb();
+  }
+
+  /// Loads a single `.ttf`/`.otf`/`.ttc`/`.otc` font file directly into this engine and
+  /// returns the sorted unique font family names found inside it.
+  #[cfg(not(target_arch = "wasm32"))]
+  pub fn load_font_file(&mut self, path: &Path) -> std::io::Result<Vec<String>> {
+    let bytes = std::fs::read(path)?;
+    let families = inspect_font_families(&bytes);
+    if families.is_empty() {
+      return Err(std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        format!("no valid font faces found in '{}'", path.display()),
+      ));
+    }
+    self.push_font_bytes(bytes);
+    Ok(families)
+  }
+
+  /// Loads all `.ttf`/`.otf`/`.ttc`/`.otc` files directly inside `dir` into this engine.
+  #[cfg(not(target_arch = "wasm32"))]
+  pub fn load_font_dir(&mut self, dir: &Path) -> std::io::Result<usize> {
+    let mut paths: Vec<_> = std::fs::read_dir(dir)?
+      .filter_map(Result::ok)
+      .map(|entry| entry.path())
+      .filter(|path| is_supported_font_path(path))
+      .collect();
+    paths.sort();
+
+    let mut loaded = 0usize;
+    for path in paths {
+      let bytes = std::fs::read(&path)?;
+      self.push_font_bytes(bytes);
+      loaded += 1;
+    }
+    Ok(loaded)
+  }
+
+  fn invalidate_usvg_fontdb(&self) {
+    #[cfg(feature = "export-raster")]
+    {
+      let mut guard = self
+        .usvg_fontdb
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+      *guard = None;
+    }
+  }
+
   /// Returns a lazily initialized, cached `usvg::fontdb::Database` built strictly from `bundle`.
   #[cfg(feature = "export-raster")]
   #[must_use]
   pub fn usvg_fontdb(&self) -> Arc<resvg::usvg::fontdb::Database> {
-    Arc::clone(
-      self
-        .usvg_fontdb
-        .get_or_init(|| crate::render::export::build_usvg_fontdb(&self.bundle)),
-    )
+    let mut guard = self
+      .usvg_fontdb
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(ref db) = *guard {
+      return Arc::clone(db);
+    }
+    let db = crate::render::export::build_usvg_fontdb(&self.bundle);
+    *guard = Some(Arc::clone(&db));
+    db
+  }
+
+  /// Returns the effective requested code font family name after applying [`CodeFontPolicy`].
+  #[must_use]
+  pub fn requested_code_family<'a>(&'a self, doc_font: Option<&'a str>) -> Option<&'a str> {
+    if let CodeFontPolicy::ForceOverride(ref forced) = self.code_font_policy {
+      let trimmed = forced.trim();
+      if !trimmed.is_empty() {
+        return Some(trimmed);
+      }
+    }
+    if let Some(doc_val) = doc_font.map(str::trim).filter(|s| !s.is_empty()) {
+      return Some(doc_val);
+    }
+    if let CodeFontPolicy::FallbackDefault(ref default_font) = self.code_font_policy {
+      let trimmed = default_font.trim();
+      if !trimmed.is_empty() {
+        return Some(trimmed);
+      }
+    }
+    None
+  }
+
+  /// Returns the canonical family name stored in `fontdb` matching `family_name`
+  /// (case-insensitive), or `None` if not currently loaded.
+  #[must_use]
+  pub fn canonical_family_name(&self, family_name: &str) -> Option<String> {
+    let trimmed = family_name.trim();
+    if trimmed.is_empty() {
+      return None;
+    }
+    self.font_system.db().faces().find_map(|face| {
+      face
+        .families
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(trimmed))
+        .map(|(name, _)| name.clone())
+    })
   }
 
   /// Returns `true` if `family_name` is present in the loaded font database.
   #[must_use]
   pub fn has_family(&self, family_name: &str) -> bool {
-    self.font_system.db().faces().any(|face| {
-      face
-        .families
-        .iter()
-        .any(|(name, _)| name.eq_ignore_ascii_case(family_name))
-    })
+    self.canonical_family_name(family_name).is_some()
   }
 
-  /// Returns the effective primary font family name for `role` and optional custom override.
+  /// Ensures `family_name` is loaded in `fontdb`, loading matching local system font file(s)
+  /// on-demand when system font lookup is enabled (native targets only).
+  pub fn ensure_family_loaded(&mut self, family_name: &str) -> bool {
+    let trimmed = family_name.trim();
+    if trimmed.is_empty() {
+      return false;
+    }
+    if self.has_family(trimmed) {
+      return true;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+      if !self.allow_system_fonts {
+        return false;
+      }
+      let key = trimmed.to_ascii_lowercase();
+      if self.missing_system_families.contains(&key) {
+        return false;
+      }
+      let matched_paths = find_system_font_files_for_family(trimmed);
+      if matched_paths.is_empty() {
+        self.missing_system_families.insert(key);
+        return false;
+      }
+      let mut any_loaded = false;
+      for path in matched_paths {
+        if let Ok(bytes) = std::fs::read(&path) {
+          self.push_font_bytes(bytes);
+          any_loaded = true;
+        }
+      }
+      if any_loaded && self.has_family(trimmed) {
+        return true;
+      }
+      self.missing_system_families.insert(key);
+    }
+    false
+  }
+
+  /// Lists unique font families currently loaded in this engine (bundled + custom).
   #[must_use]
-  pub fn primary_family<'a>(&self, role: FontRole, custom_code_family: Option<&'a str>) -> &'a str {
+  pub fn loaded_families(&self) -> Vec<DiscoveredFont> {
+    let mut by_key: std::collections::BTreeMap<String, DiscoveredFont> =
+      std::collections::BTreeMap::new();
+    for face in self.font_system.db().faces() {
+      let Some((family, _)) = face.families.first() else {
+        continue;
+      };
+      let key = family.to_ascii_lowercase();
+      let is_bundled = family.eq_ignore_ascii_case(DEFAULT_CODE_FONT_FAMILY)
+        || family.eq_ignore_ascii_case(DEFAULT_UI_FONT_FAMILY)
+        || family.eq_ignore_ascii_case(DEFAULT_CJK_FONT_FAMILY);
+      by_key
+        .entry(key)
+        .and_modify(|item| {
+          item.monospaced |= face.monospaced;
+        })
+        .or_insert_with(|| DiscoveredFont {
+          family: family.clone(),
+          monospaced: face.monospaced,
+          bundled: is_bundled,
+          path: None,
+        });
+    }
+    by_key.into_values().collect()
+  }
+
+  /// Returns the effective primary font family name for `role` and optional document override.
+  #[must_use]
+  pub fn primary_family(&self, role: FontRole, custom_code_family: Option<&str>) -> String {
     match role {
       FontRole::Code => {
-        if let Some(custom) = custom_code_family.filter(|f| !f.trim().is_empty())
-          && self.has_family(custom)
-        {
-          return custom;
+        if let Some(requested) = self.requested_code_family(custom_code_family) {
+          if let Some(canonical) = self.canonical_family_name(requested) {
+            return canonical;
+          }
+          // On fontless WASM builds, still honor the requested family name in BrowserClean CSS.
+          if self.font_system.db().is_empty() {
+            return requested.to_string();
+          }
         }
-        DEFAULT_CODE_FONT_FAMILY
+        DEFAULT_CODE_FONT_FAMILY.to_string()
       }
-      FontRole::Ui => DEFAULT_UI_FONT_FAMILY,
+      FontRole::Ui => DEFAULT_UI_FONT_FAMILY.to_string(),
     }
   }
 
@@ -414,7 +732,15 @@ impl TextEngine {
       };
     }
 
-    let primary_family = self.primary_family(role, custom_code_family).to_string();
+    if role == FontRole::Code
+      && let Some(requested) = self
+        .requested_code_family(custom_code_family)
+        .map(str::to_owned)
+    {
+      self.ensure_family_loaded(&requested);
+    }
+
+    let primary_family = self.primary_family(role, custom_code_family);
     let css_stack = self.css_font_stack(role, custom_code_family);
     let line_height = (font_size * 1.4).max(font_size + 2.0);
     let metrics = Metrics::new(font_size, line_height);
@@ -811,6 +1137,181 @@ fn is_cjk_or_wide_char(ch: char) -> bool {
   )
 }
 
+fn detect_single_face_web_format(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
+  if bytes.len() < 4 {
+    return None;
+  }
+  match &bytes[0..4] {
+    b"OTTO" => Some(("font/otf", "opentype")),
+    [0x00, 0x01, 0x00, 0x00] | b"true" => Some(("font/ttf", "truetype")),
+    _ => None,
+  }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn is_supported_font_path(path: &Path) -> bool {
+  path
+    .extension()
+    .and_then(|e| e.to_str())
+    .is_some_and(|ext| {
+      ext.eq_ignore_ascii_case("ttf")
+        || ext.eq_ignore_ascii_case("otf")
+        || ext.eq_ignore_ascii_case("ttc")
+        || ext.eq_ignore_ascii_case("otc")
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn inspect_font_families(bytes: &[u8]) -> Vec<String> {
+  let mut probe = fontdb::Database::new();
+  let shared: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(bytes.to_vec());
+  probe.load_font_source(fontdb::Source::Binary(shared));
+  let mut unique: BTreeMap<String, String> = BTreeMap::new();
+  for face in probe.faces() {
+    if let Some((name, _)) = face.families.first() {
+      unique
+        .entry(name.to_ascii_lowercase())
+        .or_insert_with(|| name.clone());
+    }
+  }
+  unique.into_values().collect()
+}
+
+/// Standard OS font directories searched in user-first precedence order (zero C deps).
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn system_font_directories() -> Vec<PathBuf> {
+  let mut dirs = Vec::new();
+  #[cfg(target_os = "macos")]
+  {
+    if let Some(home) = std::env::var_os("HOME") {
+      dirs.push(PathBuf::from(home).join("Library/Fonts"));
+    }
+    dirs.push(PathBuf::from("/Library/Fonts"));
+    dirs.push(PathBuf::from("/System/Library/Fonts"));
+    dirs.push(PathBuf::from("/System/Library/Fonts/Supplemental"));
+  }
+  #[cfg(target_os = "windows")]
+  {
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+      dirs.push(PathBuf::from(local).join("Microsoft/Windows/Fonts"));
+    }
+    let windir = std::env::var_os("WINDIR")
+      .map(PathBuf::from)
+      .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    dirs.push(windir.join("Fonts"));
+  }
+  #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+  {
+    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
+      dirs.push(PathBuf::from(xdg).join("fonts"));
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+      let home_path = PathBuf::from(home);
+      dirs.push(home_path.join(".local/share/fonts"));
+      dirs.push(home_path.join(".fonts"));
+    }
+    dirs.push(PathBuf::from("/usr/local/share/fonts"));
+    dirs.push(PathBuf::from("/usr/share/fonts"));
+  }
+  dirs.into_iter().filter(|d| d.is_dir()).collect()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn load_system_font_index() -> fontdb::Database {
+  let mut db = fontdb::Database::new();
+  for dir in system_font_directories() {
+    db.load_fonts_dir(dir);
+  }
+  db
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn find_system_font_files_for_family(family_name: &str) -> Vec<PathBuf> {
+  let db = load_system_font_index();
+  let mut paths = Vec::new();
+  let mut seen = BTreeSet::new();
+  for face in db.faces() {
+    let matches = face
+      .families
+      .iter()
+      .any(|(name, _)| name.eq_ignore_ascii_case(family_name));
+    if !matches {
+      continue;
+    }
+    let path = match &face.source {
+      fontdb::Source::File(p) | fontdb::Source::SharedFile(p, _) => Some(p.clone()),
+      fontdb::Source::Binary(_) => None,
+    };
+    if let Some(p) = path
+      && seen.insert(p.clone())
+    {
+      paths.push(p);
+    }
+  }
+  paths
+}
+
+/// Discovers installed local monospace font families (e.g. `Monaco`, `Monaco Nerd Font`,
+/// `Menlo`, `Fira Code`) across standard OS font directories without loading glyphs into RAM.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn discover_system_monospace_fonts() -> Vec<DiscoveredFont> {
+  let db = load_system_font_index();
+  let mut by_key: BTreeMap<String, DiscoveredFont> = BTreeMap::new();
+  for face in db.faces() {
+    let Some((family, _)) = face.families.first() else {
+      continue;
+    };
+    if family.starts_with('.') || family.trim().is_empty() {
+      continue;
+    }
+    if !face.monospaced && !is_known_monospace_family(family) {
+      continue;
+    }
+    let path = match &face.source {
+      fontdb::Source::File(p) | fontdb::Source::SharedFile(p, _) => Some(p.display().to_string()),
+      fontdb::Source::Binary(_) => None,
+    };
+    by_key
+      .entry(family.to_ascii_lowercase())
+      .or_insert_with(|| DiscoveredFont {
+        family: family.clone(),
+        monospaced: true,
+        bundled: false,
+        path,
+      });
+  }
+  by_key.into_values().collect()
+}
+
+/// Fallback monospace family classification for fonts whose `post.isFixedPitch` header bit
+/// is unset (notably Apple's `/System/Library/Fonts/Monaco.ttf` and patched Nerd Fonts).
+#[cfg(not(target_arch = "wasm32"))]
+fn is_known_monospace_family(family: &str) -> bool {
+  let lower = family.to_ascii_lowercase();
+  const PATTERNS: &[&str] = &[
+    "mono",
+    "monaco",
+    "menlo",
+    "consolas",
+    "courier",
+    "inconsolata",
+    "iosevka",
+    "cascadia",
+    "fira code",
+    "source code",
+    "jetbrains",
+    "maple",
+    "meslo",
+    "fantasque",
+    "anonymous pro",
+    "terminus",
+    "hack",
+  ];
+  PATTERNS.iter().any(|pat| lower.contains(pat))
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -986,6 +1487,89 @@ mod tests {
       shaped.width > 120.0 && shaped.width < 240.0,
       "unexpected fallback width: {:.1}",
       shaped.width
+    );
+  }
+
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn code_font_policy_precedence_and_wasm_fallback_honor_custom_family() {
+    let mut engine = TextEngine::with_default_fonts();
+    assert_eq!(engine.requested_code_family(None), None);
+    assert_eq!(engine.requested_code_family(Some("Monaco")), Some("Monaco"));
+
+    engine.set_code_font_policy(CodeFontPolicy::FallbackDefault("Monaco".to_owned()));
+    assert_eq!(engine.requested_code_family(None), Some("Monaco"));
+    assert_eq!(
+      engine.requested_code_family(Some("Fira Code")),
+      Some("Fira Code")
+    );
+
+    engine.set_code_font_policy(CodeFontPolicy::ForceOverride("Menlo".to_owned()));
+    assert_eq!(
+      engine.requested_code_family(Some("Fira Code")),
+      Some("Menlo")
+    );
+
+    // Fontless WASM engine still emits requested family in BrowserClean CSS stack.
+    let wasm_engine = TextEngine::new(FontBundle::empty());
+    let stack = wasm_engine.css_font_stack(FontRole::Code, Some("Monaco"));
+    assert!(stack.starts_with("'Monaco', 'JetBrains Mono'"));
+  }
+
+  #[cfg(all(feature = "bundled-fonts", not(target_arch = "wasm32")))]
+  #[test]
+  fn system_font_lookup_resolves_monaco_when_installed_with_cjk_fallback() {
+    let monaco_path = Path::new("/System/Library/Fonts/Monaco.ttf");
+    if !monaco_path.exists() {
+      return;
+    }
+
+    let mut engine = TextEngine::with_default_fonts()
+      .with_system_font_lookup(true)
+      .with_code_font_policy(CodeFontPolicy::FallbackDefault("monaco".to_owned()));
+
+    assert!(engine.ensure_family_loaded("monaco"));
+    assert_eq!(engine.primary_family(FontRole::Code, None), "Monaco");
+    assert!(
+      engine
+        .bundle()
+        .custom_face_assets()
+        .iter()
+        .any(|a| a.family == "Monaco" && a.format == "truetype")
+    );
+
+    let theme = ResolvedTheme::from_preset(ThemePreset::TokyoNight);
+    let lines = highlight_code("pub fn guard() {} // 中文注释", "rust", &theme, 2);
+    let shaped = engine.shape_spans(
+      &lines[0].spans,
+      FontRole::Code,
+      16.0,
+      None,
+      true,
+      TextRenderMode::UsvgExact,
+    );
+    assert!(shaped.missing_glyphs.is_empty());
+    assert!(
+      shaped.runs.iter().any(|r| r.font_family == "Monaco"),
+      "expected Monaco runs, got: {:?}",
+      shaped
+        .runs
+        .iter()
+        .map(|r| &r.font_family)
+        .collect::<Vec<_>>()
+    );
+    assert!(
+      shaped
+        .runs
+        .iter()
+        .any(|r| r.font_family == DEFAULT_CJK_FONT_FAMILY),
+      "expected bundled Noto Sans SC CJK fallback alongside Monaco"
+    );
+
+    let discovered = discover_system_monospace_fonts();
+    assert!(
+      discovered.iter().any(|f| f.family == "Monaco"),
+      "expected Monaco in discovered system monospace fonts"
     );
   }
 }

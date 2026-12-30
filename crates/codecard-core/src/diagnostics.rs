@@ -38,6 +38,8 @@ pub enum DiagnosticCode {
   ExcessiveDensity,
   /// Missing glyph (`.notdef` / `glyph_id == 0`) or unsupported color emoji / `U+FE0F`.
   MissingGlyph,
+  /// Requested custom code font family was not found in bundled, loaded, or system fonts.
+  FontNotFound,
   /// Annotation callout or focus label overlaps another label or obscures code tokens.
   AnnotationCollision,
   /// Text/band/dimmed contrast falls below WCAG-AA thresholds.
@@ -63,6 +65,7 @@ impl DiagnosticCode {
       Self::FontBelowMin => "FONT_BELOW_MIN",
       Self::ExcessiveDensity => "EXCESSIVE_DENSITY",
       Self::MissingGlyph => "MISSING_GLYPH",
+      Self::FontNotFound => "FONT_NOT_FOUND",
       Self::AnnotationCollision => "ANNOTATION_COLLISION",
       Self::ContrastBelowAa => "CONTRAST_BELOW_AA",
       Self::OrphanOverride => "ORPHAN_OVERRIDE",

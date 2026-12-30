@@ -361,9 +361,13 @@ pub fn starter_content(
   slug: &str,
   preset: Option<CanvasPreset>,
   theme: Option<ThemePreset>,
+  font_family: Option<&str>,
   format: IrFormat,
 ) -> Result<String, String> {
-  let doc = starter_document(kind, slug, preset, theme);
+  let mut doc = starter_document(kind, slug, preset, theme);
+  if let Some(font) = font_family.map(str::trim).filter(|s| !s.is_empty()) {
+    doc.theme.font_family = Some(font.to_owned());
+  }
   match format {
     IrFormat::Yaml => doc.to_yaml().map_err(|e| e.to_string()),
     IrFormat::Json => doc.to_json_pretty().map_err(|e| e.to_string()),

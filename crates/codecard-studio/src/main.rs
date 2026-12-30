@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use codecard_core::render::RenderedPixmap;
 use codecard_core::render::export::render_svg_to_pixmap;
 use codecard_core::text::FontBundle;
-use codecard_studio::{BuiltInSample, StudioApp, StudioLaunchConfig};
+use codecard_studio::{BuiltInSample, StudioApp, StudioFontOptions, StudioLaunchConfig};
 use dioxus::desktop::tao::window::Icon;
 use dioxus::desktop::{Config, LogicalSize, WindowBuilder};
 use dioxus::prelude::*;
@@ -170,6 +170,12 @@ fn apply_macos_dock_icon(pixmap: &RenderedPixmap) {
 fn parse_launch_config(args: impl Iterator<Item = String>) -> StudioLaunchConfig {
   let mut initial_file: Option<PathBuf> = None;
   let mut initial_sample = BuiltInSample::PptSingle;
+  let mut font_options = if cfg!(test) {
+    StudioFontOptions::default()
+  } else {
+    StudioFontOptions::from_user_config()
+  };
+
   let mut iter = args;
   while let Some(arg) = iter.next() {
     if arg == "--sample"
@@ -177,6 +183,23 @@ fn parse_launch_config(args: impl Iterator<Item = String>) -> StudioLaunchConfig
       && let Some(sample) = BuiltInSample::from_id(&sample_id)
     {
       initial_sample = sample;
+    } else if arg == "--font"
+      && let Some(family) = iter.next()
+    {
+      let trimmed = family.trim();
+      if !trimmed.is_empty() {
+        font_options.default_font_family = Some(trimmed.to_owned());
+      }
+    } else if arg == "--font-dir"
+      && let Some(dir) = iter.next()
+    {
+      font_options.font_dirs.push(PathBuf::from(dir));
+    } else if arg == "--font-file"
+      && let Some(file) = iter.next()
+    {
+      font_options.font_files.push(PathBuf::from(file));
+    } else if arg == "--no-system-fonts" {
+      font_options.allow_system_fonts = false;
     } else if !arg.starts_with('-') && initial_file.is_none() {
       initial_file = Some(decode_file_arg(&arg));
     }
@@ -184,6 +207,7 @@ fn parse_launch_config(args: impl Iterator<Item = String>) -> StudioLaunchConfig
   StudioLaunchConfig {
     initial_file,
     initial_sample,
+    font_options,
     ..StudioLaunchConfig::default()
   }
 }
@@ -209,6 +233,10 @@ mod tests {
     let cfg2 = parse_launch_config(
       vec![
         "-psn_0_999".to_owned(),
+        "--font".to_owned(),
+        "Monaco".to_owned(),
+        "--font-file".to_owned(),
+        "/System/Library/Fonts/Monaco.ttf".to_owned(),
         "file:///tmp/my%20card.codecard.yaml".to_owned(),
       ]
       .into_iter(),
@@ -216,6 +244,14 @@ mod tests {
     assert_eq!(
       cfg2.initial_file,
       Some(PathBuf::from("/tmp/my card.codecard.yaml"))
+    );
+    assert_eq!(
+      cfg2.font_options.default_font_family.as_deref(),
+      Some("Monaco")
+    );
+    assert_eq!(
+      cfg2.font_options.font_files,
+      vec![PathBuf::from("/System/Library/Fonts/Monaco.ttf")]
     );
   }
 

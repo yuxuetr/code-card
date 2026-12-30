@@ -228,6 +228,7 @@ fn tool_definitions() -> Value {
           "slug": { "type": "string" },
           "preset": { "type": "string", "enum": ["auto", "ppt-16x9", "ppt-half", "video-16x9", "video-9x16", "square", "a4-print"] },
           "theme": { "type": "string", "enum": ["tokyo-night", "catppuccin-mocha", "github-dark", "github-light", "academic-print"] },
+          "font_family": { "type": "string", "description": "Optional custom monospace code font family (e.g. `Monaco`, `Monaco Nerd Font`, `Fira Code`)." },
           "format": { "type": "string", "enum": ["yaml", "json"] },
           "out_path": { "type": "string", "description": "Optional local path to write the starter file." }
         },
@@ -267,6 +268,7 @@ fn tool_definitions() -> Value {
           "out_path": { "type": "string", "description": "Exact output file path when rendering a single format." },
           "scale": { "type": "number", "description": "PNG/PPTX raster scale factor (default 2.0)." },
           "step": { "type": "integer", "description": "0-based sequence step index (default 0)." },
+          "font_family": { "type": "string", "description": "Optional custom code font family override (e.g. `Monaco`)." },
           "include_svg": { "type": "boolean", "description": "Return SVG text inline when true." },
           "include_png_preview": { "type": "boolean", "description": "Attach rendered PNG as an MCP multimodal image block for visual QA." }
         }
@@ -347,6 +349,7 @@ fn tool_definitions() -> Value {
           "focus": { "type": "array", "items": { "type": "string" }, "description": "Optional substrings to highlight as focus items." },
           "preset": { "type": "string", "description": "Optional canvas preset (`ppt-16x9`, `video-16x9`, `a4-print`, ...)." },
           "theme": { "type": "string", "description": "Optional theme preset (`tokyo-night`, `academic-print`, ...)." },
+          "font_family": { "type": "string", "description": "Optional custom code font family (e.g. `Monaco`)." },
           "format": { "type": "string", "enum": ["yaml", "json"], "description": "Output IR format (default `yaml`)." },
           "out_path": { "type": "string", "description": "Optional output file path to write the extracted IR." }
         },
@@ -427,12 +430,13 @@ fn tool_init(args: &Value) -> Value {
     .get("theme")
     .and_then(Value::as_str)
     .and_then(parse_theme_preset);
+  let font_family = args.get("font_family").and_then(Value::as_str);
   let fmt = match args.get("format").and_then(Value::as_str).unwrap_or("yaml") {
     "json" => IrFormat::Json,
     _ => IrFormat::Yaml,
   };
 
-  let content = match starter_content(kind, slug, preset, theme, fmt) {
+  let content = match starter_content(kind, slug, preset, theme, font_family, fmt) {
     Ok(c) => c,
     Err(e) => return tool_err(e),
   };
@@ -502,6 +506,10 @@ fn tool_from_file(args: &Value) -> Value {
       .get("theme")
       .and_then(Value::as_str)
       .and_then(parse_theme_preset),
+    font_family: args
+      .get("font_family")
+      .and_then(Value::as_str)
+      .map(ToOwned::to_owned),
     dedent: true,
   };
   let doc = match extract_document(&opts) {
@@ -625,7 +633,7 @@ fn tool_render(engine: &mut TextEngine, args: &Value) -> Value {
     Ok(v) => v,
     Err(e) => return tool_err(e),
   };
-  let doc = match Document::parse_with_diagnostics(&source) {
+  let mut doc = match Document::parse_with_diagnostics(&source) {
     Ok(d) => d,
     Err(report) => {
       return tool_ok(json!({
@@ -634,6 +642,14 @@ fn tool_render(engine: &mut TextEngine, args: &Value) -> Value {
       }));
     }
   };
+  if let Some(font) = args
+    .get("font_family")
+    .and_then(Value::as_str)
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+  {
+    doc.theme.font_family = Some(font.to_owned());
+  }
   let report = validate_document(&doc, engine);
   if !report.ok {
     return tool_ok(json!({

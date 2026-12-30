@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use clap_complete::Shell;
 use codecard_core::animate::{bind_cues_to_document, build_storyboard, parse_srt, parse_tts_json};
+use codecard_core::config::UserConfig;
 use codecard_core::diagnostics::{Diagnostic, DiagnosticCode, ValidationReport};
 use codecard_core::export::pdf::{
   PdfCoordOrigin, PdfOverlayPlacement, inspect_pdf_pages, overlay_document_on_pdf,
@@ -30,7 +31,10 @@ use codecard_core::lint::{fix_document, validate_document};
 use codecard_core::render::{
   SvgTarget, render_document_pdf, render_document_step_png, render_document_step_svg,
 };
-use codecard_core::text::{FontBundle, TextEngine, TextRenderMode};
+use codecard_core::text::{
+  CodeFontPolicy, DEFAULT_CODE_FONT_FAMILY, FontBundle, TextEngine, TextRenderMode,
+  discover_system_monospace_fonts,
+};
 use codecard_core::{IrFormat, detect_ir_format};
 use serde_json::json;
 
@@ -47,9 +51,21 @@ use crate::video::{VideoCommand, run_video};
   about = "Pure-Rust declarative code card and code animation engine"
 )]
 struct Cli {
-  /// Optional directory containing external .ttf/.otf fonts (e.g. Maple Mono CN).
+  /// Override the monospace code font family (e.g. `Monaco`, `Monaco Nerd Font`, `Fira Code`).
   #[arg(long, global = true)]
-  font_dir: Option<PathBuf>,
+  font: Option<String>,
+
+  /// Load custom `.ttf`/`.otf`/`.ttc` font file(s) (repeatable).
+  #[arg(long = "font-file", global = true)]
+  font_files: Vec<PathBuf>,
+
+  /// Load all `.ttf`/`.otf`/`.ttc` font files from directory(ies) (repeatable).
+  #[arg(long = "font-dir", global = true)]
+  font_dirs: Vec<PathBuf>,
+
+  /// Disable on-demand local OS system font lookup (strict bundled-only / CI mode).
+  #[arg(long, global = true)]
+  no_system_fonts: bool,
 
   #[command(subcommand)]
   command: Command,
@@ -96,6 +112,11 @@ enum Command {
     /// Output machine-readable JSON instead of plain text.
     #[arg(long)]
     json: bool,
+  },
+  /// Lists bundled/local monospace fonts or sets your persistent default code font (e.g. `Monaco`).
+  Fonts {
+    #[command(subcommand)]
+    action: Option<FontsCommand>,
   },
   /// Generates a clean, 0-lint starter `.codecard.yaml` or `.codecard.json` file.
   Init {
@@ -342,14 +363,277 @@ enum PdfCommand {
   },
 }
 
-fn build_text_engine(font_dir: Option<&Path>) -> Result<TextEngine, String> {
+#[derive(Debug, Subcommand)]
+enum FontsCommand {
+  /// Lists active font policy, loaded fonts, and discovered local monospace fonts.
+  List {
+    /// Emit machine-readable JSON instead of a human-readable list.
+    #[arg(long)]
+    json: bool,
+  },
+  /// Saves your default code font family (e.g. `codecard fonts set Monaco`) in `~/.config/codecard/config.yaml`.
+  Set {
+    /// Monospace font family name (e.g. `Monaco`, `Monaco Nerd Font`, `Menlo`, `Fira Code`).
+    family: String,
+    /// Emit machine-readable JSON output.
+    #[arg(long)]
+    json: bool,
+  },
+  /// Clears your custom default code font back to bundled `JetBrains Mono`.
+  Unset {
+    /// Emit machine-readable JSON output.
+    #[arg(long)]
+    json: bool,
+  },
+}
+
+fn load_effective_user_config() -> Result<UserConfig, String> {
+  if cfg!(test) && std::env::var_os("CODECARD_CONFIG").is_none() {
+    return Ok(UserConfig::default());
+  }
+  UserConfig::load_default()
+}
+
+fn build_text_engine(
+  font_override: Option<&str>,
+  font_dirs: &[PathBuf],
+  font_files: &[PathBuf],
+  no_system_fonts: bool,
+) -> Result<TextEngine, String> {
+  let user_cfg = load_effective_user_config()?;
   let mut bundle = FontBundle::default_bundle();
-  if let Some(dir) = font_dir {
+
+  for dir in &user_cfg.font_dirs {
+    if dir.is_dir() {
+      bundle
+        .load_dir(dir)
+        .map_err(|e| format!("failed to load config font dir '{}': {e}", dir.display()))?;
+    }
+  }
+  for dir in UserConfig::env_font_dirs() {
+    if dir.is_dir() {
+      bundle
+        .load_dir(&dir)
+        .map_err(|e| format!("failed to load CODECARD_FONT_DIR '{}': {e}", dir.display()))?;
+    }
+  }
+  for dir in font_dirs {
     bundle
       .load_dir(dir)
       .map_err(|e| format!("failed to load fonts from '{}': {e}", dir.display()))?;
   }
-  Ok(TextEngine::new(bundle))
+
+  for file in &user_cfg.font_files {
+    if file.is_file() {
+      bundle
+        .load_file(file)
+        .map_err(|e| format!("failed to load config font file '{}': {e}", file.display()))?;
+    }
+  }
+  for file in font_files {
+    bundle
+      .load_file(file)
+      .map_err(|e| format!("failed to load font file '{}': {e}", file.display()))?;
+  }
+
+  let policy = if let Some(forced) = font_override.map(str::trim).filter(|s| !s.is_empty()) {
+    CodeFontPolicy::ForceOverride(forced.to_owned())
+  } else if let Some(env_font) = UserConfig::env_font_family() {
+    CodeFontPolicy::FallbackDefault(env_font)
+  } else if let Some(cfg_font) = user_cfg
+    .font_family
+    .as_deref()
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+  {
+    CodeFontPolicy::FallbackDefault(cfg_font.to_owned())
+  } else {
+    CodeFontPolicy::DocumentOrBundled
+  };
+
+  let allow_system = !no_system_fonts && user_cfg.system_fonts;
+  let mut engine = TextEngine::new(bundle)
+    .with_system_font_lookup(allow_system)
+    .with_code_font_policy(policy);
+
+  if let Some(req) = engine.requested_code_family(None).map(str::to_owned) {
+    engine.ensure_family_loaded(&req);
+  }
+
+  Ok(engine)
+}
+
+fn run_fonts(
+  action: Option<FontsCommand>,
+  font_override: Option<&str>,
+  font_dirs: &[PathBuf],
+  font_files: &[PathBuf],
+  no_system_fonts: bool,
+) -> Result<Option<String>, String> {
+  match action.unwrap_or(FontsCommand::List { json: false }) {
+    FontsCommand::List { json: as_json } => {
+      let engine = build_text_engine(font_override, font_dirs, font_files, no_system_fonts)?;
+      let user_cfg = load_effective_user_config()?;
+      let config_path = UserConfig::default_path().map(|p| p.display().to_string());
+      let loaded = engine.loaded_families();
+      let system_mono = if no_system_fonts {
+        Vec::new()
+      } else {
+        discover_system_monospace_fonts()
+      };
+      let (policy_kind, active_default) = match engine.code_font_policy() {
+        CodeFontPolicy::ForceOverride(f) => ("cli-override", f.as_str()),
+        CodeFontPolicy::FallbackDefault(f) => ("user-default", f.as_str()),
+        CodeFontPolicy::DocumentOrBundled => ("bundled", DEFAULT_CODE_FONT_FAMILY),
+      };
+      let active_available = engine.has_family(active_default);
+
+      if as_json {
+        let out = serde_json::to_string_pretty(&json!({
+          "ok": true,
+          "policy": policy_kind,
+          "active_default": active_default,
+          "active_available": active_available,
+          "config_path": config_path,
+          "config_font_family": user_cfg.font_family,
+          "loaded": loaded,
+          "system_monospace": system_mono,
+        }))
+        .map_err(|e| e.to_string())?;
+        return Ok(Some(out));
+      }
+
+      let mut lines = Vec::new();
+      lines.push(format!(
+        "Active code font default: {} ({}, {})",
+        active_default,
+        policy_kind,
+        if active_available {
+          "available"
+        } else {
+          "NOT FOUND - falls back to JetBrains Mono"
+        }
+      ));
+      if let Some(ref cfg_path) = config_path {
+        lines.push(format!("User config: {cfg_path}"));
+      }
+      lines.push(String::new());
+      lines.push("Loaded fonts (bundled + custom):".to_owned());
+      for f in &loaded {
+        let tag = if f.bundled { "bundled" } else { "custom" };
+        let mono = if f.monospaced { " [mono]" } else { "" };
+        lines.push(format!("  - {} ({tag}){mono}", f.family));
+      }
+      if !system_mono.is_empty() {
+        lines.push(String::new());
+        lines.push(format!(
+          "Discovered local monospace fonts ({}):",
+          system_mono.len()
+        ));
+        for f in &system_mono {
+          let path_note = f
+            .path
+            .as_deref()
+            .map_or_else(String::new, |p| format!("  ({p})"));
+          lines.push(format!("  - {}{path_note}", f.family));
+        }
+      }
+      lines.push(String::new());
+      lines.push(
+        "Tip: run `codecard fonts set Monaco` to make Monaco your default code font.".to_owned(),
+      );
+      Ok(Some(lines.join("\n")))
+    }
+    FontsCommand::Set {
+      family,
+      json: as_json,
+    } => {
+      let trimmed = family.trim();
+      if trimmed.is_empty() {
+        return Err("font family name cannot be empty".to_owned());
+      }
+      let mut cfg = load_effective_user_config()?;
+      cfg.font_family = Some(trimmed.to_owned());
+      for dir in font_dirs {
+        if !cfg.font_dirs.contains(dir) {
+          cfg.font_dirs.push(dir.clone());
+        }
+      }
+      for file in font_files {
+        if !cfg.font_files.contains(file) {
+          cfg.font_files.push(file.clone());
+        }
+      }
+      if no_system_fonts {
+        cfg.system_fonts = false;
+      }
+
+      // Probe availability immediately so the user gets instant confirmation.
+      let mut bundle = FontBundle::default_bundle();
+      for dir in &cfg.font_dirs {
+        if dir.is_dir() {
+          let _ = bundle.load_dir(dir);
+        }
+      }
+      for file in &cfg.font_files {
+        if file.is_file() {
+          let _ = bundle.load_file(file);
+        }
+      }
+      let mut probe = TextEngine::new(bundle).with_system_font_lookup(cfg.system_fonts);
+      let available = probe.ensure_family_loaded(trimmed);
+      let resolved = probe
+        .canonical_family_name(trimmed)
+        .unwrap_or_else(|| trimmed.to_owned());
+      cfg.font_family = Some(resolved.clone());
+
+      let saved_path = cfg.save_default()?;
+      if as_json {
+        let out = serde_json::to_string_pretty(&json!({
+          "ok": true,
+          "font_family": resolved,
+          "available": available,
+          "config_path": saved_path.display().to_string(),
+        }))
+        .map_err(|e| e.to_string())?;
+        Ok(Some(out))
+      } else if available {
+        Ok(Some(format!(
+          "default code font set to '{}' (verified available) -> {}",
+          resolved,
+          saved_path.display()
+        )))
+      } else {
+        Ok(Some(format!(
+          "default code font saved as '{}' -> {}\nwarning: '{}' was not found in bundled/system fonts yet; pass `--font-file <path.ttf>` or `--font-dir <dir>` when setting it.",
+          resolved,
+          saved_path.display(),
+          resolved
+        )))
+      }
+    }
+    FontsCommand::Unset { json: as_json } => {
+      let mut cfg = load_effective_user_config()?;
+      cfg.font_family = None;
+      let saved_path = cfg.save_default()?;
+      if as_json {
+        let out = serde_json::to_string_pretty(&json!({
+          "ok": true,
+          "font_family": null,
+          "fallback": DEFAULT_CODE_FONT_FAMILY,
+          "config_path": saved_path.display().to_string(),
+        }))
+        .map_err(|e| e.to_string())?;
+        Ok(Some(out))
+      } else {
+        Ok(Some(format!(
+          "cleared default code font (restored '{}') -> {}",
+          DEFAULT_CODE_FONT_FAMILY,
+          saved_path.display()
+        )))
+      }
+    }
+  }
 }
 
 pub(crate) fn read_input(path: &Path) -> Result<String, String> {
@@ -365,7 +649,10 @@ pub(crate) fn read_input(path: &Path) -> Result<String, String> {
 }
 
 fn run(cli: Cli) -> Result<Option<String>, String> {
-  let font_dir = cli.font_dir.as_deref();
+  let font_override = cli.font.as_deref();
+  let font_dirs = &cli.font_dirs;
+  let font_files = &cli.font_files;
+  let no_system_fonts = cli.no_system_fonts;
   match cli.command {
     Command::Info { json: as_json } => {
       if as_json {
@@ -376,6 +663,13 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
         Ok(Some(codecard_core::engine_banner()))
       }
     }
+    Command::Fonts { action } => run_fonts(
+      action,
+      font_override,
+      font_dirs,
+      font_files,
+      no_system_fonts,
+    ),
     Command::Init {
       kind,
       slug,
@@ -396,7 +690,14 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
         }
         None => None,
       };
-      let content = starter_content(kind.into(), &slug, preset_val, theme_val, format.into())?;
+      let content = starter_content(
+        kind.into(),
+        &slug,
+        preset_val,
+        theme_val,
+        font_override,
+        format.into(),
+      )?;
       if let Some(out_path) = output {
         write_file_creating_parents(&out_path, content.as_bytes())?;
         Ok(Some(format!("wrote {}", out_path.display())))
@@ -404,7 +705,7 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
         Ok(Some(content))
       }
     }
-    Command::FromFile(args) => run_from_file(args),
+    Command::FromFile(args) => run_from_file(args, font_override),
     Command::Validate {
       input,
       srt,
@@ -414,7 +715,7 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
       json: as_json,
     } => {
       let raw = read_input(&input)?;
-      let mut engine = build_text_engine(font_dir)?;
+      let mut engine = build_text_engine(font_override, font_dirs, font_files, no_system_fonts)?;
       let mut doc = match Document::parse_with_diagnostics(&raw) {
         Ok(d) => d,
         Err(report) => {
@@ -479,7 +780,7 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
       strict,
       json: as_json,
     } => {
-      let mut engine = build_text_engine(font_dir)?;
+      let mut engine = build_text_engine(font_override, font_dirs, font_files, no_system_fonts)?;
       let summary = render_once(
         &input,
         &format,
@@ -513,19 +814,19 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
       }
     }
     Command::Pptx { action } => {
-      let mut engine = build_text_engine(font_dir)?;
+      let mut engine = build_text_engine(font_override, font_dirs, font_files, no_system_fonts)?;
       run_pptx(action, &mut engine)
     }
     Command::Pdf { action } => {
-      let mut engine = build_text_engine(font_dir)?;
+      let mut engine = build_text_engine(font_override, font_dirs, font_files, no_system_fonts)?;
       run_pdf(action, &mut engine)
     }
     Command::Video { action } => {
-      let mut engine = build_text_engine(font_dir)?;
+      let mut engine = build_text_engine(font_override, font_dirs, font_files, no_system_fonts)?;
       run_video(action, &mut engine)
     }
     Command::Md(args) => {
-      let mut engine = build_text_engine(font_dir)?;
+      let mut engine = build_text_engine(font_override, font_dirs, font_files, no_system_fonts)?;
       run_md(args, &mut engine)
     }
     Command::Fmt {
@@ -574,7 +875,7 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
       out,
       scale,
     } => {
-      let mut engine = build_text_engine(font_dir)?;
+      let mut engine = build_text_engine(font_override, font_dirs, font_files, no_system_fonts)?;
       let mut last_mtime = fs::metadata(&input).and_then(|m| m.modified()).ok();
       match render_once(
         &input,
@@ -639,7 +940,7 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
       Ok(Some(script))
     }
     Command::Mcp => {
-      let engine = build_text_engine(font_dir)?;
+      let engine = build_text_engine(font_override, font_dirs, font_files, no_system_fonts)?;
       let stdin = io::stdin();
       let stdout = io::stdout();
       mcp::serve_stdio(stdin.lock(), stdout.lock(), engine)?;
@@ -1133,7 +1434,7 @@ mod tests {
       StarterKind::Diff,
       StarterKind::Sequence,
     ] {
-      let yaml = starter_content(kind, "starter-check", None, None, IrFormat::Yaml)
+      let yaml = starter_content(kind, "starter-check", None, None, None, IrFormat::Yaml)
         .expect("generate starter");
       let doc = Document::parse(&yaml).expect("parse starter");
       let report = validate_document(&doc, &mut engine);
@@ -1282,5 +1583,60 @@ mod tests {
     assert!(err_out.contains("INVALID_TIMELINE"));
 
     let _ = fs::remove_dir_all(&tmp);
+  }
+
+  #[test]
+  fn cli_fonts_list_and_explicit_font_override_work() {
+    let list_cli =
+      Cli::try_parse_from(["codecard", "fonts", "list", "--json"]).expect("parse fonts list");
+    let list_out = run(list_cli).expect("run fonts list").expect("output");
+    let parsed: serde_json::Value = serde_json::from_str(&list_out).expect("valid json");
+    assert_eq!(parsed["ok"], true);
+    assert_eq!(parsed["active_available"], true);
+    assert!(
+      parsed["loaded"]
+        .as_array()
+        .is_some_and(|arr| arr.iter().any(|f| f["family"] == "JetBrains Mono"))
+    );
+
+    let init_cli = Cli::try_parse_from(["codecard", "--font", "Monaco", "init", "single"])
+      .expect("parse init --font");
+    let init_yaml = run(init_cli).expect("run init --font").expect("output");
+    assert!(init_yaml.contains("font_family: Monaco"));
+
+    if Path::new("/System/Library/Fonts/Monaco.ttf").exists() {
+      let tmp = std::env::temp_dir().join(format!("codecard-cli-monaco-{}", std::process::id()));
+      let _ = fs::remove_dir_all(&tmp);
+      fs::create_dir_all(&tmp).expect("mkdir");
+      let ir_path = tmp.join("monaco.codecard.yaml");
+      fs::write(&ir_path, &init_yaml).expect("write ir");
+
+      let out_dir = tmp.join("out");
+      let ren_cli = Cli::try_parse_from([
+        "codecard",
+        "--font",
+        "Monaco",
+        "render",
+        ir_path.to_str().expect("str"),
+        "--format",
+        "svg,png,pdf",
+        "-o",
+        out_dir.to_str().expect("str"),
+        "--strict",
+      ])
+      .expect("parse render monaco");
+      run(ren_cli).expect("render monaco must pass --strict");
+      let svg = fs::read_to_string(out_dir.join("code-card.svg")).expect("read svg");
+      assert!(svg.contains("Monaco"), "expected Monaco in rendered SVG");
+      let pdf = fs::read(out_dir.join("code-card.pdf")).expect("read pdf");
+      assert!(pdf.starts_with(b"%PDF-"));
+      assert!(
+        !pdf
+          .windows(b"/Subtype /Image".len())
+          .any(|w| w == b"/Subtype /Image"),
+        "Monaco PDF must contain 0 raster images"
+      );
+      let _ = fs::remove_dir_all(&tmp);
+    }
   }
 }

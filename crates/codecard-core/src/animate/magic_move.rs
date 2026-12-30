@@ -698,7 +698,15 @@ pub fn render_magic_move_svg_with_effects(
 
   // Clipped inner card frame.
   svg.push_str("  <g clip-path=\"url(#card-clip)\">\n");
-  emit_chrome(&mut svg, &to_layout.chrome, theme, text_mode);
+  let gutter_font_raw = to_layout.gutter_font_family(text_mode);
+  let gutter_font = escape_xml(gutter_font_raw);
+  emit_chrome(
+    &mut svg,
+    &to_layout.chrome,
+    theme,
+    gutter_font_raw,
+    text_mode,
+  );
 
   // Embedded title banner (crossfade step subtitle smoothly).
   if let Some(ref hdr) = to_layout.header
@@ -754,7 +762,7 @@ pub fn render_magic_move_svg_with_effects(
     for ln in &eval.line_numbers {
       let _ = writeln!(
         svg,
-        r##"    <text x="{gx:.1}" y="{:.1}" text-anchor="end" font-family="JetBrains Mono" font-size="{g_sz:.1}" fill="{g_color}" fill-opacity="{:.3}">{}</text>"##,
+        r##"    <text x="{gx:.1}" y="{:.1}" text-anchor="end" font-family="{gutter_font}" font-size="{g_sz:.1}" fill="{g_color}" fill-opacity="{:.3}">{}</text>"##,
         ln.baseline_y,
         ln.opacity,
         escape_xml(&ln.label)

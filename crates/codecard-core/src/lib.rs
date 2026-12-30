@@ -5,6 +5,8 @@
 
 pub mod anchor;
 pub mod animate;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod config;
 pub mod diagnostics;
 pub mod diff;
 pub mod export;
