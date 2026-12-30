@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use clap_complete::Shell;
-use codecard_core::animate::build_storyboard;
+use codecard_core::animate::{bind_cues_to_document, build_storyboard, parse_srt, parse_tts_json};
+use codecard_core::diagnostics::{Diagnostic, DiagnosticCode, ValidationReport};
 use codecard_core::export::pptx::{
   export_document_pptx, export_pptx_slides, inject_pptx_placeholders, render_document_slides,
   render_document_step_payload, scan_pptx_placeholders,
@@ -112,6 +113,12 @@ enum Command {
   Validate {
     /// Input `.codecard.yaml` / `.codecard.json` file (or `-` for stdin).
     input: PathBuf,
+    /// Optional `.srt` subtitle file to bind and validate against `sequence` steps.
+    #[arg(long)]
+    srt: Option<PathBuf>,
+    /// Optional TTS/ASR word or segment timestamp JSON to bind and validate against `sequence` steps.
+    #[arg(long)]
+    tts_json: Option<PathBuf>,
     /// Treat warnings as errors (exit non-zero if any warning exists).
     #[arg(long)]
     strict: bool,
@@ -314,6 +321,8 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
     }
     Command::Validate {
       input,
+      srt,
+      tts_json,
       strict,
       fix,
       json: as_json,
@@ -332,7 +341,7 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
         }
       };
 
-      let report = if fix {
+      let mut report = if fix {
         let fixed = fix_document(&mut doc, &mut engine);
         if !fixed.actions.is_empty() && input != Path::new("-") {
           let serialized = match detect_ir_format(&raw) {
@@ -346,6 +355,15 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
       } else {
         validate_document(&doc, &mut engine)
       };
+
+      if srt.is_some() || tts_json.is_some() {
+        let mut extra = report.diagnostics;
+        match load_and_bind_external_timeline(&doc, srt.as_deref(), tts_json.as_deref()) {
+          Ok(schedule) => extra.extend(schedule.diagnostics),
+          Err(err_diag) => extra.push(err_diag),
+        }
+        report = ValidationReport::from_diagnostics(extra);
+      }
 
       let passed = if strict {
         report.is_strict_ok()
@@ -801,6 +819,72 @@ fn run_pptx(action: PptxCommand, engine: &mut TextEngine) -> Result<Option<Strin
   }
 }
 
+fn load_and_bind_external_timeline(
+  doc: &Document,
+  srt_path: Option<&Path>,
+  tts_json_path: Option<&Path>,
+) -> Result<codecard_core::animate::TimelineSchedule, Diagnostic> {
+  if srt_path.is_some() && tts_json_path.is_some() {
+    return Err(Diagnostic::error(
+      DiagnosticCode::InvalidTimeline,
+      Some("timeline"),
+      "Cannot pass both `--srt` and `--tts-json` at the same time",
+      Some("Provide either `--srt <file.srt>` or `--tts-json <words.json>`."),
+    ));
+  }
+  let cues = if let Some(path) = srt_path {
+    let raw = fs::read_to_string(path).map_err(|e| {
+      Diagnostic::error(
+        DiagnosticCode::InvalidTimeline,
+        Some("srt"),
+        format!("Failed to read SRT '{}': {e}", path.display()),
+        Some("Check that the `.srt` file exists and is UTF-8 encoded."),
+      )
+    })?;
+    parse_srt(&raw).map_err(|e| {
+      Diagnostic::error(
+        DiagnosticCode::InvalidTimeline,
+        Some("srt"),
+        e.to_string(),
+        Some("Ensure SRT cues use `HH:MM:SS,mmm --> HH:MM:SS,mmm` in ascending order."),
+      )
+    })?
+  } else if let Some(path) = tts_json_path {
+    let raw = fs::read_to_string(path).map_err(|e| {
+      Diagnostic::error(
+        DiagnosticCode::InvalidTimeline,
+        Some("tts_json"),
+        format!("Failed to read TTS JSON '{}': {e}", path.display()),
+        Some("Check that the JSON timestamp file exists and is readable."),
+      )
+    })?;
+    parse_tts_json(&raw).map_err(|e| {
+      Diagnostic::error(
+        DiagnosticCode::InvalidTimeline,
+        Some("tts_json"),
+        e.to_string(),
+        Some("Provide `{ \"words\": [...] }`, `{ \"segments\": [...] }`, or a JSON cue array."),
+      )
+    })?
+  } else {
+    return Err(Diagnostic::error(
+      DiagnosticCode::InvalidTimeline,
+      Some("timeline"),
+      "No external timeline input provided",
+      None::<String>,
+    ));
+  };
+
+  bind_cues_to_document(doc, &cues).map_err(|e| {
+    Diagnostic::error(
+      DiagnosticCode::InvalidTimeline,
+      Some("card.steps"),
+      e.to_string(),
+      Some("Ensure the target document uses `card.kind: \"sequence\"` with valid steps."),
+    )
+  })
+}
+
 fn format_report_human(report: &codecard_core::diagnostics::ValidationReport) -> String {
   let mut lines = vec![report.summary.clone()];
   for d in &report.diagnostics {
@@ -954,6 +1038,64 @@ mod tests {
       Cli::try_parse_from(["codecard", "completions", "zsh"]).expect("parse completions");
     let comp_out = run(comp_cli).expect("run completions").expect("output");
     assert!(comp_out.contains("#compdef codecard"));
+
+    let _ = fs::remove_dir_all(&tmp);
+  }
+
+  #[test]
+  fn cli_validate_srt_accepts_valid_and_rejects_short_or_inverted_srt() {
+    let tmp = std::env::temp_dir().join(format!("codecard-cli-srt-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("mkdir");
+    let seq_path = tmp.join("seq.codecard.yaml");
+    let good_srt = tmp.join("good.srt");
+    let bad_srt = tmp.join("bad.srt");
+
+    let init_cli = Cli::try_parse_from([
+      "codecard",
+      "init",
+      "sequence",
+      "--slug",
+      "srt-demo",
+      "-o",
+      seq_path.to_str().expect("str"),
+    ])
+    .expect("parse init sequence");
+    run(init_cli).expect("run init sequence");
+
+    fs::write(
+      &good_srt,
+      "1\n00:00:00,000 --> 00:00:02,500\n第一段\n\n2\n00:00:02,500 --> 00:00:05,500\n第二段\n",
+    )
+    .expect("write good srt");
+    fs::write(&bad_srt, "1\n00:00:04,000 --> 00:00:02,000\n倒挂\n").expect("write bad srt");
+
+    let ok_cli = Cli::try_parse_from([
+      "codecard",
+      "validate",
+      seq_path.to_str().expect("str"),
+      "--srt",
+      good_srt.to_str().expect("str"),
+      "--strict",
+      "--json",
+    ])
+    .expect("parse validate good srt");
+    let ok_out = run(ok_cli).expect("good srt must pass").expect("output");
+    let ok_json: serde_json::Value = serde_json::from_str(&ok_out).expect("json");
+    assert_eq!(ok_json["ok"], true);
+    assert_eq!(ok_json["warning_count"], 0);
+
+    let err_cli = Cli::try_parse_from([
+      "codecard",
+      "validate",
+      seq_path.to_str().expect("str"),
+      "--srt",
+      bad_srt.to_str().expect("str"),
+      "--json",
+    ])
+    .expect("parse validate bad srt");
+    let err_out = run(err_cli).expect_err("inverted srt must fail");
+    assert!(err_out.contains("INVALID_TIMELINE"));
 
     let _ = fs::remove_dir_all(&tmp);
   }

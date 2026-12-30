@@ -781,6 +781,19 @@ fn check_timeline(doc: &Document, out: &mut Vec<Diagnostic>) {
       u64::from(step.duration_ms.unwrap_or(3000))
     };
 
+    if effective_dur_ms > 0 && effective_dur_ms < crate::animate::MIN_READABLE_STEP_MS {
+      out.push(Diagnostic::warning(
+        DiagnosticCode::InvalidTimeline,
+        Some(format!("card.steps[{idx}].duration_ms")),
+        format!(
+          "Step '{}' duration ({effective_dur_ms} ms) is below the {} ms readability floor",
+          step.id,
+          crate::animate::MIN_READABLE_STEP_MS
+        ),
+        Some("Increase step `duration_ms` to at least 600 ms so viewers can read the code."),
+      ));
+    }
+
     if effective_dur_ms > 0 && u64::from(step.transition_ms) >= effective_dur_ms {
       out.push(Diagnostic::error(
         DiagnosticCode::InvalidTimeline,

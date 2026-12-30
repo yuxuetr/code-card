@@ -7,10 +7,13 @@
 //!   token position/color/opacity interpolation, and smooth window frame morphing.
 //! - [`effects`]: Vector-crisp `FocusZoom` camera framing (16:9 & 9:16), spotlight focus
 //!   band gliding, UTF-8 typewriter reveal, crossfade, and callout pop-in animations.
+//! - [`timeline`]: Standard `.srt` and TTS word/segment JSON timestamp parsing, step
+//!   binding, monotonicity/readability validation, and schedule application.
 
 pub mod effects;
 pub mod magic_move;
 pub mod storyboard;
+pub mod timeline;
 
 pub use effects::{
   CameraTransform, FocusBandState, FocusBandTrajectory, apply_camera_to_svg,
@@ -24,3 +27,9 @@ pub use magic_move::{
   render_magic_move_svg, render_magic_move_svg_with_effects,
 };
 pub use storyboard::{DEFAULT_STEP_DURATION_MS, Storyboard, StoryboardStep, build_storyboard};
+pub use timeline::{
+  MIN_READABLE_STEP_MS, StepTiming, TimelineCue, TimelineError, TimelineSchedule,
+  apply_schedule_to_document, apply_schedule_to_storyboard, bind_cues_to_document,
+  compute_total_frames, format_timestamp_ms, parse_srt, parse_tts_json, schedule_from_document,
+  validate_schedule,
+};
