@@ -18,9 +18,10 @@ use codecard_core::animate::{CompiledStoryboard, Storyboard, build_storyboard};
 use codecard_core::config::UserConfig;
 use codecard_core::diagnostics::{Diagnostic, ValidationReport};
 use codecard_core::ir::{
-  Anchor, AnchorRange, Annotation, AnnotationOverride, AnnotationPlacement, Backdrop, CanvasPreset,
-  Card, ChromeStyle, DiffView, Document, FocusItem, FocusMode, FocusSpec, OffsetOverride,
-  Overrides, ShadowStyle, SplitLayout, TerminalDock, ThemePreset, Tone, ViewportOverride, WrapMode,
+  Anchor, AnchorRange, Annotation, AnnotationOverride, AnnotationPlacement, Backdrop, CameraMode,
+  CameraSpec, CanvasPreset, Card, ChromeStyle, DiffView, Document, FocusItem, FocusMode, FocusSpec,
+  OffsetOverride, Overrides, SequenceStep, ShadowStyle, SplitLayout, TerminalDock, ThemePreset,
+  Tone, TransitionKind, ViewportOverride, WrapMode,
 };
 use codecard_core::lint::{FixResult, fix_document, validate_document};
 use codecard_core::render::export::{RenderedPixmap, render_svg_to_pixmap_with_fontdb};
@@ -1686,6 +1687,290 @@ impl StudioWorkspace {
     })
   }
 
+  /// Updates the `fps` (`15`, `24`, `30`, `60`) of a `Card::Sequence`.
+  pub fn set_sequence_fps(&mut self, fps: u16) -> Result<(), String> {
+    if !matches!(fps, 15 | 24 | 30 | 60) {
+      return Ok(());
+    }
+    self.mutate_document(&format!("Set FPS {fps}"), |doc| {
+      if let Card::Sequence(ref mut seq) = doc.card {
+        seq.fps = fps;
+      }
+    })
+  }
+
+  /// Appends/inserts a new storyboard step after `after_index` (inheriting previous code).
+  pub fn add_sequence_step(&mut self, after_index: usize) -> Result<usize, String> {
+    let (insert_at, new_id, step_num) = match &self.doc.card {
+      Card::Sequence(seq) => {
+        let insert_at = (after_index + 1).min(seq.steps.len());
+        let existing: BTreeSet<&str> = seq.steps.iter().map(|s| s.id.as_str()).collect();
+        let mut n = seq.steps.len() + 1;
+        let new_id = loop {
+          let cand = format!("step_{n}");
+          if !existing.contains(cand.as_str()) {
+            break cand;
+          }
+          n += 1;
+        };
+        (insert_at, new_id, n)
+      }
+      _ => return Err("active document is not a `sequence` card".to_owned()),
+    };
+
+    self.mutate_document("Add Sequence Step", |doc| {
+      if let Card::Sequence(ref mut seq) = doc.card {
+        // Clear explicit `at` timestamps on subsequent steps if mixing manual offsets would invert.
+        let use_at = seq.steps.iter().any(|s| s.at.is_some());
+        if use_at {
+          for s in &mut seq.steps {
+            s.at = None;
+            if s.duration_ms.is_none() {
+              s.duration_ms = Some(3000);
+            }
+          }
+        }
+        seq.steps.insert(
+          insert_at,
+          SequenceStep {
+            id: new_id,
+            title: Some(format!("Step {step_num}")),
+            at: None,
+            duration_ms: Some(3000),
+            transition: TransitionKind::MagicMove,
+            transition_ms: 650,
+            camera: None,
+            code: None,
+            filename: None,
+            focus: None,
+            diff: Vec::new(),
+            fold: Vec::new(),
+            annotations: Vec::new(),
+            terminal: None,
+          },
+        );
+      }
+    })?;
+    self.select_step(insert_at)?;
+    Ok(insert_at)
+  }
+
+  /// Duplicates `steps[index]` right after itself with a fresh unique `id`.
+  pub fn duplicate_sequence_step(&mut self, index: usize) -> Result<usize, String> {
+    let (insert_at, cloned_step) = match &self.doc.card {
+      Card::Sequence(seq) => {
+        let Some(orig) = seq.steps.get(index) else {
+          return Err(format!("step index {index} out of bounds"));
+        };
+        let existing: BTreeSet<&str> = seq.steps.iter().map(|s| s.id.as_str()).collect();
+        let mut suffix = 2usize;
+        let new_id = loop {
+          let cand = format!("{}_{suffix}", orig.id);
+          if !existing.contains(cand.as_str()) {
+            break cand;
+          }
+          suffix += 1;
+        };
+        let mut copy = orig.clone();
+        copy.id = new_id;
+        copy.at = None;
+        if copy.duration_ms.is_none() {
+          copy.duration_ms = Some(3000);
+        }
+        if let Some(ref title) = copy.title {
+          copy.title = Some(format!("{title} (Copy)"));
+        }
+        // Keep annotation IDs unique across the whole card.
+        let mut used_ann = self.doc.card.annotation_ids();
+        for ann in &mut copy.annotations {
+          let mut n = 2usize;
+          let unique_id = loop {
+            let cand = format!("{}_{n}", ann.id);
+            if !used_ann.contains(&cand) {
+              break cand;
+            }
+            n += 1;
+          };
+          used_ann.insert(unique_id.clone());
+          ann.id = unique_id;
+        }
+        (index + 1, copy)
+      }
+      _ => return Err("active document is not a `sequence` card".to_owned()),
+    };
+
+    self.mutate_document("Duplicate Sequence Step", |doc| {
+      if let Card::Sequence(ref mut seq) = doc.card {
+        if seq.steps.iter().any(|s| s.at.is_some()) {
+          for s in &mut seq.steps {
+            s.at = None;
+            if s.duration_ms.is_none() {
+              s.duration_ms = Some(3000);
+            }
+          }
+        }
+        seq.steps.insert(insert_at, cloned_step);
+      }
+    })?;
+    self.select_step(insert_at)?;
+    Ok(insert_at)
+  }
+
+  /// Reorders `steps[index]` up (`delta = -1`) or down (`delta = 1`), preserving step 0's concrete code.
+  pub fn move_sequence_step(&mut self, index: usize, delta: isize) -> Result<usize, String> {
+    let target = match &self.doc.card {
+      Card::Sequence(seq) => {
+        if index >= seq.steps.len() {
+          return Ok(index);
+        }
+        let next = index as isize + delta;
+        if next < 0 || next >= seq.steps.len() as isize {
+          return Ok(index);
+        }
+        next as usize
+      }
+      _ => return Err("active document is not a `sequence` card".to_owned()),
+    };
+
+    self.mutate_document("Reorder Sequence Step", |doc| {
+      if let Card::Sequence(ref mut seq) = doc.card {
+        // Materialize resolved code for any moved step before swapping so step 0 never becomes empty.
+        let resolved_src = seq.resolved_code(index).map(ToOwned::to_owned);
+        let resolved_dst = seq.resolved_code(target).map(ToOwned::to_owned);
+        if seq.steps.iter().any(|s| s.at.is_some()) {
+          for s in &mut seq.steps {
+            s.at = None;
+            if s.duration_ms.is_none() {
+              s.duration_ms = Some(3000);
+            }
+          }
+        }
+        seq.steps.swap(index, target);
+        if seq.steps[0].code.is_none() {
+          seq.steps[0].code = if target == 0 {
+            resolved_src
+          } else {
+            resolved_dst
+          };
+        }
+      }
+    })?;
+    self.select_step(target)?;
+    Ok(target)
+  }
+
+  /// Removes `steps[index]` from a `Card::Sequence` (enforcing minimum 2 steps).
+  pub fn remove_sequence_step(&mut self, index: usize) -> Result<(), String> {
+    let next_active = match &self.doc.card {
+      Card::Sequence(seq) => {
+        if seq.steps.len() <= 2 {
+          return Err("sequence cards require at least 2 steps".to_owned());
+        }
+        if index >= seq.steps.len() {
+          return Ok(());
+        }
+        index.min(seq.steps.len() - 2)
+      }
+      _ => return Err("active document is not a `sequence` card".to_owned()),
+    };
+
+    self.mutate_document("Delete Sequence Step", |doc| {
+      if let Card::Sequence(ref mut seq) = doc.card {
+        let preserved_step0 = seq.resolved_code(0).map(ToOwned::to_owned);
+        seq.steps.remove(index);
+        if seq.steps[0].code.is_none() {
+          seq.steps[0].code = preserved_step0;
+        }
+      }
+      let _ = doc.prune_orphan_overrides();
+    })?;
+    self.select_step(next_active)
+  }
+
+  /// Updates the active step's `duration_ms`, `transition`, and `transition_ms`.
+  pub fn set_active_step_timing(
+    &mut self,
+    duration_ms: Option<u32>,
+    transition: Option<TransitionKind>,
+    transition_ms: Option<u32>,
+  ) -> Result<(), String> {
+    let idx = self.active_step;
+    self.mutate_document("Edit Step Timing", |doc| {
+      if let Card::Sequence(ref mut seq) = doc.card
+        && let Some(step) = seq.steps.get_mut(idx)
+      {
+        if let Some(dur) = duration_ms {
+          let clamped = dur.clamp(600, 60_000);
+          step.duration_ms = Some(clamped);
+          if step.transition_ms >= clamped {
+            step.transition_ms = clamped.saturating_sub(100);
+          }
+        }
+        if let Some(tr) = transition {
+          step.transition = tr;
+          if tr == TransitionKind::Cut {
+            step.transition_ms = 0;
+          } else if step.transition_ms == 0 {
+            step.transition_ms = 650;
+          }
+        }
+        if let Some(tr_ms) = transition_ms {
+          let cap = step.duration_ms.unwrap_or(3000).saturating_sub(50);
+          step.transition_ms = tr_ms.min(cap);
+        }
+      }
+    })
+  }
+
+  /// Updates the active step's camera framing (`fit` vs `focus-zoom` + zoom factor).
+  pub fn set_active_step_camera(
+    &mut self,
+    mode: CameraMode,
+    zoom: Option<f32>,
+  ) -> Result<(), String> {
+    let idx = self.active_step;
+    self.mutate_document("Edit Step Camera", |doc| {
+      if let Card::Sequence(ref mut seq) = doc.card
+        && let Some(step) = seq.steps.get_mut(idx)
+      {
+        step.camera = match mode {
+          CameraMode::Fit => None,
+          CameraMode::FocusZoom => Some(CameraSpec {
+            mode: CameraMode::FocusZoom,
+            zoom: Some(zoom.unwrap_or(1.15).clamp(1.0, 2.0)),
+          }),
+        };
+      }
+    })
+  }
+
+  /// Toggles whether the active step (index > 0) inherits code from its predecessor.
+  pub fn set_active_step_inherit_code(&mut self, inherit: bool) -> Result<(), String> {
+    let idx = self.active_step;
+    if idx == 0 && inherit {
+      return Ok(());
+    }
+    self.mutate_document(
+      if inherit {
+        "Inherit Previous Step Code"
+      } else {
+        "Customize Step Code"
+      },
+      |doc| {
+        if let Card::Sequence(ref mut seq) = doc.card {
+          let resolved = seq.resolved_code(idx).map(ToOwned::to_owned);
+          if let Some(step) = seq.steps.get_mut(idx) {
+            if inherit {
+              step.code = None;
+            } else if step.code.is_none() {
+              step.code = Some(resolved.unwrap_or_default());
+            }
+          }
+        }
+      },
+    )
+  }
+
   /// Returns the effective terminal dock for the active card (or active `sequence` step).
   #[must_use]
   pub fn active_terminal(&self) -> Option<&TerminalDock> {
@@ -2595,5 +2880,56 @@ mod tests {
     ws.undo().expect("undo delete annotation");
     assert!(ws.doc.card.annotation_ids().contains(&ann_id));
     assert!(ws.doc.overrides.annotations.contains_key(&ann_id));
+  }
+
+  #[test]
+  fn sequence_storyboard_step_editor_adds_duplicates_reorders_deletes_and_supports_undo() {
+    let mut ws =
+      StudioWorkspace::from_sample(BuiltInSample::VideoSequence).expect("load sequence sample");
+    assert_eq!(ws.step_count(), 3);
+
+    // Add a 4th step right after step 1 (inherits previous code cleanly).
+    let added_idx = ws.add_sequence_step(1).expect("add step");
+    assert_eq!(added_idx, 2);
+    assert_eq!(ws.step_count(), 4);
+    assert_eq!(ws.active_step, 2);
+    assert!(ws.lint_report.ok);
+
+    // Adjust transition, duration, camera zoom, and code inheritance.
+    ws.set_active_step_timing(Some(2400), Some(TransitionKind::Typewriter), Some(500))
+      .expect("set timing");
+    ws.set_active_step_camera(CameraMode::FocusZoom, Some(1.25))
+      .expect("set camera zoom");
+    ws.set_active_step_inherit_code(false)
+      .expect("materialize code");
+    ws.set_active_step_inherit_code(true)
+      .expect("re-inherit code");
+
+    // Duplicate step 2 -> 5 steps total, with unique IDs and valid lint.
+    let dup_idx = ws.duplicate_sequence_step(2).expect("duplicate step");
+    assert_eq!(dup_idx, 3);
+    assert_eq!(ws.step_count(), 5);
+    assert!(ws.lint_report.ok);
+
+    // Reorder step 1 up to step 0: step 0 must always retain concrete code (never None).
+    let moved = ws.move_sequence_step(1, -1).expect("move step 1 -> 0");
+    assert_eq!(moved, 0);
+    if let Card::Sequence(ref seq) = ws.doc.card {
+      assert!(
+        seq.steps[0].code.is_some(),
+        "step 0 must always materialize concrete code after reorder"
+      );
+    }
+
+    // Delete down to 2 steps, then verify deleting below 2 is rejected cleanly.
+    ws.remove_sequence_step(4).expect("delete step 4");
+    ws.remove_sequence_step(3).expect("delete step 3");
+    ws.remove_sequence_step(2).expect("delete step 2");
+    assert_eq!(ws.step_count(), 2);
+    assert!(ws.remove_sequence_step(1).is_err());
+
+    // Undo restores step 2 cleanly.
+    ws.undo().expect("undo delete");
+    assert_eq!(ws.step_count(), 3);
   }
 }

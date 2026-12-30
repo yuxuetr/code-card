@@ -2235,6 +2235,9 @@ mod tests {
       );
       if sample == BuiltInSample::VideoSequence {
         assert!(html.contains(r#"data-testid="studio-sequence-timeline""#));
+        assert!(html.contains(r#"data-testid="studio-sequence-steps""#));
+        assert!(html.contains(r#"data-testid="studio-seq-add-step-btn""#));
+        assert!(html.contains(r#"data-testid="studio-seq-step-controls""#));
       }
     }
 

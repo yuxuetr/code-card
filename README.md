@@ -106,10 +106,16 @@ codecard md docs/ --check --strict
 # 9. 启动 8 工具 stdio MCP Server（供 AI Agent 自主调用）
 codecard mcp
 
-# 10. 启动原生桌面预览与精修工作台（Dioxus 0.7 + dioxus-shadcn，空闲 CPU 0.0%）
-codecard-studio fixtures/ppt-tokio-mutex.codecard.yaml
+# 10. 管理 20 套 WCAG-AA 内置主题、10 套纯矢量渐变壁纸与自定义代码字体（持久化至 ~/.config/codecard/config.yaml）
+codecard themes list
+codecard themes set dracula
+codecard fonts set Monaco
 
-# 11. 构建零 'unsafe-eval'、3.70 MiB 浏览器 WASM Playground
+# 11. 启动或一键安装原生桌面 Studio（Dioxus 0.7 + Visual/IR 双模式编辑器，空闲 CPU 0.0%）
+codecard-studio fixtures/ppt-tokio-mutex.codecard.yaml
+./scripts/install-studio-app.sh
+
+# 12. 构建零 'unsafe-eval'、3.70 MiB 浏览器 WASM Playground
 ./examples/wasm-playground/build.sh
 ```
 
@@ -128,13 +134,14 @@ codecard-studio fixtures/ppt-tokio-mutex.codecard.yaml
 
 ---
 
-## 里程碑进度（`28/28` 全部达成）
+## 里程碑进度（`34/34` 全部达成）
 
 - **Stage 0**（技术选型 Spike、IR v0.1 规格与 Workspace 脚手架）✅
 - **Stage 1 `v0.1`**（Pure-Rust 核心引擎、13 项红→绿门禁、SVG/PNG/PDF/PPTX 导出与占位注入、CLI/MCP 与 AI Skill）✅
 - **Stage 2 `v0.2`**（`sequence` 分镜对齐、Token 级 Magic Move、矢量推镜头/打字机/聚光灯动效、SRT/TTS 绑定、`rayon` 并行透明视频与叠底合成）✅
 - **Stage 3 `v0.3`**（Dioxus 0.7 + `dioxus-shadcn` 桌面 Studio、60fps JS 视口零逐帧 IPC、macOS 纯 PNG 剪贴板、`codecard md` 管线与 `3.70 MiB` WASM Playground）✅
 - **Stage 4 `v0.4`**（`codecard from-file` / `--git <range>` 真实代码与 Git 历史提取、已有 PDF 留白纯矢量 Form XObject 叠图、多平台 Release 分发与开源首发材料）✅
+- **Stage 5 `v0.5`**（20 套 WCAG-AA 深/浅主题全家桶、10 套纯矢量渐变壁纸背景 `canvas.backdrop`、`codecard themes` 5 级主题记忆、Studio Visual/IR 双模式编辑 + 所见即所得语义锚点聚焦/标注/分镜步骤编辑器与 macOS `.app` 一键安装脚本）✅
 
 ## 文档与资源索引
 

@@ -25,10 +25,23 @@ const APP_ICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="25
 </svg>"##;
 
 fn main() {
+  let raw_args: Vec<String> = std::env::args().skip(1).collect();
+  if let Some(pos) = raw_args.iter().position(|a| a == "--export-icon")
+    && let Some(out_path) = raw_args.get(pos + 1)
+  {
+    match export_brand_icon_png(std::path::Path::new(out_path)) {
+      Ok(()) => return,
+      Err(err) => {
+        eprintln!("failed to export CodeCard Studio icon: {err}");
+        std::process::exit(1);
+      }
+    }
+  }
+
   #[cfg(target_os = "macos")]
   reexec_without_poisoned_dylib_env();
 
-  let config = parse_launch_config(std::env::args().skip(1));
+  let config = parse_launch_config(raw_args.into_iter());
   let mut window = WindowBuilder::new()
     .with_title("CodeCard Studio")
     .with_inner_size(LogicalSize::new(1440.0, 920.0))
@@ -46,6 +59,20 @@ fn main() {
     .with_cfg(desktop_cfg)
     .with_context(config)
     .launch(desktop_root);
+}
+
+fn export_brand_icon_png(out_path: &std::path::Path) -> Result<(), String> {
+  let pix =
+    render_svg_to_pixmap(APP_ICON_SVG, &FontBundle::empty(), 4.0).map_err(|e| e.to_string())?;
+  let png = pix.encode_png().map_err(|e| e.to_string())?;
+  if let Some(parent) = out_path.parent()
+    && !parent.as_os_str().is_empty()
+  {
+    std::fs::create_dir_all(parent)
+      .map_err(|e| format!("failed to create dir '{}': {e}", parent.display()))?;
+  }
+  std::fs::write(out_path, png)
+    .map_err(|e| format!("failed to write '{}': {e}", out_path.display()))
 }
 
 /// On macOS, user shells with `LD_LIBRARY_PATH=/opt/homebrew/lib` cause Apple's
@@ -260,6 +287,15 @@ mod tests {
     let pix = render_svg_to_pixmap(APP_ICON_SVG, &FontBundle::empty(), 1.0).expect("rasterize");
     assert_eq!((pix.width, pix.height), (256, 256));
     assert!(Icon::from_rgba(pix.to_straight_rgba(), pix.width, pix.height).is_ok());
+
+    let tmp_icon = std::env::temp_dir().join(format!(
+      "codecard-studio-icon-test-{}.png",
+      std::process::id()
+    ));
+    export_brand_icon_png(&tmp_icon).expect("export 1024px icon");
+    let png = std::fs::read(&tmp_icon).expect("read png");
+    let _ = std::fs::remove_file(&tmp_icon);
+    assert!(png.starts_with(&[0x89, b'P', b'N', b'G']));
   }
 
   #[cfg(target_os = "macos")]

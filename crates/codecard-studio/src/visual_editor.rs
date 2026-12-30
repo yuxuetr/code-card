@@ -6,7 +6,8 @@
 //! with full `overrides` isolation and atomic Undo/Redo.
 
 use codecard_core::ir::{
-  Anchor, AnnotationPlacement, Card, DiffView, FocusMode, SplitLayout, Tone,
+  Anchor, AnnotationPlacement, CameraMode, Card, DiffView, FocusMode, SplitLayout, Tone,
+  TransitionKind,
 };
 use dioxus::prelude::*;
 use dioxus_shadcn::{
@@ -533,11 +534,22 @@ pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
           let filename = seq.filename.clone().unwrap_or_default();
           let lang_opts = language_options_for(&seq.language);
           let line_start_str = seq.line_start.to_string();
+          let seq_fps = seq.fps;
           let total_steps = seq.steps.len();
           let step = seq.steps.get(active_step);
           let step_id = step.map(|s| s.id.clone()).unwrap_or_default();
           let step_title = step.and_then(|s| s.title.clone()).unwrap_or_default();
           let step_filename = step.and_then(|s| s.filename.clone()).unwrap_or_default();
+          let step_duration = step.and_then(|s| s.duration_ms).unwrap_or(3000);
+          let step_transition = step.map_or(TransitionKind::MagicMove, |s| s.transition);
+          let step_transition_ms = step.map_or(650, |s| s.transition_ms);
+          let step_cam_mode = step
+            .and_then(|s| s.camera.as_ref())
+            .map_or(CameraMode::Fit, |c| c.mode);
+          let step_cam_zoom = step
+            .and_then(|s| s.camera.as_ref())
+            .and_then(|c| c.zoom)
+            .unwrap_or(1.15);
           let inherits_code = step.is_some_and(|s| s.code.is_none());
           let effective_code = seq
             .steps
@@ -547,13 +559,146 @@ pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
             .find_map(|s| s.code.as_deref())
             .unwrap_or("")
             .to_owned();
+          let step_summaries: Vec<(usize, String, String, bool)> = seq
+            .steps
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+              let heading = s
+                .title
+                .as_deref()
+                .filter(|t| !t.trim().is_empty())
+                .map_or_else(|| s.id.clone(), ToOwned::to_owned);
+              let dur_s = f64::from(s.duration_ms.unwrap_or(3000)) / 1000.0;
+              let cam_tag = if s
+                .camera
+                .as_ref()
+                .is_some_and(|c| c.mode == CameraMode::FocusZoom)
+              {
+                " · zoom"
+              } else {
+                ""
+              };
+              let inh_tag = if s.code.is_none() { " · inherit" } else { "" };
+              let meta = format!(
+                "{} · {dur_s:.1}s{cam_tag}{inh_tag}",
+                transition_id(s.transition)
+              );
+              (i, heading, meta, i == active_step)
+            })
+            .collect();
           rsx! {
+            div {
+              class: "studio-section",
+              "data-testid": "studio-sequence-steps",
+              div {
+                class: "flex items-center justify-between gap-2",
+                div { class: "studio-section-title", "Storyboard Steps ({total_steps})" }
+                div {
+                  class: "flex items-center gap-1.5",
+                  NativeSelect {
+                    size: NativeSelectSize::Sm,
+                    "aria-label": "Sequence FPS",
+                    on_value_change: move |val: String| {
+                      if let Ok(fps) = val.parse::<u16>() {
+                        let _ = workspace.write().set_sequence_fps(fps);
+                      }
+                    },
+                    for fps_opt in [15_u16, 24, 30, 60] {
+                      NativeSelectOption {
+                        key: "fps-{fps_opt}",
+                        value: fps_opt.to_string(),
+                        selected: seq_fps == fps_opt,
+                        "{fps_opt} fps"
+                      }
+                    }
+                  }
+                  Button {
+                    variant: ButtonVariant::Primary,
+                    size: ButtonSize::Xs,
+                    "data-testid": "studio-seq-add-step-btn",
+                    onclick: move |_| {
+                      let _ = workspace.write().add_sequence_step(active_step);
+                    },
+                    "+ Step"
+                  }
+                }
+              }
+
+              div {
+                class: "studio-step-list",
+                for (idx, heading, meta, is_active) in step_summaries {
+                  div {
+                    key: "seq-step-row-{idx}",
+                    class: "studio-step-row",
+                    "data-testid": "studio-seq-step-{idx}",
+                    "data-active": if is_active { "true" } else { "false" },
+                    button {
+                      r#type: "button",
+                      class: "studio-step-select",
+                      onclick: move |_| {
+                        let _ = workspace.write().select_step(idx);
+                      },
+                      span { class: "studio-step-num", "{idx + 1}" }
+                      div {
+                        class: "studio-step-text",
+                        span { class: "studio-step-title", "{heading}" }
+                        span { class: "studio-step-meta", "{meta}" }
+                      }
+                    }
+                    div {
+                      class: "studio-step-actions",
+                      Button {
+                        variant: ButtonVariant::Ghost,
+                        size: ButtonSize::Xs,
+                        disabled: idx == 0,
+                        title: "Move step up",
+                        onclick: move |_| {
+                          let _ = workspace.write().move_sequence_step(idx, -1);
+                        },
+                        "↑"
+                      }
+                      Button {
+                        variant: ButtonVariant::Ghost,
+                        size: ButtonSize::Xs,
+                        disabled: idx + 1 >= total_steps,
+                        title: "Move step down",
+                        onclick: move |_| {
+                          let _ = workspace.write().move_sequence_step(idx, 1);
+                        },
+                        "↓"
+                      }
+                      Button {
+                        variant: ButtonVariant::Ghost,
+                        size: ButtonSize::Xs,
+                        title: "Duplicate step",
+                        onclick: move |_| {
+                          let _ = workspace.write().duplicate_sequence_step(idx);
+                        },
+                        "Copy"
+                      }
+                      Button {
+                        variant: ButtonVariant::Ghost,
+                        size: ButtonSize::Xs,
+                        disabled: total_steps <= 2,
+                        title: "Delete step (minimum 2 steps)",
+                        onclick: move |_| {
+                          let _ = workspace.write().remove_sequence_step(idx);
+                        },
+                        "×"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+
             div {
               class: "studio-section",
               "data-testid": "studio-visual-content",
               div {
                 class: "flex items-center justify-between gap-2",
-                div { class: "studio-section-title", "Sequence Step {active_step + 1} / {total_steps}" }
+                div { class: "studio-section-title", "Active Step {active_step + 1} / {total_steps}" }
                 Badge {
                   variant: BadgeVariant::Secondary,
                   size: BadgeSize::Sm,
@@ -639,6 +784,129 @@ pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
                   }
                 }
               }
+
+              // Timing, Transition & Camera controls for the active storyboard step.
+              div {
+                class: "studio-form-row-3",
+                "data-testid": "studio-seq-step-controls",
+                label {
+                  class: "studio-form-field",
+                  span { class: "studio-form-label", "Transition" }
+                  NativeSelect {
+                    size: NativeSelectSize::Sm,
+                    "aria-label": "Step transition",
+                    on_value_change: move |val: String| {
+                      if let Some(tr) = parse_transition(&val) {
+                        let _ = workspace.write().set_active_step_timing(None, Some(tr), None);
+                      }
+                    },
+                    for (id, lbl, tr) in TRANSITION_OPTIONS {
+                      NativeSelectOption {
+                        key: "tr-{id}",
+                        value: id.to_owned(),
+                        selected: step_transition == tr,
+                        "{lbl}"
+                      }
+                    }
+                  }
+                }
+                label {
+                  class: "studio-form-field",
+                  span { class: "studio-form-label", "Duration (ms)" }
+                  input {
+                    class: "studio-form-input studio-form-mono",
+                    r#type: "number",
+                    min: "600",
+                    step: "200",
+                    value: "{step_duration}",
+                    oninput: move |ev: FormEvent| {
+                      if let Ok(ms) = ev.value().trim().parse::<u32>() {
+                        let _ = workspace.write().set_active_step_timing(Some(ms), None, None);
+                      }
+                    },
+                  }
+                }
+                label {
+                  class: "studio-form-field",
+                  span { class: "studio-form-label", "Morph (ms)" }
+                  input {
+                    class: "studio-form-input studio-form-mono",
+                    r#type: "number",
+                    min: "0",
+                    step: "50",
+                    value: "{step_transition_ms}",
+                    oninput: move |ev: FormEvent| {
+                      if let Ok(ms) = ev.value().trim().parse::<u32>() {
+                        let _ = workspace.write().set_active_step_timing(None, None, Some(ms));
+                      }
+                    },
+                  }
+                }
+              }
+
+              div {
+                class: "studio-form-row-2",
+                label {
+                  class: "studio-form-field",
+                  span { class: "studio-form-label", "Camera Mode" }
+                  NativeSelect {
+                    size: NativeSelectSize::Sm,
+                    "aria-label": "Step camera mode",
+                    on_value_change: move |val: String| {
+                      let next_mode = if val == "focus-zoom" {
+                        CameraMode::FocusZoom
+                      } else {
+                        CameraMode::Fit
+                      };
+                      let _ = workspace.write().set_active_step_camera(next_mode, Some(step_cam_zoom));
+                    },
+                    NativeSelectOption {
+                      value: "fit".to_owned(),
+                      selected: step_cam_mode == CameraMode::Fit,
+                      "Fit Canvas"
+                    }
+                    NativeSelectOption {
+                      value: "focus-zoom".to_owned(),
+                      selected: step_cam_mode == CameraMode::FocusZoom,
+                      "Focus Zoom (Push-in)"
+                    }
+                  }
+                }
+                if step_cam_mode == CameraMode::FocusZoom {
+                  label {
+                    class: "studio-form-field",
+                    span { class: "studio-form-label", "Zoom Factor (1.0–2.0)" }
+                    input {
+                      class: "studio-form-input studio-form-mono",
+                      r#type: "number",
+                      min: "1.0",
+                      max: "2.0",
+                      step: "0.05",
+                      value: "{step_cam_zoom:.2}",
+                      oninput: move |ev: FormEvent| {
+                        if let Ok(z) = ev.value().trim().parse::<f32>() {
+                          let _ = workspace
+                            .write()
+                            .set_active_step_camera(CameraMode::FocusZoom, Some(z));
+                        }
+                      },
+                    }
+                  }
+                } else if active_step > 0 {
+                  div {
+                    class: "studio-kv",
+                    span { class: "studio-form-label", "Inherit Code" }
+                    Switch {
+                      checked: inherits_code,
+                      size: SwitchSize::Sm,
+                      on_checked_change: move |checked: bool| {
+                        let _ = workspace.write().set_active_step_inherit_code(checked);
+                      },
+                    }
+                  }
+                }
+              }
+
               div {
                 class: "flex items-center justify-between gap-2",
                 span {
@@ -654,7 +922,7 @@ pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
                     variant: ButtonVariant::Ghost,
                     size: ButtonSize::Xs,
                     onclick: move |_| {
-                      let _ = workspace.write().set_active_step_code(None);
+                      let _ = workspace.write().set_active_step_inherit_code(true);
                     },
                     "Inherit Prev"
                   }
@@ -663,7 +931,7 @@ pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
               textarea {
                 class: "studio-form-textarea",
                 "data-testid": "studio-input-code",
-                rows: "9",
+                rows: "8",
                 spellcheck: "false",
                 autocomplete: "off",
                 autocapitalize: "off",
@@ -1239,6 +1507,29 @@ const PLACEMENT_OPTIONS: [(&str, &str, AnnotationPlacement); 3] = [
   ("below", "Below Line", AnnotationPlacement::Below),
   ("right", "Right Margin", AnnotationPlacement::Right),
 ];
+
+const TRANSITION_OPTIONS: [(&str, &str, TransitionKind); 4] = [
+  ("magic-move", "Magic Move", TransitionKind::MagicMove),
+  ("fade", "Crossfade", TransitionKind::Fade),
+  ("typewriter", "Typewriter", TransitionKind::Typewriter),
+  ("cut", "Hard Cut", TransitionKind::Cut),
+];
+
+fn parse_transition(raw: &str) -> Option<TransitionKind> {
+  TRANSITION_OPTIONS
+    .iter()
+    .find(|(id, _, _)| *id == raw)
+    .map(|(_, _, v)| *v)
+}
+
+const fn transition_id(tr: TransitionKind) -> &'static str {
+  match tr {
+    TransitionKind::MagicMove => "magic-move",
+    TransitionKind::Fade => "fade",
+    TransitionKind::Typewriter => "typewriter",
+    TransitionKind::Cut => "cut",
+  }
+}
 
 fn parse_focus_mode(raw: &str) -> Option<FocusMode> {
   FOCUS_MODE_OPTIONS
