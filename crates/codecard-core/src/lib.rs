@@ -4,6 +4,7 @@
 //! natively (CLI, MCP, Studio) and to `wasm32-unknown-unknown`.
 
 pub mod anchor;
+pub mod animate;
 pub mod diagnostics;
 pub mod diff;
 pub mod export;

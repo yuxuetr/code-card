@@ -13,8 +13,9 @@ use std::time::{Duration, Instant};
 
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use clap_complete::Shell;
+use codecard_core::animate::build_storyboard;
 use codecard_core::export::pptx::{
-  PptxSlideInput, export_document_pptx, export_pptx_slides, inject_pptx_placeholders,
+  export_document_pptx, export_pptx_slides, inject_pptx_placeholders, render_document_slides,
   render_document_step_payload, scan_pptx_placeholders,
 };
 use codecard_core::ir::{Card, Document};
@@ -22,8 +23,7 @@ use codecard_core::lint::{fix_document, validate_document};
 use codecard_core::render::{
   SvgTarget, render_document_pdf, render_document_step_png, render_document_step_svg,
 };
-use codecard_core::text::{FontBundle, TextEngine};
-use codecard_core::theme::ResolvedTheme;
+use codecard_core::text::{FontBundle, TextEngine, TextRenderMode};
 use codecard_core::{IrFormat, detect_ir_format};
 use serde_json::json;
 
@@ -578,10 +578,24 @@ fn render_once(
   }
 
   let single_format = formats.len() == 1 && !all_steps;
+  let is_sequence = matches!(doc.card, Card::Sequence(_));
   let step_indices: Vec<usize> = if all_steps && let Card::Sequence(ref seq) = doc.card {
     (0..seq.steps.len()).collect()
   } else {
     vec![step]
+  };
+
+  // For `sequence` cards with `--all-steps`, build one unified storyboard so every
+  // exported SVG/PNG shares locked font size, canvas dimensions, gutter, and card top.
+  let web_storyboard = if all_steps && is_sequence && formats.iter().any(|f| f == "svg") {
+    Some(build_storyboard(&doc, engine, TextRenderMode::BrowserClean).map_err(|e| e.to_string())?)
+  } else {
+    None
+  };
+  let raster_storyboard = if all_steps && is_sequence && formats.iter().any(|f| f == "png") {
+    Some(build_storyboard(&doc, engine, TextRenderMode::UsvgExact).map_err(|e| e.to_string())?)
+  } else {
+    None
   };
 
   let mut written_files = Vec::new();
@@ -589,8 +603,13 @@ fn render_once(
     match fmt.as_str() {
       "svg" => {
         for &s_idx in &step_indices {
-          let svg = render_document_step_svg(&doc, s_idx, engine, SvgTarget::Web)
-            .map_err(|e| e.to_string())?;
+          let svg = if let Some(ref sb) = web_storyboard {
+            sb.render_step_svg(s_idx, TextRenderMode::BrowserClean, SvgTarget::Web)
+              .map_err(|e| e.to_string())?
+          } else {
+            render_document_step_svg(&doc, s_idx, engine, SvgTarget::Web)
+              .map_err(|e| e.to_string())?
+          };
           let path =
             resolve_cli_out_path(out, &doc.meta.slug, "svg", single_format, all_steps, s_idx);
           write_file_creating_parents(&path, svg.as_bytes())?;
@@ -599,8 +618,12 @@ fn render_once(
       }
       "png" => {
         for &s_idx in &step_indices {
-          let png =
-            render_document_step_png(&doc, s_idx, engine, scale).map_err(|e| e.to_string())?;
+          let png = if let Some(ref sb) = raster_storyboard {
+            sb.render_step_png(s_idx, engine.usvg_fontdb(), scale)
+              .map_err(|e| e.to_string())?
+          } else {
+            render_document_step_png(&doc, s_idx, engine, scale).map_err(|e| e.to_string())?
+          };
           let path =
             resolve_cli_out_path(out, &doc.meta.slug, "png", single_format, all_steps, s_idx);
           write_file_creating_parents(&path, &png)?;
@@ -674,21 +697,8 @@ fn run_pptx(action: PptxCommand, engine: &mut TextEngine) -> Result<Option<Strin
       for path in &inputs {
         let raw = read_input(path)?;
         let doc = Document::parse_with_diagnostics(&raw).map_err(|r| format_report_human(&r))?;
-        let theme = ResolvedTheme::resolve(&doc.theme)
-          .unwrap_or_else(|_| ResolvedTheme::from_preset(doc.theme.preset));
-        let steps = match &doc.card {
-          Card::Sequence(seq) => seq.steps.len().max(1),
-          _ => 1,
-        };
-        for step_idx in 0..steps {
-          let image = render_document_step_payload(&doc, step_idx, engine, scale)
-            .map_err(|e| e.to_string())?;
-          slides.push(PptxSlideInput {
-            image,
-            slide_bg_hex: Some(theme.canvas_bg.to_hex()),
-            title: doc.meta.title.clone(),
-          });
-        }
+        let doc_slides = render_document_slides(&doc, engine, scale).map_err(|e| e.to_string())?;
+        slides.extend(doc_slides);
       }
       let pptx_bytes = export_pptx_slides(&slides).map_err(|e| e.to_string())?;
       write_file_creating_parents(&output, &pptx_bytes)?;

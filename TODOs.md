@@ -33,7 +33,7 @@
 
 ## Stage 2: AI 视频辅助代码动画引擎 (v0.2)
 
-- [ ] **S2.1**: 实现 `sequence` 多步分镜布局引擎与逐页递进 PPTX 导出 — 统一分步静态图（`step-01.png`...）与“一步一页”PPTX 自动生成，支持步骤继承前步代码仅切聚焦/标注
+- [x] **S2.1** *(DONE)*: 实现 `sequence` 多步分镜布局引擎与逐页递进 PPTX 导出 — 统一分步静态图（`step-01.png`...）与“一步一页”PPTX 自动生成，支持步骤继承前步代码仅切聚焦/标注（落地 `animate/storyboard.rs` 与 `StepLayoutOverrides` 双遍跨步几何锁定，全分镜统一字号、画布、行号/diff 槽位 `code_x` 与窗口顶边锚点；打通 `export/pptx.rs` 与 CLI `--all-steps`/`pptx export`，3 步透明 PNG 与 18 项 `unzip -t` OK 的 3 页递进 `.pptx` 经多模态目检 0 抖动；61/61 单测、`clippy -D warnings` 与双 `wasm32` 全绿）
 - [ ] **S2.2**: 实现纯 Rust Token 级 Myers/LCS Diff 与 Magic Move 轨迹插值 (`animate::magic_move`) — 匹配 Token 平滑位移动画与色彩插值、增删 Token 渐入渐出、窗口尺寸平滑过渡与单步时间轴确定性求值测试
 - [ ] **S2.3**: 实现聚焦推镜头相机、重点行聚光灯平滑滑移、打字机逐字揭示、终端输出滑入与标注弹出动效 — 支持重点单行/多行高亮带跨步平滑移位、非重点行明暗渐变与适配 16:9 / 9:16 的局部推镜头特写，确保文字边缘锐利无抖动
 - [ ] **S2.4**: 实现 SRT 字幕与 TTS 时间戳绑定器 — 解析标准 `.srt` / JSON 词级时间戳并与 `sequence` `steps` 对齐，支持 `at` / `duration_ms` / `--srt` 校验（防时间倒挂或过短不可读）

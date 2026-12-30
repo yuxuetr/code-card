@@ -308,6 +308,36 @@ pub enum LayoutError {
   StepOutOfBounds { index: usize, len: usize },
 }
 
+/// Optional cross-step layout constraints used by multi-step storyboards (`sequence`)
+/// to keep font size, canvas dimensions, gutter alignment, and card top edge locked
+/// across consecutive steps without jarring jumps.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct StepLayoutOverrides {
+  /// Force an exact code font size (skipping per-step adaptive font shrinking).
+  pub font_size: Option<f32>,
+  /// Force an exact logical canvas width (useful for unifying `auto` preset width across steps).
+  pub canvas_width: Option<f32>,
+  /// Reserve gutter width for at least this many line-number digits.
+  pub min_gutter_digits: Option<usize>,
+  /// Reserve diff sign gutter (`+`/`-`) even on steps without explicit `diff` marks.
+  pub reserve_diff_gutter: bool,
+  /// Skip per-step vertical centering so a storyboard can apply one uniform top alignment.
+  pub skip_vertical_center: bool,
+}
+
+impl CardLayout {
+  /// Returns the natural vertical span (content bottom + canvas padding) of this layout
+  /// before any extra fixed-height centering margin is added.
+  #[must_use]
+  pub fn natural_height(&self, canvas_padding: f32) -> f32 {
+    let bottom = self
+      .caption
+      .as_ref()
+      .map_or(self.card_rect.bottom(), |c| c.y + 12.0);
+    bottom + canvas_padding
+  }
+}
+
 /// Computes the deterministic layout for a static document (`single`, `split`, `diff`)
 /// or step `0` of a `sequence` document.
 pub fn layout_document(
@@ -326,6 +356,24 @@ pub fn layout_document_step(
   text_engine: &mut TextEngine,
   mode: TextRenderMode,
 ) -> Result<CardLayout, LayoutError> {
+  layout_document_step_with_overrides(
+    doc,
+    step_index,
+    StepLayoutOverrides::default(),
+    text_engine,
+    mode,
+  )
+}
+
+/// Computes the deterministic layout for a specific `step_index` while applying optional
+/// cross-step storyboard alignment constraints ([`StepLayoutOverrides`]).
+pub fn layout_document_step_with_overrides(
+  doc: &Document,
+  step_index: usize,
+  overrides: StepLayoutOverrides,
+  text_engine: &mut TextEngine,
+  mode: TextRenderMode,
+) -> Result<CardLayout, LayoutError> {
   let theme = ResolvedTheme::resolve(&doc.theme)?;
   let min_font = doc.canvas.effective_min_font_size();
   let is_split_horizontal = matches!(
@@ -335,20 +383,25 @@ pub fn layout_document_step(
 
   // Determine target canvas dimensions.
   let (preset_w, preset_h) = doc.canvas.preset.default_dimensions();
-  let fixed_w = doc.canvas.width.or(preset_w).map(|v| v as f32);
+  let fixed_w = overrides
+    .canvas_width
+    .or_else(|| doc.canvas.width.or(preset_w).map(|v| v as f32));
   let fixed_h = doc.canvas.height.or(preset_h).map(|v| v as f32);
 
   // Pick starting font size.
-  let initial_font = doc.canvas.font_size.unwrap_or_else(|| {
-    let base = default_start_font_size(doc.canvas.preset);
-    if is_split_horizontal {
-      (base * 0.85).max(min_font)
-    } else {
-      base
-    }
-  });
+  let initial_font = overrides
+    .font_size
+    .or(doc.canvas.font_size)
+    .unwrap_or_else(|| {
+      let base = default_start_font_size(doc.canvas.preset);
+      if is_split_horizontal {
+        (base * 0.85).max(min_font)
+      } else {
+        base
+      }
+    });
 
-  // For adaptive sizing (when user did not hardcode `canvas.font_size`), step down
+  // For adaptive sizing (when neither caller nor IR hardcodes font size), step down
   // smoothly until the card fits within a fixed height or non-wrapping width budget.
   let mut font_size = initial_font;
   let mut best_layout = build_layout_pass(
@@ -358,11 +411,12 @@ pub fn layout_document_step(
     font_size,
     fixed_w,
     fixed_h,
+    overrides,
     text_engine,
     mode,
   )?;
 
-  if doc.canvas.font_size.is_none() {
+  if overrides.font_size.is_none() && doc.canvas.font_size.is_none() {
     let floor = (min_font - 4.0).clamp(10.0, initial_font);
     let pad = doc.canvas.padding as f32;
     while font_size > floor + 0.01 {
@@ -388,6 +442,7 @@ pub fn layout_document_step(
         font_size,
         fixed_w,
         fixed_h,
+        overrides,
         text_engine,
         mode,
       )?;
@@ -433,6 +488,7 @@ fn build_layout_pass(
   font_size: f32,
   fixed_w: Option<f32>,
   fixed_h: Option<f32>,
+  step_overrides: StepLayoutOverrides,
   text_engine: &mut TextEngine,
   mode: TextRenderMode,
 ) -> Result<CardLayout, LayoutError> {
@@ -539,6 +595,7 @@ fn build_layout_pass(
         doc,
         theme,
         &doc.overrides,
+        step_overrides,
         card_x,
         inner_y,
         left_w,
@@ -552,6 +609,7 @@ fn build_layout_pass(
         doc,
         theme,
         &doc.overrides,
+        step_overrides,
         card_x + left_w,
         inner_y,
         right_w,
@@ -576,6 +634,7 @@ fn build_layout_pass(
           doc,
           theme,
           &doc.overrides,
+          step_overrides,
           card_x,
           inner_y,
           card_w,
@@ -661,7 +720,8 @@ fn build_layout_pass(
     metrics,
   };
 
-  if let Some(target_h) = fixed_h
+  if !step_overrides.skip_vertical_center
+    && let Some(target_h) = fixed_h
     && target_h > natural_height + 2.0
   {
     let dy = ((target_h - natural_height) * 0.5).floor();
@@ -1087,6 +1147,7 @@ fn layout_pane(
   doc: &Document,
   theme: &ResolvedTheme,
   overrides: &Overrides,
+  step_overrides: StepLayoutOverrides,
   x: f32,
   y: f32,
   w: f32,
@@ -1300,7 +1361,11 @@ fn layout_pane(
 
   // Compute gutter width & usable code area.
   let max_line_no = input.line_start.saturating_add(line_count as u32);
-  let digits = max_line_no.to_string().len().max(2);
+  let digits = max_line_no
+    .to_string()
+    .len()
+    .max(2)
+    .max(step_overrides.min_gutter_digits.unwrap_or(0));
   let char_w = text_engine
     .measure_text(
       "0",
@@ -1313,17 +1378,18 @@ fn layout_pane(
 
   let is_split_pane = input.label.is_some();
   let show_line_numbers = doc.theme.line_numbers;
+  let has_diff_gutter = !line_diff_kinds.is_empty() || step_overrides.reserve_diff_gutter;
   let gutter_x = x + if is_split_pane { 10.0 } else { 14.0 };
   let gutter_width = if show_line_numbers {
     let base = (digits as f32) * char_w + if is_split_pane { 10.0 } else { 16.0 };
     if is_diff_pane {
       base + (digits as f32) * char_w + 30.0
-    } else if !line_diff_kinds.is_empty() {
+    } else if has_diff_gutter {
       base + 24.0
     } else {
       base
     }
-  } else if is_diff_pane || !line_diff_kinds.is_empty() {
+  } else if is_diff_pane || has_diff_gutter {
     28.0
   } else {
     8.0
@@ -2157,7 +2223,8 @@ fn layout_terminal(
   }
 }
 
-fn shift_layout_y(layout: &mut CardLayout, dy: f32) {
+/// Vertically shifts every coordinate inside a [`CardLayout`] by `dy` logical pixels.
+pub fn shift_layout_y(layout: &mut CardLayout, dy: f32) {
   if let Some(ref mut h) = layout.header {
     h.rect.y += dy;
     h.title_y += dy;

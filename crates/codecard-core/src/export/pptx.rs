@@ -14,10 +14,11 @@ use flate2::write::DeflateEncoder;
 use serde::Serialize;
 use thiserror::Error;
 
-use crate::ir::{Card, Document};
+use crate::animate::{Storyboard, build_storyboard};
+use crate::ir::Document;
 use crate::render::export::render_svg_to_pixmap_with_fontdb;
 use crate::render::{RenderError, SvgTarget, escape_xml, render_document_step_svg};
-use crate::text::TextEngine;
+use crate::text::{TextEngine, TextRenderMode};
 use crate::theme::ResolvedTheme;
 
 /// Standard widescreen 16:9 PowerPoint slide width (13.333 in = 12,192,000 EMU).
@@ -114,32 +115,58 @@ pub struct PptxInjectResult {
   pub unused_cards: Vec<String>,
 }
 
-/// Renders a single [`Document`] (or all steps of a `sequence` document, 1 step per slide)
-/// directly into a standalone 16:9 `.pptx` byte vector.
+/// Renders a single [`Document`] (or all steps of a `sequence` document, 1 step per slide
+/// with cross-step locked font, canvas, gutter, and top-edge alignment) directly into a
+/// standalone 16:9 `.pptx` byte vector.
 pub fn export_document_pptx(
   doc: &Document,
   text_engine: &mut TextEngine,
   scale: f32,
 ) -> Result<Vec<u8>, PptxError> {
+  let slides = render_document_slides(doc, text_engine, scale)?;
+  export_pptx_slides(&slides)
+}
+
+/// Renders all slides for a [`Document`] (1 slide for static cards; 1 cross-step-aligned
+/// slide per step for `sequence` cards) ready for [`export_pptx_slides`].
+pub fn render_document_slides(
+  doc: &Document,
+  text_engine: &mut TextEngine,
+  scale: f32,
+) -> Result<Vec<PptxSlideInput>, PptxError> {
   let theme = ResolvedTheme::resolve(&doc.theme)
     .unwrap_or_else(|_| ResolvedTheme::from_preset(doc.theme.preset));
   let bg_hex = Some(theme.canvas_bg.to_hex());
-  let step_count = match &doc.card {
-    Card::Sequence(seq) => seq.steps.len().max(1),
-    _ => 1,
-  };
+  let storyboard =
+    build_storyboard(doc, text_engine, TextRenderMode::UsvgExact).map_err(RenderError::Layout)?;
+  let fontdb = text_engine.usvg_fontdb();
+  render_storyboard_slides(&storyboard, fontdb, bg_hex, scale)
+}
 
-  let mut slides = Vec::with_capacity(step_count);
-  for step_idx in 0..step_count {
-    let image = render_document_step_payload(doc, step_idx, text_engine, scale)?;
+/// Converts a precomputed [`Storyboard`] into 1-step-per-slide [`PptxSlideInput`] entries.
+pub fn render_storyboard_slides(
+  storyboard: &Storyboard,
+  fontdb: std::sync::Arc<resvg::usvg::fontdb::Database>,
+  slide_bg_hex: Option<String>,
+  scale: f32,
+) -> Result<Vec<PptxSlideInput>, PptxError> {
+  let mut slides = Vec::with_capacity(storyboard.len());
+  for idx in 0..storyboard.len() {
+    let svg = storyboard.render_step_svg(idx, TextRenderMode::UsvgExact, SvgTarget::Raster)?;
+    let pixmap = render_svg_to_pixmap_with_fontdb(&svg, std::sync::Arc::clone(&fontdb), scale)?;
+    let png_bytes = pixmap.encode_png()?;
     slides.push(PptxSlideInput {
-      image,
-      slide_bg_hex: bg_hex.clone(),
-      title: doc.meta.title.clone(),
+      image: PptxImagePayload {
+        png_bytes,
+        width_px: pixmap.width,
+        height_px: pixmap.height,
+        alt_text: storyboard.step_alt(idx),
+      },
+      slide_bg_hex: slide_bg_hex.clone(),
+      title: storyboard.step_title(idx),
     });
   }
-
-  export_pptx_slides(&slides)
+  Ok(slides)
 }
 
 /// Renders a specific step of a [`Document`] into a [`PptxImagePayload`] at `scale`.
@@ -301,16 +328,12 @@ pub fn export_pptx_slides(slides: &[PptxSlideInput]) -> Result<Vec<u8>, PptxErro
       })
       .unwrap_or_default();
 
-    let pic_xml = build_pic_xml(
-      2,
-      &format!("CodeCard {n}"),
-      &slide.image.alt_text,
-      "rId2",
-      x,
-      y,
-      cx,
-      cy,
-    );
+    let pic_name = if slide.title.trim().is_empty() {
+      format!("CodeCard {n}")
+    } else {
+      slide.title.clone()
+    };
+    let pic_xml = build_pic_xml(2, &pic_name, &slide.image.alt_text, "rId2", x, y, cx, cy);
     let slide_xml = format!(
       r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
@@ -1171,6 +1194,21 @@ mod tests {
     assert!(seq_archive.contains_key("ppt/slides/slide2.xml"));
     assert!(seq_archive.contains_key("ppt/slides/slide3.xml"));
     assert!(seq_archive.contains_key("ppt/media/codecard_3.png"));
+
+    // All 3 progressive slides carry step-specific titles/alts and identical PNG dimensions.
+    let s1 = String::from_utf8(seq_archive["ppt/slides/slide1.xml"].data.clone()).expect("utf8");
+    let s2 = String::from_utf8(seq_archive["ppt/slides/slide2.xml"].data.clone()).expect("utf8");
+    let s3 = String::from_utf8(seq_archive["ppt/slides/slide3.xml"].data.clone()).expect("utf8");
+    assert!(s1.contains("Step 1/3"));
+    assert!(s2.contains("Step 2/3") && s2.contains("改用恒定时间比较"));
+    assert!(s3.contains("Step 3/3"));
+    let p1 = &seq_archive["ppt/media/codecard_1.png"].data;
+    let p2 = &seq_archive["ppt/media/codecard_2.png"].data;
+    let p3 = &seq_archive["ppt/media/codecard_3.png"].data;
+    assert_eq!(&p1[16..24], &p2[16..24]);
+    assert_eq!(&p2[16..24], &p3[16..24]);
+    assert_ne!(p1, p2);
+    assert_ne!(p2, p3);
   }
 
   #[cfg(feature = "bundled-fonts")]
