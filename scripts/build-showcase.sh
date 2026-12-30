@@ -22,11 +22,12 @@ fi
 
 mkdir -p "$SVG_DIR" "$DIST_DIR"
 
-echo "==> Validating all 4 golden fixtures strictly..."
+echo "==> Validating all 5 golden fixtures strictly..."
 for f in \
   "$ROOT_DIR/fixtures/ppt-tokio-mutex.codecard.yaml" \
   "$ROOT_DIR/fixtures/pdf-lock-comparison.codecard.yaml" \
   "$ROOT_DIR/fixtures/diff-auth-constant-time.codecard.yaml" \
+  "$ROOT_DIR/fixtures/social-gradient-dracula.codecard.yaml" \
   "$ROOT_DIR/fixtures/video-auth-refactor.codecard.json"; do
   "$BIN" validate "$f" --strict >/dev/null
 done
@@ -38,6 +39,8 @@ echo "==> Generating pure-vector SVGs into docs/showcase/..."
   --format svg -o "$SVG_DIR/pdf-lock-comparison.svg" --strict >/dev/null
 "$BIN" render "$ROOT_DIR/fixtures/diff-auth-constant-time.codecard.yaml" \
   --format svg -o "$SVG_DIR/diff-auth-constant-time.svg" --strict >/dev/null
+"$BIN" render "$ROOT_DIR/fixtures/social-gradient-dracula.codecard.yaml" \
+  --format svg -o "$SVG_DIR/social-gradient-dracula.svg" --strict >/dev/null
 "$BIN" render "$ROOT_DIR/fixtures/video-auth-refactor.codecard.json" \
   --format svg --all-steps -o "$SVG_DIR" --strict >/dev/null
 
@@ -48,10 +51,13 @@ echo "==> Generating full PPTX / Vector PDF / 2x PNG showcase into dist/showcase
   --format png,pdf --scale 2.0 -o "$DIST_DIR" --strict >/dev/null
 "$BIN" render "$ROOT_DIR/fixtures/diff-auth-constant-time.codecard.yaml" \
   --format png,pdf --scale 2.0 -o "$DIST_DIR" --strict >/dev/null
+"$BIN" render "$ROOT_DIR/fixtures/social-gradient-dracula.codecard.yaml" \
+  --format png,pdf --scale 2.0 -o "$DIST_DIR" --strict >/dev/null
 "$BIN" pptx export \
   "$ROOT_DIR/fixtures/ppt-tokio-mutex.codecard.yaml" \
   "$ROOT_DIR/fixtures/pdf-lock-comparison.codecard.yaml" \
   "$ROOT_DIR/fixtures/diff-auth-constant-time.codecard.yaml" \
+  "$ROOT_DIR/fixtures/social-gradient-dracula.codecard.yaml" \
   "$ROOT_DIR/fixtures/video-auth-refactor.codecard.json" \
   -o "$DIST_DIR/codecard-launch-deck.pptx" --scale 3.0 >/dev/null
 

@@ -13,7 +13,8 @@ cargo build \
   --no-default-features \
   --features wasm \
   --profile wasm-release \
-  --target wasm32-unknown-unknown
+  --target wasm32-unknown-unknown \
+  "$@"
 
 WASM_IN="$TARGET_DIR/wasm32-unknown-unknown/wasm-release/codecard_core.wasm"
 WASM_OUT="$OUT_DIR/codecard_core.wasm"

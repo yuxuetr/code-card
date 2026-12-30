@@ -13,13 +13,15 @@ use std::time::Instant;
 
 use clap::{Subcommand, ValueEnum};
 use codecard_core::animate::{
-  CompiledStoryboard, DEFAULT_FRAME_BATCH_SIZE, VideoRenderStats, apply_schedule_to_storyboard,
-  build_storyboard, export_png_sequence, stream_straight_rgba_frames, video_frame_dimensions,
+  CompiledStoryboard, DEFAULT_FRAME_BATCH_SIZE, VideoRenderStats, apply_schedule_to_document,
+  apply_schedule_to_storyboard, build_storyboard, export_png_sequence, format_timestamp_ms,
+  stream_straight_rgba_frames, video_frame_dimensions,
 };
 use codecard_core::ir::Document;
 use codecard_core::lint::validate_document;
 use codecard_core::render::RenderError;
 use codecard_core::text::{TextEngine, TextRenderMode};
+use codecard_core::{IrFormat, detect_ir_format};
 use serde::Serialize;
 use serde_json::json;
 
@@ -136,6 +138,9 @@ pub enum VideoCommand {
     /// Optional TTS/ASR word or segment timestamp JSON to align `sequence` steps.
     #[arg(long)]
     tts_json: Option<PathBuf>,
+    /// Write synced `at` / `duration_ms` step timings from `--srt` / `--tts-json` back to the input IR file.
+    #[arg(long)]
+    write_timeline: bool,
     /// Parallel frame batch size (default 16; keeps peak RAM < 150 MB at 1080p).
     #[arg(long, default_value_t = DEFAULT_FRAME_BATCH_SIZE)]
     batch_size: usize,
@@ -239,6 +244,7 @@ pub fn run_video(
       scale,
       srt,
       tts_json,
+      write_timeline,
       batch_size,
       strict,
       json: as_json,
@@ -251,6 +257,7 @@ pub fn run_video(
         scale,
         srt.as_deref(),
         tts_json.as_deref(),
+        write_timeline,
         batch_size,
         strict,
         theme_policy,
@@ -333,6 +340,7 @@ pub fn render_video_file(
   scale: f32,
   srt_path: Option<&Path>,
   tts_json_path: Option<&Path>,
+  write_timeline: bool,
   batch_size: usize,
   strict: bool,
   theme_policy: crate::ThemePolicy,
@@ -340,6 +348,11 @@ pub fn render_video_file(
   engine: &mut TextEngine,
 ) -> Result<serde_json::Value, String> {
   let raw = read_input(input)?;
+  let write_back = if write_timeline && input != Path::new("-") {
+    Some(input)
+  } else {
+    None
+  };
   render_video_source(
     &raw,
     format,
@@ -348,6 +361,7 @@ pub fn render_video_file(
     scale,
     srt_path,
     tts_json_path,
+    write_back,
     batch_size,
     strict,
     theme_policy,
@@ -366,6 +380,7 @@ pub fn render_video_source(
   scale: f32,
   srt_path: Option<&Path>,
   tts_json_path: Option<&Path>,
+  write_timeline_path: Option<&Path>,
   batch_size: usize,
   strict: bool,
   theme_policy: crate::ThemePolicy,
@@ -374,6 +389,11 @@ pub fn render_video_source(
 ) -> Result<serde_json::Value, String> {
   let started = Instant::now();
   let mut doc = Document::parse_with_diagnostics(raw_ir).map_err(|r| format_report_human(&r))?;
+  let mut persist_doc = if write_timeline_path.is_some() {
+    Some(doc.clone())
+  } else {
+    None
+  };
   theme_policy.apply(&mut doc, raw_ir);
   if let Some(bd) = backdrop_override {
     doc.canvas.backdrop = Some(bd);
@@ -392,6 +412,9 @@ pub fn render_video_source(
   let mut storyboard =
     build_storyboard(&doc, engine, TextRenderMode::UsvgExact).map_err(|e| e.to_string())?;
 
+  let mut timeline_written = false;
+  let mut bound_steps: Option<Vec<serde_json::Value>> = None;
+
   if srt_path.is_some() || tts_json_path.is_some() {
     let schedule = load_and_bind_external_timeline(&doc, srt_path, tts_json_path)
       .map_err(|diag| format!("[{}] {}", diag.code, diag.message))?;
@@ -405,6 +428,35 @@ pub fn render_video_source(
       return Err(msg);
     }
     apply_schedule_to_storyboard(&mut storyboard, &schedule).map_err(|e| e.to_string())?;
+    bound_steps = Some(
+      schedule
+        .steps
+        .iter()
+        .map(|st| {
+          json!({
+            "step_index": st.step_index,
+            "step_id": st.step_id,
+            "at": format_timestamp_ms(st.start_ms),
+            "start_ms": st.start_ms,
+            "duration_ms": st.duration_ms,
+          })
+        })
+        .collect(),
+    );
+    if let (Some(target_path), Some(mut target_doc)) = (write_timeline_path, persist_doc.take()) {
+      apply_schedule_to_document(&mut target_doc, &schedule).map_err(|e| e.to_string())?;
+      let serialized = match detect_ir_format(raw_ir) {
+        IrFormat::Json => target_doc.to_json_pretty().map_err(|e| e.to_string())?,
+        IrFormat::Yaml => target_doc.to_yaml().map_err(|e| e.to_string())?,
+      };
+      fs::write(target_path, serialized).map_err(|e| {
+        format!(
+          "failed to write synced timeline to '{}': {e}",
+          target_path.display()
+        )
+      })?;
+      timeline_written = true;
+    }
   }
 
   let compiled = CompiledStoryboard::compile(storyboard);
@@ -436,6 +488,8 @@ pub fn render_video_source(
       "output": output.display().to_string(),
       "fallback_png_seq": false,
       "ffmpeg_command": suggested,
+      "timeline_written": timeline_written,
+      "bound_steps": bound_steps,
       "stats": stats,
       "elapsed_ms": (elapsed_ms * 100.0).round() / 100.0,
     }));
@@ -473,6 +527,8 @@ pub fn render_video_source(
       "output": fallback_dir.display().to_string(),
       "fallback_png_seq": true,
       "ffmpeg_command": cmd,
+      "timeline_written": timeline_written,
+      "bound_steps": bound_steps,
       "stats": stats,
       "elapsed_ms": (elapsed_ms * 100.0).round() / 100.0,
     }));
@@ -508,6 +564,8 @@ pub fn render_video_source(
     "bytes": file_bytes,
     "fallback_png_seq": false,
     "ffmpeg": ffmpeg_ver,
+    "timeline_written": timeline_written,
+    "bound_steps": bound_steps,
     "stats": stats,
     "elapsed_ms": (elapsed_ms * 100.0).round() / 100.0,
   }))
@@ -833,6 +891,7 @@ mod tests {
       0.25,
       None,
       None,
+      false,
       4,
       true,
       crate::ThemePolicy::default(),
@@ -845,6 +904,47 @@ mod tests {
     assert!(frames_dir.join("00001.png").exists());
     assert!(frames_dir.join("00020.png").exists());
 
+    // Verify `--srt` + `--write-timeline` binds cues and persists `at`/`duration_ms` back to IR.
+    let copy_ir = tmp.join("synced.codecard.json");
+    fs::copy(&fixture, &copy_ir).expect("copy fixture");
+    let srt_path = tmp.join("narration.srt");
+    fs::write(
+      &srt_path,
+      "1\n00:00:00,000 --> 00:00:02,000\nIntro vulnerable compare\n\n2\n00:00:02,000 --> 00:00:05,000\nSwitch to constant time\n\n3\n00:00:05,000 --> 00:00:07,500\nVerify with cargo test\n",
+    )
+    .expect("write srt");
+    let srt_frames = tmp.join("srt_frames");
+    let srt_res = render_video_file(
+      &copy_ir,
+      VideoFormat::PngSeq,
+      &srt_frames,
+      Some(2),
+      0.25,
+      Some(&srt_path),
+      None,
+      true,
+      4,
+      true,
+      crate::ThemePolicy::default(),
+      None,
+      &mut engine,
+    )
+    .expect("render with srt writeback");
+    assert_eq!(srt_res["timeline_written"], true);
+    assert_eq!(srt_res["bound_steps"].as_array().map(Vec::len), Some(3));
+    let updated_raw = fs::read_to_string(&copy_ir).expect("read updated ir");
+    let updated_doc = Document::parse(&updated_raw).expect("parse updated ir");
+    if let codecard_core::ir::Card::Sequence(seq) = updated_doc.card {
+      assert_eq!(seq.steps[0].at.as_deref(), Some("00:00.000"));
+      assert_eq!(seq.steps[0].duration_ms, Some(2000));
+      assert_eq!(seq.steps[1].at.as_deref(), Some("00:02.000"));
+      assert_eq!(seq.steps[1].duration_ms, Some(3000));
+      assert_eq!(seq.steps[2].at.as_deref(), Some("00:05.000"));
+      assert_eq!(seq.steps[2].duration_ms, Some(2500));
+    } else {
+      panic!("expected sequence card");
+    }
+
     if detect_ffmpeg().is_some() {
       let webm = tmp.join("out.webm");
       let wres = render_video_file(
@@ -855,6 +955,7 @@ mod tests {
         0.25,
         None,
         None,
+        false,
         8,
         true,
         crate::ThemePolicy::default(),

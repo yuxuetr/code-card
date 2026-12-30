@@ -327,6 +327,7 @@ fn tool_definitions() -> Value {
           "scale": { "type": "number", "description": "Scale multiplier (default 1.0)." },
           "srt_path": { "type": "string", "description": "Optional `.srt` subtitle file to align `sequence` steps." },
           "tts_json_path": { "type": "string", "description": "Optional TTS/ASR word or segment timestamp JSON." },
+          "write_timeline": { "type": "boolean", "description": "When true with `path` and `srt_path`/`tts_json_path`, write synced `at`/`duration_ms` timings back to `path`." },
           "theme": { "type": "string", "enum": theme_ids, "description": "Optional theme preset override." },
           "backdrop": { "type": "string", "enum": backdrop_ids, "description": "Optional built-in gradient backdrop override." },
           "strict": { "type": "boolean", "description": "Fail render if any lint warning exists." },
@@ -1047,7 +1048,7 @@ fn tool_video(engine: &mut TextEngine, args: &Value) -> Value {
 
   match action {
     "render" => {
-      let (source, _path) = match load_source(args) {
+      let (source, source_path) = match load_source(args) {
         Ok(v) => v,
         Err(e) => return tool_err(e),
       };
@@ -1076,6 +1077,15 @@ fn tool_video(engine: &mut TextEngine, args: &Value) -> Value {
         .get("tts_json_path")
         .and_then(Value::as_str)
         .map(PathBuf::from);
+      let write_timeline = args
+        .get("write_timeline")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+      let write_timeline_path = if write_timeline {
+        source_path.as_deref()
+      } else {
+        None
+      };
       let theme_policy =
         match crate::ThemePolicy::resolve(args.get("theme").and_then(Value::as_str)) {
           Ok(p) => p,
@@ -1103,6 +1113,7 @@ fn tool_video(engine: &mut TextEngine, args: &Value) -> Value {
         scale,
         srt_path.as_deref(),
         tts_json_path.as_deref(),
+        write_timeline_path,
         DEFAULT_FRAME_BATCH_SIZE,
         strict,
         theme_policy,

@@ -35,12 +35,31 @@ fn with_engine<R>(f: impl FnOnce(&mut TextEngine) -> R) -> R {
 pub fn engine_info_json() -> String {
   let caps = crate::engine_capabilities();
   let font_faces = with_engine(|engine| engine.bundle().faces().len());
+  let themes: Vec<_> = crate::theme::builtin_themes()
+    .into_iter()
+    .map(|t| {
+      json!({
+        "id": t.id,
+        "label": t.label,
+        "category": match t.category {
+          crate::theme::ThemeCategory::Dark => "dark",
+          crate::theme::ThemeCategory::Light => "light",
+        },
+      })
+    })
+    .collect();
+  let backdrops: Vec<_> = crate::theme::builtin_backdrops()
+    .into_iter()
+    .map(|b| json!({ "id": b.id, "label": b.label }))
+    .collect();
   serde_json::to_string(&json!({
     "version": caps.version,
     "ir_version": caps.ir_version,
     "syntax_count": caps.syntax_count,
     "pure_rust_regex": caps.pure_rust_regex,
     "loaded_font_faces": font_faces,
+    "themes": themes,
+    "backdrops": backdrops,
   }))
   .unwrap_or_else(|_| "{}".to_owned())
 }

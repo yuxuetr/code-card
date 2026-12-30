@@ -35,6 +35,8 @@ const info = engine.engineInfo();
 assert.equal(info.ir_version, "0.1");
 assert.equal(info.pure_rust_regex, true);
 assert.ok(info.syntax_count >= 150);
+assert.equal(info.themes.length, 20, "WASM engineInfo must expose all 20 built-in themes");
+assert.equal(info.backdrops.length, 10, "WASM engineInfo must expose all 10 built-in backdrops");
 
 const pptYaml = readFileSync(join(here, "../../fixtures/ppt-tokio-mutex.codecard.yaml"), "utf8");
 const rep = engine.validateIr(pptYaml);
@@ -47,6 +49,15 @@ assert.ok(rendered.svg.startsWith("<svg "));
 assert.ok(!rendered.svg.includes("foreignObject"));
 assert.ok(rendered.width > 500 && rendered.height > 300);
 
+const socialYaml = readFileSync(
+  join(here, "../../fixtures/social-gradient-dracula.codecard.yaml"),
+  "utf8",
+);
+const socialRendered = engine.renderSvg(socialYaml, 0);
+assert.equal(socialRendered.ok, true);
+assert.ok(socialRendered.svg.includes("canvas-backdrop-grad"));
+assert.ok(socialRendered.svg.includes('id="watermark"'));
+
 const seqJson = readFileSync(join(here, "../../fixtures/video-auth-refactor.codecard.json"), "utf8");
 const frame = engine.renderSequenceFrame(seqJson, 3800);
 assert.equal(frame.ok, true);
@@ -54,5 +65,5 @@ assert.equal(frame.step_count, 3);
 assert.ok(frame.svg.startsWith("<svg ") && !frame.svg.includes("foreignObject"));
 
 console.log(
-  `wasm_smoke_test.mjs: PASS (${mib.toFixed(2)} MiB, ${info.syntax_count} syntaxes, 0 'unsafe-eval', SVG + Magic Move frame verified)`,
+  `wasm_smoke_test.mjs: PASS (${mib.toFixed(2)} MiB, ${info.themes.length} themes, ${info.backdrops.length} backdrops, ${info.syntax_count} syntaxes, 0 'unsafe-eval', SVG + Gradient + Watermark + Magic Move verified)`,
 );

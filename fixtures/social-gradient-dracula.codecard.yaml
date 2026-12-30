@@ -1,0 +1,45 @@
+version: "0.1"
+meta:
+  slug: "social-gradient-dracula"
+  title: "Zero-Copy Async Pipeline in Pure Rust"
+  subtitle: "20 WCAG-AA themes + pure-vector linearGradient backdrops (0 raster XObjects in PDF)"
+  caption: "Rendered deterministically by CodeCard · Dracula + Sunset backdrop"
+  watermark: "@codecard · github.com/yuxuetr/code-card"
+canvas:
+  preset: "ppt-16x9"
+  padding: 40
+  transparent: true
+  backdrop: "sunset"
+  min_font_size: 16
+theme:
+  preset: "dracula"
+  chrome: "macos"
+  shadow: "layered"
+card:
+  kind: "single"
+  filename: "src/pipeline.rs"
+  language: "rust"
+  line_start: 1
+  code: |
+    pub async fn stream_frames(rx: &mut Receiver<Frame>, out: &mut impl Write) -> Result<usize> {
+      let mut total = 0usize;
+      while let Some(frame) = rx.recv().await {
+        let rgba = frame.into_straight_rgba();
+        out.write_all(&rgba)?;
+        total += 1;
+      }
+      Ok(total)
+    }
+  focus:
+    mode: "spotlight"
+    items:
+      - target: { range: { start_match: "let rgba =", end_match: "out.write_all" } }
+        tone: "accent"
+        badge: "1"
+        label: "Zero temp files — stream straight RGBA directly into FFmpeg stdin"
+  annotations:
+    - id: "straight_rgba"
+      target: { match: "into_straight_rgba()" }
+      tone: "info"
+      label: "Unpremultiplied alpha prevents dark fringes"
+      placement: "below"
