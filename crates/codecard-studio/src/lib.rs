@@ -1,0 +1,14 @@
+//! Dioxus 0.7 + `dioxus-shadcn` Desktop Studio library for `codecard`.
+//!
+//! Shares the exact same `codecard-core` IR, layout, syntax highlighting, linting,
+//! and pure-SVG rendering engine as `codecard-cli`, keeping manual tweaks isolated
+//! in the `overrides` layer and running filesystem hot-reload purely event-driven.
+
+pub mod app;
+pub mod fonts;
+pub mod highlight;
+pub mod state;
+pub mod watcher;
+
+pub use app::{StudioApp, StudioLaunchConfig};
+pub use state::{BuiltInSample, HistoryStack, NoticeLevel, ReloadOutcome, StudioWorkspace};

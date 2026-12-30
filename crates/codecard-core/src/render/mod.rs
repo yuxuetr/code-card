@@ -900,8 +900,13 @@ pub(crate) fn emit_inline_callout(
   let pal = theme.tone(ic.tone);
   let stroke = pal.stroke.to_hex();
   let pill = ic.pill_rect;
+  let entity_kind = if ic.is_annotation {
+    "annotation"
+  } else {
+    "focus-label"
+  };
 
-  // Underline matched token on the code row directly above for annotations.
+  // Underline matched token on the code row directly above for annotations (stays anchored to code).
   if ic.is_annotation {
     let uy = ic.anchor_row_y + ic.anchor_row_h - 3.0;
     let _ = writeln!(
@@ -912,13 +917,21 @@ pub(crate) fn emit_inline_callout(
     );
   }
 
+  let _ = writeln!(
+    svg,
+    r##"    <g class="codecard-callout" data-entity-kind="{entity_kind}" data-entity-id="{}" data-callout-placement="inline" data-base-x="{:.1}" data-base-y="{:.1}">"##,
+    escape_xml(&ic.key),
+    pill.x,
+    pill.y
+  );
+
   // Subtle upward pointer triangle connecting code target into pill top edge.
   let ptr_x = (ic.anchor_x + (ic.anchor_w * 0.5).min(24.0))
     .clamp(pill.x + 14.0, (pill.right() - 14.0).max(pill.x + 14.0));
   let ptr_y = pill.y;
   let _ = writeln!(
     svg,
-    r##"    <path d="M {:.1} {:.1} L {:.1} {:.1} L {:.1} {:.1} Z" fill="{stroke}" fill-opacity="0.85"/>"##,
+    r##"      <path d="M {:.1} {:.1} L {:.1} {:.1} L {:.1} {:.1} Z" fill="{stroke}" fill-opacity="0.85"/>"##,
     ptr_x - 5.0,
     ptr_y + 0.5,
     ptr_x,
@@ -933,7 +946,7 @@ pub(crate) fn emit_inline_callout(
     .blend_over(theme.card_bg, if theme.is_light { 0.11 } else { 0.18 });
   let _ = writeln!(
     svg,
-    r##"    <rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="6" fill="{}" stroke="{stroke}" stroke-opacity="0.65" stroke-width="1.1"/>"##,
+    r##"      <rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="6" fill="{}" stroke="{stroke}" stroke-opacity="0.65" stroke-width="1.1"/>"##,
     pill.x,
     pill.y,
     pill.w,
@@ -945,7 +958,7 @@ pub(crate) fn emit_inline_callout(
   if let Some(br) = ic.badge_rect {
     let _ = writeln!(
       svg,
-      r##"    <rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="{:.1}" fill="{}"/>"##,
+      r##"      <rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="{:.1}" fill="{}"/>"##,
       br.x,
       br.y,
       br.w,
@@ -962,14 +975,17 @@ pub(crate) fn emit_inline_callout(
       1.0,
       true,
       text_mode,
-      "    ",
+      "      ",
     );
   }
 
   for (idx, line) in ic.text_lines.iter().enumerate() {
     let ly = ic.text_y + (idx as f32) * ic.line_height;
-    emit_text_runs(svg, &line.runs, ic.text_x, ly, 1.0, true, text_mode, "    ");
+    emit_text_runs(
+      svg, &line.runs, ic.text_x, ly, 1.0, true, text_mode, "      ",
+    );
   }
+  svg.push_str("    </g>\n");
 }
 
 pub(crate) fn emit_side_callout(
@@ -981,6 +997,11 @@ pub(crate) fn emit_side_callout(
   let pal = theme.tone(sc.tone);
   let stroke = pal.stroke.to_hex();
   let r = sc.box_rect;
+  let entity_kind = if sc.is_annotation {
+    "annotation"
+  } else {
+    "focus-label"
+  };
 
   // Orthogonal leader line from code right edge to side callout box.
   let start_x = sc.code_end_x + 8.0;
@@ -989,7 +1010,8 @@ pub(crate) fn emit_side_callout(
   let mid_x = (start_x + r.x) * 0.5;
   let _ = writeln!(
     svg,
-    r##"    <path d="M {start_x:.1} {start_y:.1} L {mid_x:.1} {start_y:.1} L {mid_x:.1} {end_y:.1} L {:.1} {end_y:.1}" fill="none" stroke="{stroke}" stroke-width="1.3" stroke-opacity="0.8"/>"##,
+    r##"    <path class="codecard-callout-leader" data-leader-for="{}" d="M {start_x:.1} {start_y:.1} L {mid_x:.1} {start_y:.1} L {mid_x:.1} {end_y:.1} L {:.1} {end_y:.1}" fill="none" stroke="{stroke}" stroke-width="1.3" stroke-opacity="0.8"/>"##,
+    escape_xml(&sc.key),
     r.x
   );
   let _ = writeln!(
@@ -997,12 +1019,20 @@ pub(crate) fn emit_side_callout(
     r##"    <circle cx="{start_x:.1}" cy="{start_y:.1}" r="3" fill="{stroke}"/>"##
   );
 
+  let _ = writeln!(
+    svg,
+    r##"    <g class="codecard-callout" data-entity-kind="{entity_kind}" data-entity-id="{}" data-callout-placement="side" data-base-x="{:.1}" data-base-y="{:.1}">"##,
+    escape_xml(&sc.key),
+    r.x,
+    r.y
+  );
+
   let pill_bg = pal
     .fill
     .blend_over(theme.card_bg, if theme.is_light { 0.11 } else { 0.18 });
   let _ = writeln!(
     svg,
-    r##"    <rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="6" fill="{}" stroke="{stroke}" stroke-opacity="0.7" stroke-width="1.1"/>"##,
+    r##"      <rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="6" fill="{}" stroke="{stroke}" stroke-opacity="0.7" stroke-width="1.1"/>"##,
     r.x,
     r.y,
     r.w,
@@ -1012,8 +1042,11 @@ pub(crate) fn emit_side_callout(
 
   for (idx, line) in sc.text_lines.iter().enumerate() {
     let ly = sc.text_y + (idx as f32) * sc.line_height;
-    emit_text_runs(svg, &line.runs, sc.text_x, ly, 1.0, true, text_mode, "    ");
+    emit_text_runs(
+      svg, &line.runs, sc.text_x, ly, 1.0, true, text_mode, "      ",
+    );
   }
+  svg.push_str("    </g>\n");
 }
 
 pub(crate) fn emit_terminal(

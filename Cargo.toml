@@ -3,8 +3,7 @@ resolver = "3"
 members = [
   "crates/codecard-core",
   "crates/codecard-cli",
-  # Stage 3 optional desktop studio (Dioxus 0.7 + dioxus-shadcn):
-  # "crates/codecard-studio",
+  "crates/codecard-studio",
 ]
 
 [workspace.package]

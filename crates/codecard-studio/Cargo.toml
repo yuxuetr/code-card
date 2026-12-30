@@ -1,0 +1,38 @@
+[package]
+name = "codecard-studio"
+description = "Dioxus 0.7 + dioxus-shadcn native desktop workbench for CodeCard"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish = false
+
+[[bin]]
+name = "codecard-studio"
+path = "src/main.rs"
+
+[dependencies]
+codecard-core = { workspace = true, features = ["animate"] }
+dioxus = { version = "0.7", features = ["desktop"] }
+dioxus-shadcn = { version = "0.11.0", features = [
+  "badge",
+  "button",
+  "native-select",
+  "resizable",
+  "sonner",
+  "switch",
+  "tabs",
+  "theme-controller",
+] }
+notify = "8"
+rfd = "0.17"
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+dioxus-ssr = "0.7"
+tempfile = "3"
+
+[lints]
+workspace = true

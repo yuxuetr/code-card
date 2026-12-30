@@ -1,0 +1,969 @@
+//! Single-source-of-truth reactive workspace state for `codecard-studio`.
+//!
+//! Responsibilities:
+//! - Holds the active IR [`Document`], raw source buffer, [`IrFormat`], [`TextEngine`],
+//!   compiled [`Storyboard`] (for `sequence` cards), pure-SVG preview, and deterministic
+//!   [`ValidationReport`].
+//! - Enforces **`overrides` isolation**: external AI/editor updates on disk hot-reload
+//!   the semantic `card` layer while preserving still-valid manual `overrides`
+//!   (`annotations`, `focus_labels`, `viewport`) and surfacing `ORPHAN_OVERRIDE` warnings.
+//! - Maintains an atomic Undo/Redo [`HistoryStack`] ready for Stage 3 visual edits.
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use codecard_core::animate::{CompiledStoryboard, Storyboard, build_storyboard};
+use codecard_core::diagnostics::ValidationReport;
+use codecard_core::ir::{
+  AnnotationOverride, Card, Document, OffsetOverride, Overrides, ViewportOverride,
+};
+use codecard_core::lint::{FixResult, fix_document, validate_document};
+use codecard_core::render::{SvgTarget, render_document_step_svg};
+use codecard_core::text::{TextEngine, TextRenderMode};
+use codecard_core::{IrFormat, detect_ir_format};
+
+const SAMPLE_PPT: &str = include_str!("../../../fixtures/ppt-tokio-mutex.codecard.yaml");
+const SAMPLE_PDF: &str = include_str!("../../../fixtures/pdf-lock-comparison.codecard.yaml");
+const SAMPLE_DIFF: &str = include_str!("../../../fixtures/diff-auth-constant-time.codecard.yaml");
+const SAMPLE_VIDEO: &str = include_str!("../../../fixtures/video-auth-refactor.codecard.json");
+
+const MAX_HISTORY_ENTRIES: usize = 64;
+const SELF_WRITE_GUARD_WINDOW: Duration = Duration::from_millis(600);
+
+/// Built-in golden samples bundled with Desktop Studio.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum BuiltInSample {
+  #[default]
+  PptSingle,
+  PdfSplit,
+  DiffAuth,
+  VideoSequence,
+}
+
+impl BuiltInSample {
+  pub const ALL: [Self; 4] = [
+    Self::PptSingle,
+    Self::PdfSplit,
+    Self::DiffAuth,
+    Self::VideoSequence,
+  ];
+
+  #[must_use]
+  pub const fn id(self) -> &'static str {
+    match self {
+      Self::PptSingle => "ppt",
+      Self::PdfSplit => "pdf",
+      Self::DiffAuth => "diff",
+      Self::VideoSequence => "video",
+    }
+  }
+
+  #[must_use]
+  pub fn from_id(raw: &str) -> Option<Self> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+      "ppt" | "single" | "ppt-single" => Some(Self::PptSingle),
+      "pdf" | "split" | "pdf-split" => Some(Self::PdfSplit),
+      "diff" | "diff-auth" => Some(Self::DiffAuth),
+      "video" | "sequence" | "video-sequence" => Some(Self::VideoSequence),
+      _ => None,
+    }
+  }
+
+  #[must_use]
+  pub const fn label(self) -> &'static str {
+    match self {
+      Self::PptSingle => "PPT 16:9 · Single Spotlight",
+      Self::PdfSplit => "PDF Print · Split Comparison",
+      Self::DiffAuth => "Diff · Constant-Time Auth",
+      Self::VideoSequence => "Video 1080p · 3-Step Sequence",
+    }
+  }
+
+  #[must_use]
+  pub const fn source(self) -> &'static str {
+    match self {
+      Self::PptSingle => SAMPLE_PPT,
+      Self::PdfSplit => SAMPLE_PDF,
+      Self::DiffAuth => SAMPLE_DIFF,
+      Self::VideoSequence => SAMPLE_VIDEO,
+    }
+  }
+
+  #[must_use]
+  pub const fn default_filename(self) -> &'static str {
+    match self {
+      Self::PptSingle => "ppt-tokio-mutex.codecard.yaml",
+      Self::PdfSplit => "pdf-lock-comparison.codecard.yaml",
+      Self::DiffAuth => "diff-auth-constant-time.codecard.yaml",
+      Self::VideoSequence => "video-auth-refactor.codecard.json",
+    }
+  }
+}
+
+/// Severity level for Studio toast notifications.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoticeLevel {
+  Info,
+  Success,
+  Warning,
+  Error,
+}
+
+/// Toast notification queued by Studio actions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StudioNotice {
+  pub id: u64,
+  pub title: String,
+  pub description: String,
+  pub level: NoticeLevel,
+}
+
+/// Result of attempting to hot-reload the active file from disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReloadOutcome {
+  Reloaded {
+    preserved_overrides: bool,
+    orphan_warnings: usize,
+  },
+  SkippedSelfWrite,
+  NoFileAttached,
+  Error(String),
+}
+
+/// One atomic snapshot stored in [`HistoryStack`].
+#[derive(Debug, Clone, PartialEq)]
+struct HistoryEntry {
+  label: String,
+  raw_source: String,
+  doc: Document,
+  active_step: usize,
+}
+
+/// Bounded Undo/Redo stack recording discrete semantic & `overrides` edits.
+#[derive(Debug, Clone, Default)]
+pub struct HistoryStack {
+  undo: VecDeque<HistoryEntry>,
+  redo: Vec<HistoryEntry>,
+}
+
+impl HistoryStack {
+  #[must_use]
+  pub fn can_undo(&self) -> bool {
+    !self.undo.is_empty()
+  }
+
+  #[must_use]
+  pub fn can_redo(&self) -> bool {
+    !self.redo.is_empty()
+  }
+
+  #[must_use]
+  pub fn undo_label(&self) -> Option<&str> {
+    self.undo.back().map(|e| e.label.as_str())
+  }
+
+  #[must_use]
+  pub fn redo_label(&self) -> Option<&str> {
+    self.redo.last().map(|e| e.label.as_str())
+  }
+
+  fn push_undo(&mut self, entry: HistoryEntry) {
+    if self.undo.len() >= MAX_HISTORY_ENTRIES {
+      self.undo.pop_front();
+    }
+    self.undo.push_back(entry);
+    self.redo.clear();
+  }
+
+  fn clear(&mut self) {
+    self.undo.clear();
+    self.redo.clear();
+  }
+}
+
+/// Rendered preview snapshot for the current card / step / timeline position.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreviewSnapshot {
+  pub svg: String,
+  pub width: f32,
+  pub height: f32,
+  pub effective_font_size: f32,
+  pub visible_lines: usize,
+  pub step_index: usize,
+  pub step_count: usize,
+  pub step_title: Option<String>,
+}
+
+/// Complete Studio workspace state.
+pub struct StudioWorkspace {
+  pub file_path: Option<PathBuf>,
+  pub active_sample: Option<BuiltInSample>,
+  pub format: IrFormat,
+  pub raw_source: String,
+  pub doc: Document,
+  pub dirty: bool,
+  pub active_step: usize,
+  pub preview_time_ms: u64,
+  pub parse_error: Option<String>,
+  pub parse_error_report: Option<ValidationReport>,
+  pub lint_report: ValidationReport,
+  pub preview: PreviewSnapshot,
+  pub storyboard: Option<Storyboard>,
+  pub compiled_storyboard: Option<CompiledStoryboard>,
+  pub history: HistoryStack,
+  text_engine: TextEngine,
+  last_self_write_at: Option<Instant>,
+  last_disk_source: Option<String>,
+}
+
+impl StudioWorkspace {
+  /// Opens one of the 4 built-in golden samples.
+  pub fn from_sample(sample: BuiltInSample) -> Result<Self, String> {
+    let mut ws = Self::from_raw_source(sample.source().to_owned(), None)?;
+    ws.active_sample = Some(sample);
+    Ok(ws)
+  }
+
+  /// Opens a `.codecard.yaml` / `.codecard.json` / `.codecard` file from disk.
+  pub fn from_file(path: impl AsRef<Path>) -> Result<Self, String> {
+    let path_buf = path.as_ref().to_path_buf();
+    let raw = std::fs::read_to_string(&path_buf)
+      .map_err(|e| format!("failed to read {}: {e}", path_buf.display()))?;
+    let mut ws = Self::from_raw_source(raw.clone(), Some(path_buf))?;
+    ws.last_disk_source = Some(raw);
+    Ok(ws)
+  }
+
+  /// Constructs a workspace from raw YAML or JSON IR text.
+  pub fn from_raw_source(raw_source: String, file_path: Option<PathBuf>) -> Result<Self, String> {
+    let format = detect_ir_format(&raw_source);
+    let doc = Document::parse(&raw_source).map_err(|e| e.to_string())?;
+    let mut text_engine = TextEngine::with_default_fonts();
+    let lint_report = validate_document(&doc, &mut text_engine);
+    let (storyboard, compiled_storyboard, preview) =
+      build_preview(&doc, 0, None, &mut text_engine)?;
+
+    Ok(Self {
+      file_path,
+      active_sample: None,
+      format,
+      raw_source,
+      doc,
+      dirty: false,
+      active_step: 0,
+      preview_time_ms: 0,
+      parse_error: None,
+      parse_error_report: None,
+      lint_report,
+      preview,
+      storyboard,
+      compiled_storyboard,
+      history: HistoryStack::default(),
+      text_engine,
+      last_self_write_at: None,
+      last_disk_source: None,
+    })
+  }
+
+  /// Returns a concise human-readable file or sample name for the window title & topbar.
+  #[must_use]
+  pub fn display_name(&self) -> String {
+    if let Some(ref path) = self.file_path
+      && let Some(name) = path.file_name().and_then(|s| s.to_str())
+    {
+      return name.to_owned();
+    }
+    if let Some(sample) = self.active_sample {
+      return sample.default_filename().to_owned();
+    }
+    format!("{}.codecard.yaml", self.doc.meta.slug)
+  }
+
+  /// Returns the currently active validation report (parse error takes precedence over lint).
+  #[must_use]
+  pub fn effective_report(&self) -> &ValidationReport {
+    self
+      .parse_error_report
+      .as_ref()
+      .unwrap_or(&self.lint_report)
+  }
+
+  /// Returns the total number of manual `overrides` entries currently active.
+  #[must_use]
+  pub fn overrides_count(&self) -> usize {
+    let mut count = self.doc.overrides.annotations.len() + self.doc.overrides.focus_labels.len();
+    if self.doc.overrides.viewport.is_some() {
+      count += 1;
+    }
+    count
+  }
+
+  /// Returns the total duration in milliseconds for `sequence` cards (`0` for static cards).
+  #[must_use]
+  pub fn total_duration_ms(&self) -> u64 {
+    self
+      .storyboard
+      .as_ref()
+      .map_or(0, |sb| sb.total_duration_ms)
+  }
+
+  /// Returns a mutable reference to the shared [`TextEngine`] for export tasks.
+  pub fn text_engine_mut(&mut self) -> &mut TextEngine {
+    &mut self.text_engine
+  }
+
+  /// Applies edited YAML/JSON text from the Studio editor.
+  ///
+  /// When parsing fails, preserves the last valid [`Document`] & SVG preview while
+  /// recording precise `line`/`column` diagnostics so the editor highlights the error row.
+  pub fn apply_raw_source(&mut self, next_source: String, label: &str) -> Result<(), String> {
+    if next_source == self.raw_source && self.parse_error.is_none() {
+      return Ok(());
+    }
+    let next_format = detect_ir_format(&next_source);
+    match Document::parse_with_diagnostics(&next_source) {
+      Ok(next_doc) => {
+        self.push_history_snapshot(label);
+        self.format = next_format;
+        self.raw_source = next_source;
+        self.doc = next_doc;
+        self.dirty = true;
+        self.parse_error = None;
+        self.parse_error_report = None;
+        self.clamp_active_step();
+        self.rebuild_derived()?;
+        Ok(())
+      }
+      Err(report) => {
+        let msg = report
+          .diagnostics
+          .first()
+          .map(|d| d.message.clone())
+          .unwrap_or_else(|| "IR parse error".to_owned());
+        self.raw_source = next_source;
+        self.parse_error = Some(msg.clone());
+        self.parse_error_report = Some(report);
+        Err(msg)
+      }
+    }
+  }
+
+  /// Re-serializes the active [`Document`] in canonical YAML or pretty JSON.
+  pub fn format_source(&mut self) -> Result<(), String> {
+    let formatted = serialize_document(&self.doc, self.format)?;
+    if formatted == self.raw_source {
+      return Ok(());
+    }
+    self.push_history_snapshot("Format IR");
+    self.raw_source = formatted;
+    self.dirty = true;
+    self.parse_error = None;
+    self.parse_error_report = None;
+    Ok(())
+  }
+
+  /// Runs lossless safe auto-fixes (`codecard validate --fix`) on the active document.
+  pub fn run_safe_fixes(&mut self) -> Result<FixResult, String> {
+    let mut candidate = self.doc.clone();
+    let result = fix_document(&mut candidate, &mut self.text_engine);
+    if result.actions.is_empty() {
+      return Ok(result);
+    }
+    let serialized = serialize_document(&candidate, self.format)?;
+    self.push_history_snapshot("Apply Safe Fixes");
+    self.doc = candidate;
+    self.raw_source = serialized;
+    self.dirty = true;
+    self.parse_error = None;
+    self.parse_error_report = None;
+    self.rebuild_derived()?;
+    Ok(result)
+  }
+
+  /// Mutates ONLY the `overrides` layer (leaving `card` untouched) via `mutate`,
+  /// records an Undo snapshot, re-serializes IR, and refreshes preview + lint.
+  pub fn mutate_overrides(
+    &mut self,
+    label: &str,
+    mutate: impl FnOnce(&mut Overrides),
+  ) -> Result<(), String> {
+    let mut next_doc = self.doc.clone();
+    mutate(&mut next_doc.overrides);
+    if next_doc.overrides == self.doc.overrides {
+      return Ok(());
+    }
+    let serialized = serialize_document(&next_doc, self.format)?;
+    self.push_history_snapshot(label);
+    self.doc = next_doc;
+    self.raw_source = serialized;
+    self.dirty = true;
+    self.parse_error = None;
+    self.parse_error_report = None;
+    self.rebuild_derived()?;
+    Ok(())
+  }
+
+  /// Adjusts an annotation callout's relative `(dx, dy)` offset inside `overrides.annotations`.
+  pub fn nudge_annotation_override(
+    &mut self,
+    annotation_id: &str,
+    delta_dx: f32,
+    delta_dy: f32,
+  ) -> Result<(), String> {
+    let id = annotation_id.to_owned();
+    self.mutate_overrides(&format!("Move annotation '{id}'"), |ov| {
+      let entry = ov
+        .annotations
+        .entry(id)
+        .or_insert_with(AnnotationOverride::default);
+      entry.dx = (entry.dx + delta_dx).round();
+      entry.dy = (entry.dy + delta_dy).round();
+    })
+  }
+
+  /// Adjusts a focus-label callout's relative `(dx, dy)` offset inside `overrides.focus_labels`.
+  pub fn nudge_focus_label_override(
+    &mut self,
+    focus_key: &str,
+    delta_dx: f32,
+    delta_dy: f32,
+  ) -> Result<(), String> {
+    let key = focus_key.to_owned();
+    self.mutate_overrides(&format!("Move focus label '{key}'"), |ov| {
+      let entry = ov
+        .focus_labels
+        .entry(key)
+        .or_insert_with(OffsetOverride::default);
+      entry.dx = (entry.dx + delta_dx).round();
+      entry.dy = (entry.dy + delta_dy).round();
+    })
+  }
+
+  /// Saves the viewport camera in `overrides.viewport` without altering `card`.
+  pub fn set_viewport_override(&mut self, zoom: f32, pan_x: f32, pan_y: f32) -> Result<(), String> {
+    self.mutate_overrides("Save viewport", |ov| {
+      ov.viewport = Some(ViewportOverride { zoom, pan_x, pan_y });
+    })
+  }
+
+  /// Removes all manual `overrides` entries while keeping `card` intact.
+  pub fn reset_overrides(&mut self) -> Result<(), String> {
+    if self.doc.overrides.is_empty() {
+      return Ok(());
+    }
+    self.mutate_overrides("Reset overrides", |ov| {
+      *ov = Overrides::default();
+    })
+  }
+
+  /// Mutates `Document` (e.g. theme/canvas settings in Inspector) with atomic Undo support.
+  pub fn mutate_document(
+    &mut self,
+    label: &str,
+    mutate: impl FnOnce(&mut Document),
+  ) -> Result<(), String> {
+    let mut next_doc = self.doc.clone();
+    mutate(&mut next_doc);
+    if next_doc == self.doc {
+      return Ok(());
+    }
+    let serialized = serialize_document(&next_doc, self.format)?;
+    self.push_history_snapshot(label);
+    self.doc = next_doc;
+    self.raw_source = serialized;
+    self.dirty = true;
+    self.parse_error = None;
+    self.parse_error_report = None;
+    self.clamp_active_step();
+    self.rebuild_derived()?;
+    Ok(())
+  }
+
+  /// Selects a discrete step index for `sequence` cards and refreshes the SVG preview.
+  pub fn select_step(&mut self, step_index: usize) -> Result<(), String> {
+    let max_idx = self.step_count().saturating_sub(1);
+    let clamped = step_index.min(max_idx);
+    self.active_step = clamped;
+    self.preview_time_ms = self
+      .storyboard
+      .as_ref()
+      .and_then(|sb| sb.steps.get(clamped))
+      .map_or(0, |s| s.start_ms);
+    self.refresh_preview_only()
+  }
+
+  /// Scrubs a `sequence` card to an arbitrary timestamp `time_ms` (including mid-transition
+  /// Magic Move / Typewriter / Camera Zoom frames).
+  pub fn scrub_time_ms(&mut self, time_ms: u64) -> Result<(), String> {
+    let total = self.total_duration_ms();
+    let clamped = time_ms.min(total);
+    self.preview_time_ms = clamped;
+    if let Some(ref sb) = self.storyboard
+      && let Some(step) = sb
+        .steps
+        .iter()
+        .find(|s| clamped >= s.start_ms && clamped < s.end_ms())
+        .or_else(|| sb.steps.last())
+    {
+      self.active_step = step.index;
+    }
+    self.refresh_preview_only_at_time(Some(clamped))
+  }
+
+  /// Reverts the last recorded edit from the Undo stack.
+  pub fn undo(&mut self) -> Result<Option<String>, String> {
+    let Some(prev) = self.history.undo.pop_back() else {
+      return Ok(None);
+    };
+    let label = prev.label.clone();
+    self.history.redo.push(HistoryEntry {
+      label: label.clone(),
+      raw_source: self.raw_source.clone(),
+      doc: self.doc.clone(),
+      active_step: self.active_step,
+    });
+    self.raw_source = prev.raw_source;
+    self.format = detect_ir_format(&self.raw_source);
+    self.doc = prev.doc;
+    self.active_step = prev.active_step;
+    self.dirty = true;
+    self.parse_error = None;
+    self.parse_error_report = None;
+    self.rebuild_derived()?;
+    Ok(Some(label))
+  }
+
+  /// Re-applies the last undone edit from the Redo stack.
+  pub fn redo(&mut self) -> Result<Option<String>, String> {
+    let Some(next) = self.history.redo.pop() else {
+      return Ok(None);
+    };
+    let label = next.label.clone();
+    self.history.undo.push_back(HistoryEntry {
+      label: label.clone(),
+      raw_source: self.raw_source.clone(),
+      doc: self.doc.clone(),
+      active_step: self.active_step,
+    });
+    self.raw_source = next.raw_source;
+    self.format = detect_ir_format(&self.raw_source);
+    self.doc = next.doc;
+    self.active_step = next.active_step;
+    self.dirty = true;
+    self.parse_error = None;
+    self.parse_error_report = None;
+    self.rebuild_derived()?;
+    Ok(Some(label))
+  }
+
+  /// Saves the active buffer atomically to its attached file path.
+  pub fn save(&mut self) -> Result<PathBuf, String> {
+    let Some(path) = self.file_path.clone() else {
+      return Err("no file path attached; use Save As".to_owned());
+    };
+    self.save_as(path)
+  }
+
+  /// Saves the active buffer atomically to `path` and updates self-write suppression.
+  pub fn save_as(&mut self, path: PathBuf) -> Result<PathBuf, String> {
+    if let Some(ref err) = self.parse_error {
+      return Err(format!("fix IR syntax error before saving: {err}"));
+    }
+    atomic_write(&path, self.raw_source.as_bytes())?;
+    self.file_path = Some(path.clone());
+    self.active_sample = None;
+    self.dirty = false;
+    self.last_self_write_at = Some(Instant::now());
+    self.last_disk_source = Some(self.raw_source.clone());
+    Ok(path)
+  }
+
+  /// Reloads the attached file from disk on external modification while enforcing
+  /// **`overrides` isolation**:
+  ///
+  /// - Skips echo events caused by Studio's own `save()` within the guard window.
+  /// - If the updated disk file modified `card` while leaving `overrides` empty (the typical
+  ///   AI Agent edit workflow), preserves Studio's active `overrides` and surfaces any
+  ///   `ORPHAN_OVERRIDE` warnings without losing valid manual tweaks.
+  pub fn reload_from_disk(&mut self) -> ReloadOutcome {
+    let Some(path) = self.file_path.clone() else {
+      return ReloadOutcome::NoFileAttached;
+    };
+    let disk_raw = match std::fs::read_to_string(&path) {
+      Ok(raw) => raw,
+      Err(err) => return ReloadOutcome::Error(format!("failed to read {}: {err}", path.display())),
+    };
+
+    if let Some(last_at) = self.last_self_write_at
+      && last_at.elapsed() <= SELF_WRITE_GUARD_WINDOW
+      && self.last_disk_source.as_deref() == Some(disk_raw.as_str())
+    {
+      return ReloadOutcome::SkippedSelfWrite;
+    }
+
+    let next_format = detect_ir_format(&disk_raw);
+    let mut disk_doc = match Document::parse_with_diagnostics(&disk_raw) {
+      Ok(doc) => doc,
+      Err(report) => {
+        let msg = report
+          .diagnostics
+          .first()
+          .map(|d| d.message.clone())
+          .unwrap_or_else(|| "reload parse error".to_owned());
+        self.parse_error = Some(msg.clone());
+        self.parse_error_report = Some(report);
+        return ReloadOutcome::Error(msg);
+      }
+    };
+
+    // Overrides isolation: when external AI/editor rewrites `card` without an `overrides`
+    // block, preserve Studio's current manual `overrides` so visual tweaks survive reloads.
+    let mut preserved_overrides = false;
+    if disk_doc.overrides.is_empty() && !self.doc.overrides.is_empty() {
+      disk_doc.overrides = self.doc.overrides.clone();
+      preserved_overrides = true;
+    }
+
+    let resolved = disk_doc.resolve_overrides();
+    let orphan_warnings = resolved.warnings.len();
+
+    let effective_source = if preserved_overrides {
+      serialize_document(&disk_doc, next_format).unwrap_or(disk_raw.clone())
+    } else {
+      disk_raw.clone()
+    };
+
+    self.format = next_format;
+    self.doc = disk_doc;
+    self.raw_source = effective_source;
+    self.last_disk_source = Some(disk_raw);
+    self.dirty = preserved_overrides;
+    self.parse_error = None;
+    self.parse_error_report = None;
+    self.history.clear();
+    self.clamp_active_step();
+
+    if let Err(err) = self.rebuild_derived() {
+      return ReloadOutcome::Error(err);
+    }
+
+    ReloadOutcome::Reloaded {
+      preserved_overrides,
+      orphan_warnings,
+    }
+  }
+
+  fn step_count(&self) -> usize {
+    match &self.doc.card {
+      Card::Sequence(seq) => seq.steps.len().max(1),
+      _ => 1,
+    }
+  }
+
+  fn clamp_active_step(&mut self) {
+    let max_idx = self.step_count().saturating_sub(1);
+    if self.active_step > max_idx {
+      self.active_step = max_idx;
+    }
+  }
+
+  fn push_history_snapshot(&mut self, label: &str) {
+    self.history.push_undo(HistoryEntry {
+      label: label.to_owned(),
+      raw_source: self.raw_source.clone(),
+      doc: self.doc.clone(),
+      active_step: self.active_step,
+    });
+  }
+
+  fn rebuild_derived(&mut self) -> Result<(), String> {
+    self.lint_report = validate_document(&self.doc, &mut self.text_engine);
+    let (storyboard, compiled, preview) =
+      build_preview(&self.doc, self.active_step, None, &mut self.text_engine)?;
+    self.storyboard = storyboard;
+    self.compiled_storyboard = compiled;
+    self.preview = preview;
+    self.preview_time_ms = self
+      .storyboard
+      .as_ref()
+      .and_then(|sb| sb.steps.get(self.active_step))
+      .map_or(0, |s| s.start_ms);
+    Ok(())
+  }
+
+  fn refresh_preview_only(&mut self) -> Result<(), String> {
+    self.refresh_preview_only_at_time(None)
+  }
+
+  fn refresh_preview_only_at_time(&mut self, time_ms: Option<u64>) -> Result<(), String> {
+    if let (Some(t), Some(compiled), Some(sb)) =
+      (time_ms, &self.compiled_storyboard, &self.storyboard)
+    {
+      let svg = compiled.render_svg_at(t, TextRenderMode::BrowserClean, SvgTarget::Web);
+      let step_meta = sb.steps.get(self.active_step);
+      self.preview = PreviewSnapshot {
+        svg,
+        width: sb.canvas_width,
+        height: sb.canvas_height,
+        effective_font_size: sb.unified_font_size,
+        visible_lines: step_meta.map_or(0, |s| s.layout.metrics.visible_code_lines),
+        step_index: self.active_step,
+        step_count: sb.steps.len(),
+        step_title: step_meta.and_then(|s| s.title.clone()),
+      };
+      return Ok(());
+    }
+
+    if let Some(ref sb) = self.storyboard {
+      let svg = sb
+        .render_step_svg(
+          self.active_step,
+          TextRenderMode::BrowserClean,
+          SvgTarget::Web,
+        )
+        .map_err(|e| e.to_string())?;
+      let step_meta = sb.steps.get(self.active_step);
+      self.preview = PreviewSnapshot {
+        svg,
+        width: sb.canvas_width,
+        height: sb.canvas_height,
+        effective_font_size: sb.unified_font_size,
+        visible_lines: step_meta.map_or(0, |s| s.layout.metrics.visible_code_lines),
+        step_index: self.active_step,
+        step_count: sb.steps.len(),
+        step_title: step_meta.and_then(|s| s.title.clone()),
+      };
+      return Ok(());
+    }
+
+    let svg = render_document_step_svg(&self.doc, 0, &mut self.text_engine, SvgTarget::Web)
+      .map_err(|e| e.to_string())?;
+    let layout = codecard_core::layout::layout_document_step(
+      &self.doc,
+      0,
+      &mut self.text_engine,
+      TextRenderMode::BrowserClean,
+    )
+    .map_err(|e| e.to_string())?;
+    self.preview = PreviewSnapshot {
+      svg,
+      width: layout.canvas_width,
+      height: layout.canvas_height,
+      effective_font_size: layout.effective_font_size,
+      visible_lines: layout.metrics.visible_code_lines,
+      step_index: 0,
+      step_count: 1,
+      step_title: None,
+    };
+    Ok(())
+  }
+}
+
+fn build_preview(
+  doc: &Document,
+  step_index: usize,
+  time_ms: Option<u64>,
+  text_engine: &mut TextEngine,
+) -> Result<
+  (
+    Option<Storyboard>,
+    Option<CompiledStoryboard>,
+    PreviewSnapshot,
+  ),
+  String,
+> {
+  if matches!(doc.card, Card::Sequence(_)) {
+    let sb = build_storyboard(doc, text_engine, TextRenderMode::BrowserClean)
+      .map_err(|e| e.to_string())?;
+    let compiled = CompiledStoryboard::compile(sb.clone());
+    let clamped = step_index.min(sb.steps.len().saturating_sub(1));
+    let svg = if let Some(t) = time_ms {
+      compiled.render_svg_at(t, TextRenderMode::BrowserClean, SvgTarget::Web)
+    } else {
+      sb.render_step_svg(clamped, TextRenderMode::BrowserClean, SvgTarget::Web)
+        .map_err(|e| e.to_string())?
+    };
+    let step_meta = sb.steps.get(clamped);
+    let snap = PreviewSnapshot {
+      svg,
+      width: sb.canvas_width,
+      height: sb.canvas_height,
+      effective_font_size: sb.unified_font_size,
+      visible_lines: step_meta.map_or(0, |s| s.layout.metrics.visible_code_lines),
+      step_index: clamped,
+      step_count: sb.steps.len(),
+      step_title: step_meta.and_then(|s| s.title.clone()),
+    };
+    Ok((Some(sb), Some(compiled), snap))
+  } else {
+    let layout = codecard_core::layout::layout_document_step(
+      doc,
+      0,
+      text_engine,
+      TextRenderMode::BrowserClean,
+    )
+    .map_err(|e| e.to_string())?;
+    let svg = codecard_core::render::render_layout_svg(
+      &layout,
+      &doc.meta.title,
+      &doc.effective_alt(),
+      TextRenderMode::BrowserClean,
+      SvgTarget::Web,
+    );
+    let snap = PreviewSnapshot {
+      svg,
+      width: layout.canvas_width,
+      height: layout.canvas_height,
+      effective_font_size: layout.effective_font_size,
+      visible_lines: layout.metrics.visible_code_lines,
+      step_index: 0,
+      step_count: 1,
+      step_title: None,
+    };
+    Ok((None, None, snap))
+  }
+}
+
+fn serialize_document(doc: &Document, format: IrFormat) -> Result<String, String> {
+  match format {
+    IrFormat::Yaml => doc.to_yaml().map_err(|e| e.to_string()),
+    IrFormat::Json => doc.to_json_pretty().map_err(|e| e.to_string()),
+  }
+}
+
+fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+  let parent = path
+    .parent()
+    .ok_or_else(|| format!("target path has no parent directory: {}", path.display()))?;
+  let stem = path
+    .file_name()
+    .and_then(|s| s.to_str())
+    .unwrap_or("codecard");
+  let tmp = parent.join(format!(".{stem}.codecard-studio.tmp"));
+  std::fs::write(&tmp, bytes).map_err(|e| format!("failed to write temp file: {e}"))?;
+  std::fs::rename(&tmp, path).map_err(|e| {
+    let _ = std::fs::remove_file(&tmp);
+    format!("failed to replace {}: {e}", path.display())
+  })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn all_four_built_in_samples_load_with_zero_errors_and_pure_svg() {
+    for sample in BuiltInSample::ALL {
+      let ws = StudioWorkspace::from_sample(sample).expect("load built-in sample");
+      assert!(
+        ws.lint_report.ok,
+        "sample {:?} had errors: {:?}",
+        sample, ws.lint_report.diagnostics
+      );
+      assert!(ws.preview.svg.starts_with("<svg "));
+      assert!(!ws.preview.svg.contains("foreignObject"));
+      assert!(ws.preview.width > 100.0 && ws.preview.height > 100.0);
+    }
+  }
+
+  #[test]
+  fn hot_reload_preserves_overrides_and_reports_orphans_without_corrupting_card() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("card.codecard.yaml");
+    std::fs::write(&path, SAMPLE_PPT).expect("write initial sample");
+
+    let mut ws = StudioWorkspace::from_file(&path).expect("open from disk");
+    ws.nudge_annotation_override("snapshot_copy", 16.0, -8.0)
+      .expect("nudge annotation");
+    assert_eq!(ws.doc.overrides.annotations["snapshot_copy"].dx, 16.0);
+    assert_eq!(ws.doc.overrides.annotations["snapshot_copy"].dy, -8.0);
+
+    // Simulate external AI agent updating the card title on disk without writing `overrides`.
+    let ai_updated = SAMPLE_PPT.replace(
+      "Avoid Holding std::sync::Mutex Across .await",
+      "Release MutexGuard Before .await",
+    );
+    std::fs::write(&path, &ai_updated).expect("external write");
+
+    let outcome = ws.reload_from_disk();
+    assert_eq!(
+      outcome,
+      ReloadOutcome::Reloaded {
+        preserved_overrides: true,
+        orphan_warnings: 0,
+      }
+    );
+    assert_eq!(ws.doc.meta.title, "Release MutexGuard Before .await");
+    assert_eq!(ws.doc.overrides.annotations["snapshot_copy"].dx, 16.0);
+    assert_eq!(ws.doc.overrides.annotations["snapshot_copy"].dy, -8.0);
+
+    // Now simulate external AI renaming the annotation ID -> orphan override warning surfaced.
+    let ai_renamed = ai_updated.replace("id: \"snapshot_copy\"", "id: \"copy_val\"");
+    std::fs::write(&path, &ai_renamed).expect("external rename");
+    let outcome2 = ws.reload_from_disk();
+    assert_eq!(
+      outcome2,
+      ReloadOutcome::Reloaded {
+        preserved_overrides: true,
+        orphan_warnings: 1,
+      }
+    );
+
+    // Safe `--fix` cleanly prunes the orphan override while keeping semantic card intact.
+    let fix = ws.run_safe_fixes().expect("run safe fixes");
+    assert!(!fix.actions.is_empty());
+    assert!(!ws.doc.overrides.annotations.contains_key("snapshot_copy"));
+  }
+
+  #[test]
+  fn self_write_suppresses_immediate_reload_echo() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("echo.codecard.yaml");
+    std::fs::write(&path, SAMPLE_PPT).expect("seed");
+
+    let mut ws = StudioWorkspace::from_file(&path).expect("open");
+    ws.nudge_annotation_override("snapshot_copy", 4.0, 0.0)
+      .expect("edit");
+    ws.save().expect("save");
+    assert!(!ws.dirty);
+    assert_eq!(ws.reload_from_disk(), ReloadOutcome::SkippedSelfWrite);
+  }
+
+  #[test]
+  fn sequence_workspace_supports_step_selection_and_timeline_scrub() {
+    let mut ws =
+      StudioWorkspace::from_sample(BuiltInSample::VideoSequence).expect("load sequence sample");
+    assert_eq!(ws.preview.step_count, 3);
+    assert!(ws.total_duration_ms() >= 6_000);
+
+    ws.select_step(1).expect("select step 1");
+    assert_eq!(ws.preview.step_index, 1);
+
+    // Scrub into the middle of the Magic Move transition between step 0 and step 1.
+    let step1_start = ws.storyboard.as_ref().expect("storyboard").steps[1].start_ms;
+    ws.scrub_time_ms(step1_start + 300)
+      .expect("scrub mid-transition");
+    assert!(ws.preview.svg.starts_with("<svg "));
+    assert!(!ws.preview.svg.contains("foreignObject"));
+  }
+
+  #[test]
+  fn undo_and_redo_roundtrip_overrides_atomically() {
+    let mut ws = StudioWorkspace::from_sample(BuiltInSample::PptSingle).expect("load");
+    assert!(!ws.history.can_undo());
+    ws.nudge_annotation_override("snapshot_copy", 12.0, 6.0)
+      .expect("nudge");
+    assert!(ws.history.can_undo());
+    assert_eq!(ws.doc.overrides.annotations["snapshot_copy"].dx, 12.0);
+
+    let undone = ws.undo().expect("undo");
+    assert!(undone.is_some());
+    assert!(!ws.doc.overrides.annotations.contains_key("snapshot_copy"));
+    assert!(ws.history.can_redo());
+
+    let redone = ws.redo().expect("redo");
+    assert!(redone.is_some());
+    assert_eq!(ws.doc.overrides.annotations["snapshot_copy"].dx, 12.0);
+  }
+}

@@ -41,6 +41,18 @@ pub enum FontRole {
   Ui,
 }
 
+/// Static metadata + raw bytes for one bundled SIL OFL 1.1 font face.
+#[cfg(feature = "bundled-fonts")]
+#[derive(Debug, Clone, Copy)]
+pub struct BundledFontAsset {
+  pub family: &'static str,
+  pub weight: u16,
+  pub style: &'static str,
+  pub mime: &'static str,
+  pub format: &'static str,
+  pub bytes: &'static [u8],
+}
+
 /// Collection of raw TrueType/OpenType font bytes shared by `cosmic-text` and `usvg`.
 #[derive(Debug, Clone, Default)]
 pub struct FontBundle {
@@ -54,21 +66,82 @@ impl FontBundle {
     Self { faces: Vec::new() }
   }
 
+  /// Returns static metadata and raw bytes for all 7 bundled SIL OFL 1.1 `jb_noto` faces.
+  ///
+  /// Used by both [`FontBundle::bundled`] and Desktop Studio's `@font-face` CSS injector so
+  /// `WKWebView` previews share the exact same font binaries as `cosmic-text` and `resvg`.
+  #[cfg(feature = "bundled-fonts")]
+  #[must_use]
+  pub const fn bundled_assets() -> &'static [BundledFontAsset] {
+    &[
+      BundledFontAsset {
+        family: DEFAULT_CODE_FONT_FAMILY,
+        weight: 400,
+        style: "normal",
+        mime: "font/ttf",
+        format: "truetype",
+        bytes: include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"),
+      },
+      BundledFontAsset {
+        family: DEFAULT_CODE_FONT_FAMILY,
+        weight: 700,
+        style: "normal",
+        mime: "font/ttf",
+        format: "truetype",
+        bytes: include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf"),
+      },
+      BundledFontAsset {
+        family: DEFAULT_CODE_FONT_FAMILY,
+        weight: 400,
+        style: "italic",
+        mime: "font/ttf",
+        format: "truetype",
+        bytes: include_bytes!("../assets/fonts/JetBrainsMono-Italic.ttf"),
+      },
+      BundledFontAsset {
+        family: DEFAULT_UI_FONT_FAMILY,
+        weight: 400,
+        style: "normal",
+        mime: "font/ttf",
+        format: "truetype",
+        bytes: include_bytes!("../assets/fonts/Inter-Regular.ttf"),
+      },
+      BundledFontAsset {
+        family: DEFAULT_UI_FONT_FAMILY,
+        weight: 700,
+        style: "normal",
+        mime: "font/ttf",
+        format: "truetype",
+        bytes: include_bytes!("../assets/fonts/Inter-Bold.ttf"),
+      },
+      BundledFontAsset {
+        family: DEFAULT_CJK_FONT_FAMILY,
+        weight: 400,
+        style: "normal",
+        mime: "font/otf",
+        format: "opentype",
+        bytes: include_bytes!("../assets/fonts/NotoSansSC-Regular.otf"),
+      },
+      BundledFontAsset {
+        family: DEFAULT_CJK_FONT_FAMILY,
+        weight: 700,
+        style: "normal",
+        mime: "font/otf",
+        format: "opentype",
+        bytes: include_bytes!("../assets/fonts/NotoSansSC-Bold.otf"),
+      },
+    ]
+  }
+
   /// Creates a bundle preloaded with the 7 bundled SIL OFL 1.1 `jb_noto` fonts (`5.33 MiB`).
   #[cfg(feature = "bundled-fonts")]
   #[must_use]
   pub fn bundled() -> Self {
-    let raw: &[&[u8]] = &[
-      include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"),
-      include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf"),
-      include_bytes!("../assets/fonts/JetBrainsMono-Italic.ttf"),
-      include_bytes!("../assets/fonts/Inter-Regular.ttf"),
-      include_bytes!("../assets/fonts/Inter-Bold.ttf"),
-      include_bytes!("../assets/fonts/NotoSansSC-Regular.otf"),
-      include_bytes!("../assets/fonts/NotoSansSC-Bold.otf"),
-    ];
     Self {
-      faces: raw.iter().map(|bytes| Arc::new(bytes.to_vec())).collect(),
+      faces: Self::bundled_assets()
+        .iter()
+        .map(|asset| Arc::new(asset.bytes.to_vec()))
+        .collect(),
     }
   }
 

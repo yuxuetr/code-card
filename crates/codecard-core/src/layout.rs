@@ -1685,10 +1685,14 @@ fn layout_pane(
       };
       let ov = lookup_focus_override(overrides, input.scope_prefix.as_deref(), item);
       let (dx, dy) = ov.map_or((0.0, 0.0), |o| (o.dx, o.dy));
-      let key = item
+      let base_key = item
         .badge
         .clone()
         .unwrap_or_else(|| format!("item:{}", item.item_idx));
+      let key = match input.scope_prefix.as_deref() {
+        Some(prefix) => format!("{prefix}:{base_key}"),
+        None => base_key,
+      };
       let callout = build_inline_callout(
         key,
         false,
