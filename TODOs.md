@@ -50,6 +50,6 @@
 
 ## Stage 4: 真实源码提取、PDF 原位叠图与开源分发 (v0.4+)
 
-- [ ] **S4.1**: 实现真实源码切片与 Git Diff 自动转卡片 (`codecard from-file` / `--git <range>`) — 直接从仓库源码或 Git Commit 确定性提取 `single`/`diff`/`sequence` IR，杜绝 AI 手抄误差
+- [x] **S4.1** *(DONE)*: 实现真实源码切片与 Git Diff 自动转卡片 (`codecard from-file` / `--git <range>`) — 直接从仓库源码或 Git Commit 确定性提取 `single`/`diff`/`sequence` IR，杜绝 AI 手抄误差（落地 `codecard-cli/src/from_file.rs` 支持文件行区间切片+公共缩进自动剥离+真实 `line_start` 保留+多组 `--focus`、`--git <range|STAGED|WORKTREE|sha>` 统一词级 Diff 卡、`--git <range> --sequence` 多提交 Magic Move 演进分镜及 30+ 文件扩展名语言自动识别；扩展 stdio MCP 为 8 项工具新增 `codecard_from_file` 并更新 `skills/codecard/SKILL.md`；端到端实测真实临时 Git 仓 3 次提交提取 `Diff` 与 3 步 `Sequence` 并全部通过严格质检；103/103 Rust 单测 + 7/7 JS 测试、`clippy -D warnings` 与双 `wasm32` 全绿）
 - [ ] **S4.2**: 实现已有 PDF 指定页码与留白坐标矢量叠加 — 探索纯 Rust PDF 叠图方案，支持将矢量代码卡片无损贴入已有 PDF 留白区
 - [ ] **S4.3**: 落地多平台 CI/Release 自动化分发流水线与开源首发材料 — 覆盖 macOS/Linux/Windows CLI、Desktop 安装包、Homebrew / `cargo-binstall` / `install.sh`、`SHA256SUMS` 与 PPT/PDF/视频展示集

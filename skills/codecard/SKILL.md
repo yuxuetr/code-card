@@ -91,6 +91,23 @@ codecard render card.codecard.yaml --format svg,png,pdf,pptx --scale 2.0 -o ./ou
 
 When using MCP, pass **`include_png_preview: true`** to `codecard_render` (with local `path` instead of pasting huge inline strings) to inspect the actual rendered PNG image visually and confirm typography, contrast, and focus hierarchy before handing off to the user.
 
+## 2.5 Zero-Transcription Source & Git Extraction (`from-file`)
+
+Whenever the target code already exists in a local file or Git commit, **never retype code from memory** — extract exact slices, Git diffs, or multi-commit histories directly into IR:
+
+```bash
+# Single line-sliced card with semantic focus (preserves real line numbers & strips common indent)
+codecard from-file src/worker.rs --lines 18..=28 --focus "guard.snapshot()" --preset ppt-16x9 -o card.codecard.yaml
+
+# Real Git diff card (HEAD~1..HEAD, STAGED, WORKTREE, or single commit SHA)
+codecard from-file src/auth.rs --git HEAD~1..HEAD -o diff.codecard.yaml
+
+# Multi-commit Git history -> Magic Move sequence (video + progressive PPTX)
+codecard from-file src/auth.rs --git HEAD~3..HEAD --sequence --preset video-16x9 -o evolution.codecard.yaml
+```
+
+*(MCP: call `codecard_from_file` with `file`, optional `lines` / `git` / `sequence` / `focus`.)*
+
 ## 3. Existing `.pptx` Template In-Place Injection Workflow
 
 When the user already has a presentation deck (`deck.pptx`) with placeholder boxes containing `{{code:<slug>}}` text or alt-text `descr="codecard:<slug>"`:

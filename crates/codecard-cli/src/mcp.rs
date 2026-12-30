@@ -1,8 +1,9 @@
 //! Minimal zero-dependency stdio JSON-RPC 2.0 MCP Server (`codecard mcp`).
 //!
-//! Reuses a single long-lived [`TextEngine`] across tool calls and exposes 7 tools:
+//! Reuses a single long-lived [`TextEngine`] across tool calls and exposes 8 tools:
 //! - `codecard_schema`: IR v0.1 JSON Schema + presets/themes/modes summary
 //! - `codecard_init`: generate a 0-lint starter `.codecard.yaml` / `.codecard.json`
+//! - `codecard_from_file`: deterministically extract a real source file slice, Git diff, or Git history sequence into IR
 //! - `codecard_validate`: parse + run all 13 deterministic lint gates (supports `path`, `srt_path`, `tts_json_path`, `fix`, `strict`)
 //! - `codecard_render`: render SVG / PNG / PDF / PPTX + optional `include_png_preview: true` multimodal image
 //! - `codecard_format`: canonicalize YAML/JSON formatting and optionally prune orphan overrides
@@ -35,6 +36,7 @@ use codecard_core::{IR_VERSION, IrFormat, detect_ir_format};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::from_file::{ExtractOptions, extract_document};
 use crate::load_and_bind_external_timeline;
 use crate::templates::{StarterKind, starter_content};
 use crate::video::{OverlayPosition, VideoFormat, composite_overlay, render_video_source};
@@ -330,6 +332,26 @@ fn tool_definitions() -> Value {
         },
         "required": ["out_path"]
       }
+    },
+    {
+      "name": "codecard_from_file",
+      "description": "Deterministically extracts a real source file line slice (`single`), Git diff (`diff`), or Git commit history (`sequence`) directly into CodeCard IR v0.1 to eliminate manual code transcription errors.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file": { "type": "string", "description": "Local source file path." },
+          "lines": { "type": "string", "description": "Optional 1-based inclusive line slice (e.g. `18..=28`)." },
+          "git": { "type": "string", "description": "Optional Git ref/range (`HEAD~1..HEAD`, `STAGED`, `WORKTREE`)." },
+          "sequence": { "type": "boolean", "description": "When true with `git`, emit a multi-step `sequence` across commits." },
+          "max_steps": { "type": "integer", "description": "Max commits for `sequence` extraction (default 6)." },
+          "focus": { "type": "array", "items": { "type": "string" }, "description": "Optional substrings to highlight as focus items." },
+          "preset": { "type": "string", "description": "Optional canvas preset (`ppt-16x9`, `video-16x9`, `a4-print`, ...)." },
+          "theme": { "type": "string", "description": "Optional theme preset (`tokyo-night`, `academic-print`, ...)." },
+          "format": { "type": "string", "enum": ["yaml", "json"], "description": "Output IR format (default `yaml`)." },
+          "out_path": { "type": "string", "description": "Optional output file path to write the extracted IR." }
+        },
+        "required": ["file"]
+      }
     }
   ])
 }
@@ -338,6 +360,7 @@ fn handle_tool_call(engine: &mut TextEngine, name: &str, args: &Value) -> Value 
   match name {
     "codecard_schema" => tool_schema(args),
     "codecard_init" => tool_init(args),
+    "codecard_from_file" => tool_from_file(args),
     "codecard_validate" => tool_validate(engine, args),
     "codecard_render" => tool_render(engine, args),
     "codecard_format" => tool_format(args),
@@ -422,6 +445,99 @@ fn tool_init(args: &Value) -> Value {
   }
 
   tool_ok(json!({ "ok": true, "source": content }))
+}
+
+fn tool_from_file(args: &Value) -> Value {
+  let Some(file_str) = args.get("file").and_then(Value::as_str) else {
+    return tool_err("missing required argument `file`");
+  };
+  let focus: Vec<String> = args
+    .get("focus")
+    .and_then(Value::as_array)
+    .map(|arr| {
+      arr
+        .iter()
+        .filter_map(Value::as_str)
+        .map(ToOwned::to_owned)
+        .collect()
+    })
+    .unwrap_or_default();
+  let opts = ExtractOptions {
+    file: PathBuf::from(file_str),
+    lines: args
+      .get("lines")
+      .and_then(Value::as_str)
+      .map(ToOwned::to_owned),
+    git: args
+      .get("git")
+      .and_then(Value::as_str)
+      .map(ToOwned::to_owned),
+    sequence: args
+      .get("sequence")
+      .and_then(Value::as_bool)
+      .unwrap_or(false),
+    max_steps: args
+      .get("max_steps")
+      .and_then(Value::as_u64)
+      .map_or(6, |n| (n as usize).clamp(1, 20)),
+    focus,
+    focus_mode: codecard_core::ir::FocusMode::Spotlight,
+    lang: args
+      .get("lang")
+      .and_then(Value::as_str)
+      .map(ToOwned::to_owned),
+    slug: args
+      .get("slug")
+      .and_then(Value::as_str)
+      .map(ToOwned::to_owned),
+    title: args
+      .get("title")
+      .and_then(Value::as_str)
+      .map(ToOwned::to_owned),
+    preset: args
+      .get("preset")
+      .and_then(Value::as_str)
+      .and_then(parse_canvas_preset),
+    theme: args
+      .get("theme")
+      .and_then(Value::as_str)
+      .and_then(parse_theme_preset),
+    dedent: true,
+  };
+  let doc = match extract_document(&opts) {
+    Ok(d) => d,
+    Err(e) => return tool_err(e),
+  };
+  let fmt = match args.get("format").and_then(Value::as_str).unwrap_or("yaml") {
+    "json" => IrFormat::Json,
+    _ => IrFormat::Yaml,
+  };
+  let serialized = match fmt {
+    IrFormat::Yaml => doc.to_yaml(),
+    IrFormat::Json => doc.to_json_pretty(),
+  };
+  let content = match serialized {
+    Ok(c) => c,
+    Err(e) => return tool_err(e.to_string()),
+  };
+  if let Some(out_path) = args.get("out_path").and_then(Value::as_str) {
+    if let Err(e) = write_file_creating_parents(&PathBuf::from(out_path), content.as_bytes()) {
+      return tool_err(e);
+    }
+    return tool_ok(json!({
+      "ok": true,
+      "kind": doc.card.kind_str(),
+      "slug": doc.meta.slug,
+      "written": out_path,
+      "source": content
+    }));
+  }
+  tool_ok(json!({
+    "ok": true,
+    "kind": doc.card.kind_str(),
+    "slug": doc.meta.slug,
+    "source": content
+  }))
 }
 
 fn tool_validate(engine: &mut TextEngine, args: &Value) -> Value {
@@ -1089,7 +1205,7 @@ mod tests {
     assert_eq!(lines[0]["result"]["serverInfo"]["name"], "codecard");
     assert_eq!(
       lines[1]["result"]["tools"].as_array().expect("tools").len(),
-      7
+      8
     );
 
     // Extract starter YAML and invoke codecard_render with include_png_preview: true!

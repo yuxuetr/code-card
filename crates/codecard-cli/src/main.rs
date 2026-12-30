@@ -1,5 +1,6 @@
 //! Single-binary `codecard` CLI and stdio MCP Server entrypoint.
 
+mod from_file;
 mod markdown;
 mod mcp;
 mod templates;
@@ -30,6 +31,7 @@ use codecard_core::text::{FontBundle, TextEngine, TextRenderMode};
 use codecard_core::{IrFormat, detect_ir_format};
 use serde_json::json;
 
+use crate::from_file::{FromFileArgs, run_from_file};
 use crate::markdown::{MdArgs, run_md};
 use crate::mcp::{parse_canvas_preset, parse_theme_preset, write_file_creating_parents};
 use crate::templates::{StarterKind, starter_content};
@@ -113,6 +115,8 @@ enum Command {
     #[arg(short, long)]
     output: Option<PathBuf>,
   },
+  /// Extracts a real source file slice, Git diff, or Git commit history directly into IR.
+  FromFile(FromFileArgs),
   /// Parses and runs all 13 deterministic readability and visual quality gates.
   Validate {
     /// Input `.codecard.yaml` / `.codecard.json` file (or `-` for stdin).
@@ -330,6 +334,7 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
         Ok(Some(content))
       }
     }
+    Command::FromFile(args) => run_from_file(args),
     Command::Validate {
       input,
       srt,
