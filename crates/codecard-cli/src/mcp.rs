@@ -25,7 +25,7 @@ use codecard_core::export::pptx::{
   export_document_pptx, export_pptx_slides, inject_pptx_placeholders, render_document_slides,
   render_document_step_payload, scan_pptx_placeholders,
 };
-use codecard_core::ir::{CanvasPreset, Document, ThemePreset};
+use codecard_core::ir::{BackdropPreset, CanvasPreset, Document, ThemePreset};
 use codecard_core::lint::{fix_document, validate_document};
 use codecard_core::render::export::render_svg_to_pixmap_with_fontdb;
 use codecard_core::render::{
@@ -398,10 +398,12 @@ fn tool_schema(args: &Value) -> Value {
     None
   };
   let theme_ids: Vec<&'static str> = ThemePreset::ALL.iter().map(|p| p.id()).collect();
+  let backdrop_ids: Vec<&'static str> = BackdropPreset::ALL.iter().map(|p| p.id()).collect();
   tool_ok(json!({
     "ir_version": IR_VERSION,
     "presets": ["auto", "ppt-16x9", "ppt-half", "video-16x9", "video-9x16", "square", "a4-print"],
     "themes": theme_ids,
+    "backdrops": backdrop_ids,
     "focus_modes": ["spotlight", "band", "box", "popout"],
     "card_kinds": ["single", "split", "diff", "sequence"],
     "schema": schema_val

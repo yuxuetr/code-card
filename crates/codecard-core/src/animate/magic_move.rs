@@ -11,8 +11,8 @@ use crate::highlight::FontStyle;
 use crate::ir::{ShadowStyle, TransitionKind};
 use crate::layout::{CardLayout, CodeRowLayout, PaneLayout, PaneRow, Rect};
 use crate::render::{
-  SvgTarget, emit_chrome, emit_layered_shadow, emit_terminal, emit_text_runs, escape_xml,
-  lerp_color,
+  SvgTarget, emit_backdrop_defs, emit_canvas_background, emit_chrome, emit_layered_shadow,
+  emit_terminal, emit_text_runs, escape_xml, lerp_color,
 };
 use crate::text::{ShapedRun, TextRenderMode};
 use crate::theme::Color;
@@ -631,8 +631,13 @@ pub fn render_magic_move_svg_with_effects(
     r##"    <clipPath id="card-clip"><rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="{radius:.1}" ry="{radius:.1}"/></clipPath>"##,
     card.x, card.y, card.w, card.h
   );
+  emit_backdrop_defs(&mut svg, to_layout.backdrop.as_ref());
   if effective_shadow == ShadowStyle::Blur {
-    let blur_op = if theme.is_light { 0.14 } else { 0.42 };
+    let blur_op = if theme.is_light && to_layout.backdrop.is_none() {
+      0.14
+    } else {
+      0.42
+    };
     let _ = writeln!(
       svg,
       r##"    <filter id="card-shadow" x="-15%" y="-15%" width="130%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="{}" flood-opacity="{blur_op:.2}"/></filter>"##,
@@ -641,13 +646,14 @@ pub fn render_magic_move_svg_with_effects(
   }
   svg.push_str("  </defs>\n");
 
-  if !to_layout.transparent {
-    let _ = writeln!(
-      svg,
-      r##"  <rect x="0" y="0" width="{w:.1}" height="{h:.1}" fill="{}"/>"##,
-      theme.canvas_bg.to_hex()
-    );
-  }
+  emit_canvas_background(
+    &mut svg,
+    w,
+    h,
+    to_layout.transparent,
+    to_layout.backdrop.as_ref(),
+    theme,
+  );
 
   let has_cam = !camera.is_identity();
   if has_cam {
@@ -678,7 +684,7 @@ pub fn render_magic_move_svg_with_effects(
   }
 
   if effective_shadow == ShadowStyle::Layered {
-    emit_layered_shadow(&mut svg, card, radius, theme);
+    emit_layered_shadow(&mut svg, card, radius, theme, to_layout.backdrop.is_some());
   }
 
   let filter_attr = if effective_shadow == ShadowStyle::Blur {

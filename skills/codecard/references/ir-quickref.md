@@ -19,6 +19,7 @@ canvas:
   height: null              # optional u32 (180..=7680)
   padding: 32               # optional u32 (0..=256)
   transparent: true         # optional bool (default true; false for opaque PDF/print canvas)
+  backdrop: null            # optional pure-vector gradient wallpaper: "sunset"|"ocean"|"aurora"|"midnight"|"peach"|"slate"|"mint"|"lavender"|"hyper"|"ember" OR { angle: 135, radius?: 16, stops: [{ color: "#0ea5e9", offset?: 0 }, { color: "#6366f1", offset?: 100 }] }
   font_size: null           # optional f32 (10.0..=72.0); omit for adaptive readability sizing
   min_font_size: null       # optional f32 (10.0..=48.0); defaults per preset
   wrap: "auto"              # none | auto | hard

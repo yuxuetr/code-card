@@ -120,8 +120,20 @@ pub fn validate_document(doc: &Document, text_engine: &mut TextEngine) -> Valida
     ));
   }
 
-  // 7. Theme resolution + layout-driven checks (anchors, overflow, font floor,
+  // 7. Theme & backdrop resolution + layout-driven checks (anchors, overflow, font floor,
   //    density, missing glyphs, annotation collisions, WCAG-AA contrast).
+  if let Some(ref backdrop) = doc.canvas.backdrop
+    && let Err(err) = crate::theme::ResolvedBackdrop::resolve(backdrop)
+  {
+    diagnostics.push(Diagnostic::error(
+      DiagnosticCode::IrSchemaError,
+      Some("canvas.backdrop"),
+      err.to_string(),
+      Some("Use a built-in backdrop preset (`sunset`, `ocean`, `aurora`, ...) or 2..=8 `#RRGGBB` stops with monotonic 0..=100 offsets."),
+    ));
+    return ValidationReport::from_diagnostics(diagnostics);
+  }
+
   let resolved_theme = match ResolvedTheme::resolve(&doc.theme) {
     Ok(t) => t,
     Err(err) => {
@@ -1433,6 +1445,37 @@ card:
     );
 
     doc.theme.font_family = Some("JetBrains Mono".to_string());
+    assert!(validate_document(&doc, &mut engine).is_strict_ok());
+  }
+
+  // Gate 15 (Red -> Green): Invalid custom gradient backdrop rejected cleanly
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn gate_invalid_backdrop_red_then_green() {
+    use crate::ir::{Backdrop, BackdropPreset, GradientStop, LinearGradientBackdrop};
+
+    let mut engine = TextEngine::with_default_fonts();
+    let mut doc = Document::parse(FIXTURE_PPT).expect("parse");
+    doc.canvas.backdrop = Some(Backdrop::Linear(LinearGradientBackdrop {
+      angle: 135.0,
+      stops: vec![GradientStop {
+        color: "#ff0000".to_string(),
+        offset: Some(0.0),
+      }],
+      radius: None,
+    }));
+    let r_red = validate_document(&doc, &mut engine);
+    assert!(
+      r_red
+        .diagnostics
+        .iter()
+        .any(|d| d.code == DiagnosticCode::IrSchemaError
+          && d.path.as_deref() == Some("canvas.backdrop")),
+      "expected IR_SCHEMA_ERROR for 1-stop gradient, got: {:?}",
+      r_red.diagnostics
+    );
+
+    doc.canvas.backdrop = Some(Backdrop::Preset(BackdropPreset::Aurora));
     assert!(validate_document(&doc, &mut engine).is_strict_ok());
   }
 }

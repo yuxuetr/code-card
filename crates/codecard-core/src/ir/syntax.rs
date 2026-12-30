@@ -146,6 +146,13 @@ fn build_suggestion(message: &str) -> Option<String> {
     );
   }
 
+  if message.contains("untagged enum Backdrop") {
+    return Some(
+      "Use a built-in backdrop preset (`\"sunset\"`, `\"ocean\"`, `\"aurora\"`, `\"midnight\"`, `\"peach\"`, `\"slate\"`, `\"mint\"`, `\"lavender\"`, `\"hyper\"`, `\"ember\"`) or a custom linear gradient `{ angle: 135, stops: [{ color: \"#0ea5e9\" }, { color: \"#6366f1\" }] }`."
+        .to_string(),
+    );
+  }
+
   Some("Check YAML/JSON syntax and verify fields against `codecard schema`.".to_string())
 }
 
@@ -351,4 +358,7 @@ const AI_SYNONYM_MAP: &[(&str, &[&str])] = &[
   ("frames", &["steps"]),
   ("slides", &["steps"]),
   ("window", &["chrome"]),
+  ("background", &["backdrop", "transparent"]),
+  ("wallpaper", &["backdrop"]),
+  ("gradient", &["backdrop"]),
 ];

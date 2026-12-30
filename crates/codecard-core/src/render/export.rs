@@ -306,6 +306,69 @@ mod tests {
     );
   }
 
+  #[cfg(all(feature = "bundled-fonts", feature = "export-pdf"))]
+  #[test]
+  fn gradient_backdrop_renders_opaque_png_and_zero_raster_vector_pdf() {
+    use crate::ir::{Backdrop, BackdropPreset, GradientStop, LinearGradientBackdrop, ThemePreset};
+
+    let mut engine = TextEngine::with_default_fonts();
+    let mut doc = Document::parse(FIXTURE_PPT).expect("parse");
+    doc.canvas.transparent = true;
+    doc.canvas.backdrop = Some(Backdrop::Preset(BackdropPreset::Sunset));
+
+    let svg = render_document_svg(&doc, &mut engine, SvgTarget::Web).expect("web svg");
+    assert!(svg.contains("<linearGradient id=\"canvas-backdrop-grad\""));
+    assert!(svg.contains("fill=\"url(#canvas-backdrop-grad)\""));
+
+    // Corner pixel of rasterized PNG must be opaque (alpha == 255) matching sunset start (#f97316).
+    let raster_svg = render_document_svg(&doc, &mut engine, SvgTarget::Raster).expect("raster svg");
+    let pix = render_svg_to_pixmap(&raster_svg, engine.bundle(), 1.0).expect("pixmap");
+    let corner_alpha = pix.rgba_premultiplied[3];
+    assert_eq!(corner_alpha, 255, "backdrop corner must be fully opaque");
+    assert!(
+      pix.rgba_premultiplied[0] > 200,
+      "sunset top-left corner should have strong orange red channel, got {:?}",
+      &pix.rgba_premultiplied[0..4]
+    );
+
+    // Pure-vector PDF must contain 0 /Subtype /Image raster XObjects even with linearGradient!
+    let pdf = render_document_pdf(&doc, &mut engine).expect("backdrop pdf");
+    assert!(pdf.starts_with(b"%PDF-"));
+    let has_raster = pdf
+      .windows(b"/Subtype /Image".len())
+      .any(|w| w == b"/Subtype /Image");
+    assert!(
+      !has_raster,
+      "gradient backdrop PDF must contain 0 raster /Subtype /Image XObjects"
+    );
+
+    // Also verify a custom 3-stop linear gradient on a light theme.
+    doc.theme.preset = ThemePreset::CatppuccinLatte;
+    doc.canvas.backdrop = Some(Backdrop::Linear(LinearGradientBackdrop {
+      angle: 120.0,
+      stops: vec![
+        GradientStop {
+          color: "#a78bfa".to_string(),
+          offset: Some(0.0),
+        },
+        GradientStop {
+          color: "#38bdf8".to_string(),
+          offset: Some(50.0),
+        },
+        GradientStop {
+          color: "#34d399".to_string(),
+          offset: Some(100.0),
+        },
+      ],
+      radius: Some(24.0),
+    }));
+    let custom_pdf = render_document_pdf(&doc, &mut engine).expect("custom backdrop pdf");
+    let custom_has_raster = custom_pdf
+      .windows(b"/Subtype /Image".len())
+      .any(|w| w == b"/Subtype /Image");
+    assert!(!custom_has_raster, "custom gradient PDF must stay 0 raster");
+  }
+
   #[test]
   fn unpremultiply_rgba_restores_straight_channels_cleanly() {
     let mut px = [128u8, 64, 32, 128, 0, 0, 0, 0, 200, 100, 50, 255];

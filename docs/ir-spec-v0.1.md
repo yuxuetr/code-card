@@ -37,6 +37,7 @@ canvas:                        # 可选，省略时按 auto 紧凑布局
   height: null                 # 可选 u32（180..=7680），显式覆盖 preset 逻辑高
   padding: 32                  # 可选 u32（0..=256），画布外留白（默认 32px）
   transparent: true            # 可选 bool，默认 true（PPT/视频叠加透明底；false 时填充主题画布底色）
+  backdrop: null               # 可选外围纯矢量渐变壁纸：内置名("sunset"|"ocean"|"aurora"|"midnight"|"peach"|"slate"|"mint"|"lavender"|"hyper"|"ember") 或 { angle, stops[], radius? }；设置后优先于 transparent 并强制内嵌标题保证对比度
   font_size: null              # 可选 f32（10.0..=72.0），省略时由布局器按 preset 自适应计算
   min_font_size: 16.0          # 可选 f32（10.0..=48.0），可读性硬底线；低于此值触发 FONT_BELOW_MIN
   wrap: "auto"                 # none | auto | hard，长行处理策略（默认 auto）
@@ -95,7 +96,9 @@ overrides: {}                  # 可选，人工/Studio 微调层（见第 6 节
 | `gruvbox-light` | Light | 复古象牙黄配浓郁大地对比色 | `0.60` |
 | `vitesse-light` | Light | 极简白纸配克制青绿与橄榄色 | `0.58` |
 
-> **PDF 阴影降级铁律**（见 Spike 01）：当 `theme.shadow == "blur"` 时，仅在 SVG/PNG 目标输出 `<feDropShadow>`；矢量 PDF 导出目标**强制自动降级**为 `layered` 纯矢量多层软影，确保 `svg2pdf` 产出 **0 个光栅 `/Subtype /Image` XObject**。
+> **PDF 阴影与渐变洁净铁律**（见 Spike 01）：当 `theme.shadow == "blur"` 时，仅在 SVG/PNG 目标输出 `<feDropShadow>`；矢量 PDF 导出目标**强制自动降级**为 `layered` 纯矢量多层软影，`canvas.backdrop` 严格使用标准纯矢量 `<linearGradient>`（映射为 PDF Type 2 Axial Shading），确保 `svg2pdf` 产出 **0 个光栅 `/Subtype /Image` XObject**。
+>
+> **`transparent` 与 `backdrop` 协同语义**：未设置 `canvas.backdrop` 时按 `transparent` 决定透明底（`true`）或主题实色底（`false`）；设置 `canvas.backdrop` 后即使用纯矢量渐变壁纸填充外围画布，卡片标题自动内嵌于卡片表面且底部 `caption` 自动计算高对比度墨色，确保社交卡片、封面图、PPT 与 PDF 均保持 WCAG-AA 可读性。清空 `backdrop` 即可恢复透明叠层。
 
 ### 2.3 语义色板 (`Tone`)
 

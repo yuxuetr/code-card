@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::Serialize;
 use thiserror::Error;
 
-use crate::ir::{ThemeConfig, ThemePreset, Tone};
+use crate::ir::{Backdrop, BackdropPreset, ThemeConfig, ThemePreset, Tone};
 
 /// Polarity category for grouping built-in themes in CLI listings and Studio pickers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -179,6 +179,291 @@ impl Color {
   pub fn lerp(self, other: Self, t: f32) -> Self {
     other.blend_over(self, t)
   }
+}
+
+/// Errors produced when validating or resolving a `canvas.backdrop` linear gradient.
+#[derive(Debug, Error, PartialEq)]
+pub enum BackdropError {
+  #[error("gradient backdrop angle must be a finite number")]
+  InvalidAngle,
+  #[error("gradient backdrop requires between 2 and 8 color stops (found {count})")]
+  InvalidStopCount { count: usize },
+  #[error("invalid hex color '{value}' in backdrop stop #{index}; expected '#RRGGBB'")]
+  InvalidStopColor { index: usize, value: String },
+  #[error("backdrop stop #{index} offset ({offset}) must be within 0.0..=100.0")]
+  InvalidStopOffset { index: usize, offset: f32 },
+  #[error("backdrop stop #{index} offset ({offset}) must be >= previous stop offset ({prev})")]
+  NonMonotonicOffset {
+    index: usize,
+    offset: f32,
+    prev: f32,
+  },
+  #[error("backdrop corner radius ({radius}) must be finite and within 0.0..=96.0")]
+  InvalidRadius { radius: f32 },
+}
+
+/// One resolved linear-gradient stop ready for SVG `<linearGradient>` / CSS emission.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ResolvedGradientStop {
+  pub color: Color,
+  pub offset_pct: f32,
+}
+
+/// Resolved pure-vector linear gradient wallpaper (`canvas.backdrop`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedBackdrop {
+  pub preset: Option<BackdropPreset>,
+  pub angle_deg: f32,
+  pub stops: Vec<ResolvedGradientStop>,
+  pub radius: f32,
+}
+
+impl ResolvedBackdrop {
+  /// Returns the curated multi-stop linear gradient for a built-in [`BackdropPreset`].
+  #[must_use]
+  pub fn from_preset(preset: BackdropPreset) -> Self {
+    let (angle_deg, stops): (f32, &[(Color, f32)]) = match preset {
+      BackdropPreset::Sunset => (
+        135.0,
+        &[
+          (Color::rgb(0xf9, 0x73, 0x16), 0.0),
+          (Color::rgb(0xec, 0x48, 0x99), 52.0),
+          (Color::rgb(0x7c, 0x3a, 0xed), 100.0),
+        ],
+      ),
+      BackdropPreset::Ocean => (
+        135.0,
+        &[
+          (Color::rgb(0x0e, 0xa5, 0xe9), 0.0),
+          (Color::rgb(0x25, 0x63, 0xeb), 52.0),
+          (Color::rgb(0x1e, 0x1b, 0x4b), 100.0),
+        ],
+      ),
+      BackdropPreset::Aurora => (
+        135.0,
+        &[
+          (Color::rgb(0x10, 0xb9, 0x81), 0.0),
+          (Color::rgb(0x06, 0xb6, 0xd4), 48.0),
+          (Color::rgb(0x63, 0x66, 0xf1), 100.0),
+        ],
+      ),
+      BackdropPreset::Midnight => (
+        135.0,
+        &[
+          (Color::rgb(0x0f, 0x17, 0x2a), 0.0),
+          (Color::rgb(0x1e, 0x1b, 0x4b), 55.0),
+          (Color::rgb(0x31, 0x2e, 0x81), 100.0),
+        ],
+      ),
+      BackdropPreset::Peach => (
+        135.0,
+        &[
+          (Color::rgb(0xfb, 0x92, 0x3c), 0.0),
+          (Color::rgb(0xf4, 0x72, 0xb6), 55.0),
+          (Color::rgb(0xfd, 0xa4, 0xaf), 100.0),
+        ],
+      ),
+      BackdropPreset::Slate => (
+        135.0,
+        &[
+          (Color::rgb(0x33, 0x41, 0x55), 0.0),
+          (Color::rgb(0x1e, 0x29, 0x3b), 55.0),
+          (Color::rgb(0x0f, 0x17, 0x2a), 100.0),
+        ],
+      ),
+      BackdropPreset::Mint => (
+        135.0,
+        &[
+          (Color::rgb(0x34, 0xd3, 0x99), 0.0),
+          (Color::rgb(0x2d, 0xd4, 0xbf), 50.0),
+          (Color::rgb(0x38, 0xbd, 0xf8), 100.0),
+        ],
+      ),
+      BackdropPreset::Lavender => (
+        135.0,
+        &[
+          (Color::rgb(0xa7, 0x8b, 0xfa), 0.0),
+          (Color::rgb(0x81, 0x8c, 0xf8), 50.0),
+          (Color::rgb(0xc0, 0x84, 0xfc), 100.0),
+        ],
+      ),
+      BackdropPreset::Hyper => (
+        135.0,
+        &[
+          (Color::rgb(0xec, 0x48, 0x99), 0.0),
+          (Color::rgb(0xef, 0x44, 0x44), 50.0),
+          (Color::rgb(0xf5, 0x9e, 0x0b), 100.0),
+        ],
+      ),
+      BackdropPreset::Ember => (
+        135.0,
+        &[
+          (Color::rgb(0x45, 0x1a, 0x03), 0.0),
+          (Color::rgb(0x9a, 0x34, 0x12), 52.0),
+          (Color::rgb(0xea, 0x58, 0x0c), 100.0),
+        ],
+      ),
+    };
+    Self {
+      preset: Some(preset),
+      angle_deg,
+      stops: stops
+        .iter()
+        .map(|&(color, offset_pct)| ResolvedGradientStop { color, offset_pct })
+        .collect(),
+      radius: 0.0,
+    }
+  }
+
+  /// Validates and resolves either a built-in preset or custom linear gradient [`Backdrop`].
+  pub fn resolve(backdrop: &Backdrop) -> Result<Self, BackdropError> {
+    match backdrop {
+      Backdrop::Preset(preset) => Ok(Self::from_preset(*preset)),
+      Backdrop::Linear(custom) => {
+        if !custom.angle.is_finite() {
+          return Err(BackdropError::InvalidAngle);
+        }
+        let count = custom.stops.len();
+        if !(2..=8).contains(&count) {
+          return Err(BackdropError::InvalidStopCount { count });
+        }
+        let radius = custom.radius.unwrap_or(0.0);
+        if !radius.is_finite() || !(0.0..=96.0).contains(&radius) {
+          return Err(BackdropError::InvalidRadius { radius });
+        }
+
+        let mut stops = Vec::with_capacity(count);
+        let mut prev_offset: Option<f32> = None;
+        let denom = (count - 1) as f32;
+        for (idx, stop) in custom.stops.iter().enumerate() {
+          let color =
+            Color::from_hex(&stop.color).ok_or_else(|| BackdropError::InvalidStopColor {
+              index: idx + 1,
+              value: stop.color.clone(),
+            })?;
+          let offset_pct = match stop.offset {
+            Some(off) => {
+              if !off.is_finite() || !(0.0..=100.0).contains(&off) {
+                return Err(BackdropError::InvalidStopOffset {
+                  index: idx + 1,
+                  offset: off,
+                });
+              }
+              off
+            }
+            None => (idx as f32 / denom) * 100.0,
+          };
+          if let Some(prev) = prev_offset
+            && offset_pct < prev
+          {
+            return Err(BackdropError::NonMonotonicOffset {
+              index: idx + 1,
+              offset: offset_pct,
+              prev,
+            });
+          }
+          prev_offset = Some(offset_pct);
+          stops.push(ResolvedGradientStop { color, offset_pct });
+        }
+
+        Ok(Self {
+          preset: None,
+          angle_deg: custom.angle.rem_euclid(360.0),
+          stops,
+          radius,
+        })
+      }
+    }
+  }
+
+  /// Converts CSS gradient angle (degrees) into SVG `<linearGradient>` `(x1, y1, x2, y2)`
+  /// percentages in `0.0..=100.0`.
+  #[must_use]
+  pub fn svg_endpoints(&self) -> (f32, f32, f32, f32) {
+    let rad = self.angle_deg.to_radians();
+    let dx = rad.sin();
+    let dy = -rad.cos();
+    let max_comp = dx.abs().max(dy.abs()).max(1e-6);
+    let half = 0.5 / max_comp;
+    let x1 = ((0.5 - dx * half) * 100.0).clamp(0.0, 100.0);
+    let y1 = ((0.5 - dy * half) * 100.0).clamp(0.0, 100.0);
+    let x2 = ((0.5 + dx * half) * 100.0).clamp(0.0, 100.0);
+    let y2 = ((0.5 + dy * half) * 100.0).clamp(0.0, 100.0);
+    (x1, y1, x2, y2)
+  }
+
+  /// Formats this backdrop as a standard CSS `linear-gradient(...)` string for UI swatch previews.
+  #[must_use]
+  pub fn css_gradient(&self) -> String {
+    let stop_list: Vec<String> = self
+      .stops
+      .iter()
+      .map(|s| format!("{} {:.0}%", s.color.to_hex(), s.offset_pct))
+      .collect();
+    format!(
+      "linear-gradient({:.0}deg, {})",
+      self.angle_deg,
+      stop_list.join(", ")
+    )
+  }
+
+  /// Picks crisp dark or light foreground ink maximizing minimum contrast across all gradient stops.
+  #[must_use]
+  pub fn contrasting_ink(&self) -> Color {
+    let dark = Color::rgb(15, 23, 42);
+    let light = Color::rgb(248, 250, 252);
+    let min_dark = self
+      .stops
+      .iter()
+      .map(|s| s.color.contrast_ratio(dark))
+      .fold(f64::INFINITY, f64::min);
+    let min_light = self
+      .stops
+      .iter()
+      .map(|s| s.color.contrast_ratio(light))
+      .fold(f64::INFINITY, f64::min);
+    if min_dark >= min_light { dark } else { light }
+  }
+}
+
+/// Unified metadata for a built-in [`BackdropPreset`], shared by CLI, MCP, and Studio.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BackdropMeta {
+  pub preset: BackdropPreset,
+  pub id: &'static str,
+  pub label: &'static str,
+  pub css_gradient: String,
+  pub start_color: Color,
+  pub end_color: Color,
+}
+
+/// Returns single-source metadata and CSS preview string for `preset`.
+#[must_use]
+pub fn backdrop_meta(preset: BackdropPreset) -> BackdropMeta {
+  let resolved = ResolvedBackdrop::from_preset(preset);
+  let start_color = resolved
+    .stops
+    .first()
+    .map_or(Color::rgb(0, 0, 0), |s| s.color);
+  let end_color = resolved.stops.last().map_or(start_color, |s| s.color);
+  BackdropMeta {
+    preset,
+    id: preset.id(),
+    label: preset.label(),
+    css_gradient: resolved.css_gradient(),
+    start_color,
+    end_color,
+  }
+}
+
+/// Returns metadata for all 10 built-in gradient wallpaper presets.
+#[must_use]
+pub fn builtin_backdrops() -> Vec<BackdropMeta> {
+  BackdropPreset::ALL
+    .iter()
+    .copied()
+    .map(backdrop_meta)
+    .collect()
 }
 
 /// Errors produced when applying `theme.tokens` color overrides.
@@ -1670,6 +1955,77 @@ mod tests {
     assert!(matches!(
       ResolvedTheme::resolve(&bad_hex),
       Err(ThemeError::InvalidColor { .. })
+    ));
+  }
+
+  #[test]
+  fn backdrop_presets_and_custom_gradients_resolve_and_validate() {
+    let all = builtin_backdrops();
+    assert_eq!(all.len(), 10);
+    for meta in all {
+      assert_eq!(BackdropPreset::parse(meta.id), Some(meta.preset));
+      assert!(meta.css_gradient.starts_with("linear-gradient("));
+      let resolved = ResolvedBackdrop::from_preset(meta.preset);
+      assert!(resolved.stops.len() >= 2);
+      let (x1, y1, x2, y2) = resolved.svg_endpoints();
+      assert!((x1 - 0.0).abs() < 0.01 && (y1 - 0.0).abs() < 0.01);
+      assert!((x2 - 100.0).abs() < 0.01 && (y2 - 100.0).abs() < 0.01);
+    }
+
+    // Verify 0deg (bottom -> top) and 90deg (left -> right) endpoint math.
+    let vertical =
+      ResolvedBackdrop::resolve(&Backdrop::Linear(crate::ir::LinearGradientBackdrop {
+        angle: 0.0,
+        stops: vec![
+          crate::ir::GradientStop {
+            color: "#000000".to_string(),
+            offset: None,
+          },
+          crate::ir::GradientStop {
+            color: "#ffffff".to_string(),
+            offset: None,
+          },
+        ],
+        radius: Some(16.0),
+      }))
+      .expect("resolve vertical gradient");
+    let (x1, y1, x2, y2) = vertical.svg_endpoints();
+    assert!((x1 - 50.0).abs() < 0.01 && (y1 - 100.0).abs() < 0.01);
+    assert!((x2 - 50.0).abs() < 0.01 && (y2 - 0.0).abs() < 0.01);
+    assert_eq!(vertical.stops[0].offset_pct, 0.0);
+    assert_eq!(vertical.stops[1].offset_pct, 100.0);
+
+    // Reject < 2 stops and invalid hex.
+    let too_few = Backdrop::Linear(crate::ir::LinearGradientBackdrop {
+      angle: 90.0,
+      stops: vec![crate::ir::GradientStop {
+        color: "#112233".to_string(),
+        offset: None,
+      }],
+      radius: None,
+    });
+    assert!(matches!(
+      ResolvedBackdrop::resolve(&too_few),
+      Err(BackdropError::InvalidStopCount { count: 1 })
+    ));
+
+    let bad_stop = Backdrop::Linear(crate::ir::LinearGradientBackdrop {
+      angle: 90.0,
+      stops: vec![
+        crate::ir::GradientStop {
+          color: "#112233".to_string(),
+          offset: Some(60.0),
+        },
+        crate::ir::GradientStop {
+          color: "#445566".to_string(),
+          offset: Some(20.0),
+        },
+      ],
+      radius: None,
+    });
+    assert!(matches!(
+      ResolvedBackdrop::resolve(&bad_stop),
+      Err(BackdropError::NonMonotonicOffset { .. })
     ));
   }
 }

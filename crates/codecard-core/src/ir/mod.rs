@@ -347,7 +347,138 @@ pub enum WrapMode {
   Hard,
 }
 
-/// Canvas geometry, transparency, font readability floor, and wrapping settings.
+/// Built-in outer gradient wallpaper presets around the code card (`canvas.backdrop`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum BackdropPreset {
+  Sunset,
+  Ocean,
+  Aurora,
+  Midnight,
+  Peach,
+  Slate,
+  Mint,
+  Lavender,
+  Hyper,
+  Ember,
+}
+
+impl BackdropPreset {
+  /// All 10 built-in gradient wallpaper presets in canonical order.
+  pub const ALL: &'static [Self] = &[
+    Self::Sunset,
+    Self::Ocean,
+    Self::Aurora,
+    Self::Midnight,
+    Self::Peach,
+    Self::Slate,
+    Self::Mint,
+    Self::Lavender,
+    Self::Hyper,
+    Self::Ember,
+  ];
+
+  /// Canonical kebab-case IR identifier matching serde serialization.
+  #[must_use]
+  pub const fn id(self) -> &'static str {
+    match self {
+      Self::Sunset => "sunset",
+      Self::Ocean => "ocean",
+      Self::Aurora => "aurora",
+      Self::Midnight => "midnight",
+      Self::Peach => "peach",
+      Self::Slate => "slate",
+      Self::Mint => "mint",
+      Self::Lavender => "lavender",
+      Self::Hyper => "hyper",
+      Self::Ember => "ember",
+    }
+  }
+
+  /// Human-readable display label for CLI listings and Studio pickers.
+  #[must_use]
+  pub const fn label(self) -> &'static str {
+    match self {
+      Self::Sunset => "Sunset",
+      Self::Ocean => "Ocean",
+      Self::Aurora => "Aurora",
+      Self::Midnight => "Midnight",
+      Self::Peach => "Peach",
+      Self::Slate => "Slate",
+      Self::Mint => "Mint",
+      Self::Lavender => "Lavender",
+      Self::Hyper => "Hyper",
+      Self::Ember => "Ember",
+    }
+  }
+
+  /// Parses a backdrop preset ID (case-insensitive, trimmed).
+  #[must_use]
+  pub fn parse(raw: &str) -> Option<Self> {
+    let key = raw.trim().to_ascii_lowercase();
+    Self::ALL.iter().copied().find(|preset| preset.id() == key)
+  }
+}
+
+impl std::fmt::Display for BackdropPreset {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str(self.id())
+  }
+}
+
+impl std::str::FromStr for BackdropPreset {
+  type Err = String;
+
+  fn from_str(s: &str) -> Result<Self, Self::Err> {
+    Self::parse(s).ok_or_else(|| format!("unknown backdrop preset '{s}'"))
+  }
+}
+
+/// One color stop inside a custom [`LinearGradientBackdrop`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct GradientStop {
+  /// Opaque sRGB hex color (`#RRGGBB`).
+  pub color: String,
+  /// Optional stop position percentage in `0.0..=100.0` (evenly spaced when omitted).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub offset: Option<f32>,
+}
+
+/// Custom linear-gradient outer wallpaper (`angle` in CSS degrees: `0` = bottom→top, `135` = top-left→bottom-right).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct LinearGradientBackdrop {
+  #[serde(default = "default_backdrop_angle")]
+  pub angle: f32,
+  pub stops: Vec<GradientStop>,
+  /// Optional outer canvas corner radius in px (`0.0..=96.0`, defaults to `0.0`).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub radius: Option<f32>,
+}
+
+const fn default_backdrop_angle() -> f32 {
+  135.0
+}
+
+/// Outer wallpaper backdrop rendered behind the card (`canvas.backdrop`).
+///
+/// When present, takes precedence over `canvas.transparent` for outer canvas fill
+/// and embeds the card header inside the card surface to preserve WCAG-AA contrast.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(untagged)]
+pub enum Backdrop {
+  /// Named built-in gradient preset (`sunset`, `ocean`, `aurora`, ...).
+  Preset(BackdropPreset),
+  /// Custom pure-vector linear gradient (`angle` + 2..=8 `#RRGGBB` `stops`).
+  Linear(LinearGradientBackdrop),
+}
+
+/// Canvas geometry, transparency, outer backdrop, font readability floor, and wrapping settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -362,6 +493,8 @@ pub struct CanvasConfig {
   pub padding: u32,
   #[serde(default = "default_true")]
   pub transparent: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub backdrop: Option<Backdrop>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub font_size: Option<f32>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -380,6 +513,7 @@ impl Default for CanvasConfig {
       height: None,
       padding: default_padding(),
       transparent: true,
+      backdrop: None,
       font_size: None,
       min_font_size: None,
       wrap: WrapMode::Auto,
@@ -1481,5 +1615,61 @@ card:
         preset.id()
       );
     }
+    for &backdrop in BackdropPreset::ALL {
+      assert!(
+        schema_json.contains(&format!("\"{}\"", backdrop.id())),
+        "JSON Schema missing backdrop preset '{}'",
+        backdrop.id()
+      );
+    }
+  }
+
+  #[test]
+  fn backdrop_preset_and_custom_linear_gradient_roundtrip_yaml_and_json() {
+    let yaml_preset = r#"version: "0.1"
+meta:
+  title: "Preset Backdrop"
+canvas:
+  preset: "square"
+  backdrop: "sunset"
+card:
+  kind: "single"
+  language: "rust"
+  code: "fn main() {}"
+"#;
+    let doc = Document::from_yaml(yaml_preset).expect("parse preset backdrop");
+    assert_eq!(
+      doc.canvas.backdrop,
+      Some(Backdrop::Preset(BackdropPreset::Sunset))
+    );
+    let rt_json = Document::from_json(&doc.to_json_pretty().expect("json")).expect("parse json");
+    let rt_yaml = Document::from_yaml(&rt_json.to_yaml().expect("yaml")).expect("parse yaml");
+    assert_eq!(doc, rt_yaml);
+
+    let yaml_custom = r##"version: "0.1"
+meta:
+  title: "Custom Gradient"
+canvas:
+  preset: "ppt-16x9"
+  backdrop:
+    angle: 120
+    radius: 20
+    stops:
+      - color: "#0f172a"
+        offset: 0
+      - color: "#312e81"
+        offset: 55
+      - color: "#0ea5e9"
+        offset: 100
+card:
+  kind: "single"
+  language: "rust"
+  code: "fn main() {}"
+"##;
+    let custom = Document::from_yaml(yaml_custom).expect("parse custom backdrop");
+    assert!(matches!(custom.canvas.backdrop, Some(Backdrop::Linear(_))));
+    let custom_rt =
+      Document::from_yaml(&custom.to_yaml().expect("yaml")).expect("roundtrip custom");
+    assert_eq!(custom, custom_rt);
   }
 }

@@ -13,7 +13,7 @@ use crate::layout::{
   PaneRow, Rect, SideCalloutLayout, TerminalLayout, layout_document_step,
 };
 use crate::text::{ShapedRun, TextEngine, TextRenderMode};
-use crate::theme::{Color, ResolvedTheme};
+use crate::theme::{Color, ResolvedBackdrop, ResolvedTheme};
 
 #[cfg(feature = "export-raster")]
 pub use export::{
@@ -116,15 +116,20 @@ pub fn render_layout_svg(
   let _ = writeln!(svg, "  <title>{}</title>", escape_xml(title));
   let _ = writeln!(svg, "  <desc>{}</desc>", escape_xml(alt));
 
-  // <defs>: card clipPath + optional blur filter (only when explicitly enabled on non-PDF).
+  // <defs>: card clipPath + optional gradient backdrop + optional blur filter (non-PDF only).
   svg.push_str("  <defs>\n");
   let _ = writeln!(
     svg,
     r##"    <clipPath id="card-clip"><rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="{radius:.1}" ry="{radius:.1}"/></clipPath>"##,
     card.x, card.y, card.w, card.h
   );
+  emit_backdrop_defs(&mut svg, layout.backdrop.as_ref());
   if effective_shadow == ShadowStyle::Blur {
-    let blur_op = if theme.is_light { 0.14 } else { 0.42 };
+    let blur_op = if theme.is_light && layout.backdrop.is_none() {
+      0.14
+    } else {
+      0.42
+    };
     let _ = writeln!(
       svg,
       r##"    <filter id="card-shadow" x="-15%" y="-15%" width="130%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="{}" flood-opacity="{blur_op:.2}"/></filter>"##,
@@ -133,14 +138,15 @@ pub fn render_layout_svg(
   }
   svg.push_str("  </defs>\n");
 
-  // Optional opaque canvas backdrop (`transparent: false`).
-  if !layout.transparent {
-    let _ = writeln!(
-      svg,
-      r##"  <rect x="0" y="0" width="{w:.1}" height="{h:.1}" fill="{}"/>"##,
-      theme.canvas_bg.to_hex()
-    );
-  }
+  // Optional outer wallpaper (`canvas.backdrop` linearGradient or solid `canvas_bg`).
+  emit_canvas_background(
+    &mut svg,
+    w,
+    h,
+    layout.transparent,
+    layout.backdrop.as_ref(),
+    theme,
+  );
 
   // Optional outer title + subtitle header (when canvas is opaque).
   if let Some(ref hdr) = layout.header
@@ -174,7 +180,7 @@ pub fn render_layout_svg(
 
   // Pure-vector layered shadow (default & PDF-safe) behind card frame.
   if effective_shadow == ShadowStyle::Layered {
-    emit_layered_shadow(&mut svg, card, radius, theme);
+    emit_layered_shadow(&mut svg, card, radius, theme, layout.backdrop.is_some());
   }
 
   // Card surface container.
@@ -338,18 +344,75 @@ pub fn render_layout_svg(
   svg
 }
 
+pub(crate) fn emit_backdrop_defs(svg: &mut String, backdrop: Option<&ResolvedBackdrop>) {
+  let Some(bd) = backdrop else {
+    return;
+  };
+  let (x1, y1, x2, y2) = bd.svg_endpoints();
+  let _ = writeln!(
+    svg,
+    r##"    <linearGradient id="canvas-backdrop-grad" x1="{x1:.1}%" y1="{y1:.1}%" x2="{x2:.1}%" y2="{y2:.1}%">"##
+  );
+  for stop in &bd.stops {
+    let _ = writeln!(
+      svg,
+      r##"      <stop offset="{:.1}%" stop-color="{}"/>"##,
+      stop.offset_pct,
+      stop.color.to_hex()
+    );
+  }
+  svg.push_str("    </linearGradient>\n");
+}
+
+pub(crate) fn emit_canvas_background(
+  svg: &mut String,
+  w: f32,
+  h: f32,
+  transparent: bool,
+  backdrop: Option<&ResolvedBackdrop>,
+  theme: &ResolvedTheme,
+) {
+  if let Some(bd) = backdrop {
+    if bd.radius > 0.05 {
+      let _ = writeln!(
+        svg,
+        r##"  <rect id="canvas-backdrop" x="0" y="0" width="{w:.1}" height="{h:.1}" rx="{:.1}" ry="{:.1}" fill="url(#canvas-backdrop-grad)"/>"##,
+        bd.radius, bd.radius
+      );
+    } else {
+      let _ = writeln!(
+        svg,
+        r##"  <rect id="canvas-backdrop" x="0" y="0" width="{w:.1}" height="{h:.1}" fill="url(#canvas-backdrop-grad)"/>"##
+      );
+    }
+  } else if !transparent {
+    let _ = writeln!(
+      svg,
+      r##"  <rect id="canvas-backdrop" x="0" y="0" width="{w:.1}" height="{h:.1}" fill="{}"/>"##,
+      theme.canvas_bg.to_hex()
+    );
+  }
+}
+
 pub(crate) fn emit_layered_shadow(
   svg: &mut String,
   rect: Rect,
   radius: f32,
   theme: &ResolvedTheme,
+  on_backdrop: bool,
 ) {
-  let layers: &[(f32, f32, f32, f32)] = if theme.is_light {
+  let layers: &[(f32, f32, f32, f32)] = if theme.is_light && !on_backdrop {
     // (dx, dy, expand, opacity)
     &[
       (0.0, 2.0, 1.0, 0.05),
       (0.0, 7.0, 3.0, 0.04),
       (0.0, 14.0, 6.0, 0.025),
+    ]
+  } else if theme.is_light {
+    &[
+      (0.0, 4.0, 2.0, 0.14),
+      (0.0, 12.0, 5.0, 0.10),
+      (0.0, 22.0, 9.0, 0.055),
     ]
   } else {
     &[
@@ -358,7 +421,11 @@ pub(crate) fn emit_layered_shadow(
       (0.0, 18.0, 8.0, 0.06),
     ]
   };
-  let color = theme.shadow_color.to_hex();
+  let color = if on_backdrop {
+    "#090d16".to_string()
+  } else {
+    theme.shadow_color.to_hex()
+  };
   svg.push_str("  <g id=\"shadow\">\n");
   for &(dx, dy, expand, opacity) in layers {
     let r = radius + expand * 0.5;

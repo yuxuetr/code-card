@@ -14,7 +14,7 @@ use crate::ir::{
   SplitCard, SplitLayout, TerminalDock, ThemeConfig, Tone, WrapMode,
 };
 use crate::text::{FontRole, MissingGlyphHit, ShapedLine, ShapedRun, TextEngine, TextRenderMode};
-use crate::theme::{ResolvedTheme, ThemeError};
+use crate::theme::{BackdropError, ResolvedBackdrop, ResolvedTheme, ThemeError};
 
 /// Axis-aligned rectangle in logical SVG pixels.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -285,6 +285,7 @@ pub struct CardLayout {
   pub canvas_width: f32,
   pub canvas_height: f32,
   pub transparent: bool,
+  pub backdrop: Option<ResolvedBackdrop>,
   pub theme: ResolvedTheme,
   pub theme_config: ThemeConfig,
   /// Resolved primary code font family (e.g. `"Monaco"` or `"JetBrains Mono"`).
@@ -303,11 +304,13 @@ pub struct CardLayout {
   pub metrics: LayoutMetrics,
 }
 
-/// Errors that prevent constructing a layout (e.g., invalid theme token override).
+/// Errors that prevent constructing a layout (e.g., invalid theme token or backdrop override).
 #[derive(Debug, thiserror::Error)]
 pub enum LayoutError {
   #[error(transparent)]
   Theme(#[from] ThemeError),
+  #[error(transparent)]
+  Backdrop(#[from] BackdropError),
   #[error("sequence step index {index} out of bounds (len {len})")]
   StepOutOfBounds { index: usize, len: usize },
 }
@@ -389,6 +392,12 @@ pub fn layout_document_step_with_overrides(
   mode: TextRenderMode,
 ) -> Result<CardLayout, LayoutError> {
   let theme = ResolvedTheme::resolve(&doc.theme)?;
+  let backdrop = doc
+    .canvas
+    .backdrop
+    .as_ref()
+    .map(ResolvedBackdrop::resolve)
+    .transpose()?;
   let min_font = doc.canvas.effective_min_font_size();
   let is_split_horizontal = matches!(
     &doc.card,
@@ -422,6 +431,7 @@ pub fn layout_document_step_with_overrides(
     doc,
     step_index,
     &theme,
+    backdrop.as_ref(),
     font_size,
     fixed_w,
     fixed_h,
@@ -453,6 +463,7 @@ pub fn layout_document_step_with_overrides(
         doc,
         step_index,
         &theme,
+        backdrop.as_ref(),
         font_size,
         fixed_w,
         fixed_h,
@@ -499,6 +510,7 @@ fn build_layout_pass(
   doc: &Document,
   step_index: usize,
   theme: &ResolvedTheme,
+  backdrop: Option<&ResolvedBackdrop>,
   font_size: f32,
   fixed_w: Option<f32>,
   fixed_h: Option<f32>,
@@ -539,9 +551,9 @@ fn build_layout_pass(
   let card_w = (canvas_width - 2.0 * pad).max(280.0);
   let card_x = ((canvas_width - card_w) * 0.5).max(pad);
 
-  // 1. Optional outer title + subtitle header (for opaque canvas) OR embedded inside card
-  //    (when `transparent: true`, ensuring dark cards stay 100% legible on white slides/videos).
-  let embed_header = doc.canvas.transparent;
+  // 1. Optional outer title + subtitle header (for opaque solid canvas) OR embedded inside card
+  //    (when `transparent: true` or a gradient `backdrop` is active, guaranteeing WCAG-AA contrast).
+  let embed_header = doc.canvas.transparent || backdrop.is_some();
   let mut cursor_y = pad;
   let outer_header = if !embed_header {
     let h = build_header_block(
@@ -694,6 +706,7 @@ fn build_layout_pass(
   let card_rect = Rect::new(card_x, card_top, card_w, (inner_y - card_top).max(60.0));
 
   // 5. Optional subtle caption below the card frame.
+  let caption_color = backdrop.map_or(theme.subtitle_fg, ResolvedBackdrop::contrasting_ink);
   let caption = doc
     .meta
     .caption
@@ -703,7 +716,7 @@ fn build_layout_pass(
       let cap_size = (font_size * 0.72).clamp(11.0, 15.0);
       let span = StyledSpan {
         text: cap.to_string(),
-        color: theme.subtitle_fg,
+        color: caption_color,
         bg: None,
         style: FontStyle::default(),
         byte_start: 0,
@@ -728,6 +741,7 @@ fn build_layout_pass(
     canvas_width,
     canvas_height,
     transparent: doc.canvas.transparent,
+    backdrop: backdrop.cloned(),
     theme: theme.clone(),
     theme_config: doc.theme.clone(),
     code_font_family,

@@ -10,8 +10,8 @@ use std::fmt::Write as _;
 use crate::ir::{CameraMode, FocusMode, ShadowStyle, Tone};
 use crate::layout::{CardLayout, FocusGroupLayout, PaneLayout, PaneRow, Rect};
 use crate::render::{
-  SvgTarget, emit_chrome, emit_inline_callout, emit_layered_shadow, emit_side_callout,
-  emit_terminal, emit_text_runs, escape_xml, lerp_color,
+  SvgTarget, emit_backdrop_defs, emit_canvas_background, emit_chrome, emit_inline_callout,
+  emit_layered_shadow, emit_side_callout, emit_terminal, emit_text_runs, escape_xml, lerp_color,
 };
 use crate::text::TextRenderMode;
 use crate::theme::{Color, ResolvedTheme};
@@ -221,11 +221,12 @@ pub fn apply_camera_to_svg(svg: &str, camera: CameraTransform, transparent: bool
   };
   let mut insert_at = defs_end + "</defs>\n".len();
 
-  // If the canvas has an opaque background <rect x="0" y="0" .../>, leave it outside the
-  // camera transform so zooming/panning never exposes empty edges around the canvas.
-  if !transparent
-    && let Some(rest) = svg.get(insert_at..)
-    && rest.starts_with(r#"  <rect x="0" y="0""#)
+  // If the canvas has a stationary backdrop `<rect id="canvas-backdrop" .../>` (or legacy
+  // opaque `<rect x="0" y="0" .../>`), leave it outside the camera transform so zooming/panning
+  // never exposes empty edges around the canvas.
+  if let Some(rest) = svg.get(insert_at..)
+    && (rest.starts_with(r#"  <rect id="canvas-backdrop""#)
+      || (!transparent && rest.starts_with(r#"  <rect x="0" y="0""#)))
     && let Some(nl) = rest.find('\n')
   {
     insert_at += nl + 1;
@@ -633,8 +634,13 @@ pub fn render_typewriter_svg(
     r##"    <clipPath id="card-clip"><rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="{radius:.1}" ry="{radius:.1}"/></clipPath>"##,
     card.x, card.y, card.w, card.h
   );
+  emit_backdrop_defs(&mut svg, layout.backdrop.as_ref());
   if effective_shadow == ShadowStyle::Blur {
-    let blur_op = if theme.is_light { 0.14 } else { 0.42 };
+    let blur_op = if theme.is_light && layout.backdrop.is_none() {
+      0.14
+    } else {
+      0.42
+    };
     let _ = writeln!(
       svg,
       r##"    <filter id="card-shadow" x="-15%" y="-15%" width="130%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="{}" flood-opacity="{blur_op:.2}"/></filter>"##,
@@ -643,13 +649,14 @@ pub fn render_typewriter_svg(
   }
   svg.push_str("  </defs>\n");
 
-  if !layout.transparent {
-    let _ = writeln!(
-      svg,
-      r##"  <rect x="0" y="0" width="{w:.1}" height="{h:.1}" fill="{}"/>"##,
-      theme.canvas_bg.to_hex()
-    );
-  }
+  emit_canvas_background(
+    &mut svg,
+    w,
+    h,
+    layout.transparent,
+    layout.backdrop.as_ref(),
+    theme,
+  );
 
   let has_cam = !camera.is_identity();
   if has_cam {
@@ -690,7 +697,7 @@ pub fn render_typewriter_svg(
   }
 
   if effective_shadow == ShadowStyle::Layered {
-    emit_layered_shadow(&mut svg, card, radius, theme);
+    emit_layered_shadow(&mut svg, card, radius, theme, layout.backdrop.is_some());
   }
 
   let filter_attr = if effective_shadow == ShadowStyle::Blur {
@@ -996,7 +1003,8 @@ pub fn render_fade_svg(
   let to_inner = extract_svg_body(&to_svg, "fade-to");
   let w = storyboard.canvas_width;
   let h = storyboard.canvas_height;
-  let theme = &storyboard.steps[to_index].layout.theme;
+  let to_layout = &storyboard.steps[to_index].layout;
+  let theme = &to_layout.theme;
   let fade_t = ease_in_out_cubic(p);
   let title = storyboard.step_title(to_index);
   let alt = storyboard.step_alt(to_index);
@@ -1011,13 +1019,20 @@ pub fn render_fade_svg(
   let _ = writeln!(svg, "  <title>{}</title>", escape_xml(&title));
   let _ = writeln!(svg, "  <desc>{}</desc>", escape_xml(&alt));
 
-  if !transparent {
-    let _ = writeln!(
-      svg,
-      r##"  <rect x="0" y="0" width="{w:.1}" height="{h:.1}" fill="{}"/>"##,
-      theme.canvas_bg.to_hex()
-    );
+  if to_layout.backdrop.is_some() {
+    svg.push_str("  <defs>\n");
+    emit_backdrop_defs(&mut svg, to_layout.backdrop.as_ref());
+    svg.push_str("  </defs>\n");
   }
+
+  emit_canvas_background(
+    &mut svg,
+    w,
+    h,
+    transparent,
+    to_layout.backdrop.as_ref(),
+    theme,
+  );
 
   let has_cam = !camera.is_identity();
   if has_cam {
@@ -1047,15 +1062,26 @@ pub fn render_fade_svg(
   svg
 }
 
-/// Extracts inner SVG markup (rewriting clip/filter IDs with `prefix` so two composited
-/// steps never collide on `#card-clip` or `#card-shadow`).
+/// Extracts inner SVG markup (stripping stationary canvas backdrop rects and rewriting
+/// clip/filter/gradient IDs with `prefix` so two composited steps never collide).
 fn extract_svg_body(svg: &str, prefix: &str) -> String {
   let start = svg.find("<defs>").unwrap_or(0);
   let end = svg.rfind("</svg>").unwrap_or(svg.len());
   if start >= end {
     return String::new();
   }
-  svg[start..end]
+  let mut filtered = String::with_capacity(end - start);
+  for line in svg[start..end].lines() {
+    if line
+      .trim_start()
+      .starts_with(r#"<rect id="canvas-backdrop""#)
+    {
+      continue;
+    }
+    filtered.push_str(line);
+    filtered.push('\n');
+  }
+  filtered
     .replace("id=\"card-clip\"", &format!("id=\"{prefix}-card-clip\""))
     .replace("url(#card-clip)", &format!("url(#{prefix}-card-clip)"))
     .replace(
@@ -1063,6 +1089,14 @@ fn extract_svg_body(svg: &str, prefix: &str) -> String {
       &format!("id=\"{prefix}-card-shadow\""),
     )
     .replace("url(#card-shadow)", &format!("url(#{prefix}-card-shadow)"))
+    .replace(
+      "id=\"canvas-backdrop-grad\"",
+      &format!("id=\"{prefix}-canvas-backdrop-grad\""),
+    )
+    .replace(
+      "url(#canvas-backdrop-grad)",
+      &format!("url(#{prefix}-canvas-backdrop-grad)"),
+    )
 }
 
 #[cfg(test)]
