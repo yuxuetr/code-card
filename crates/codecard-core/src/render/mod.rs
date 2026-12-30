@@ -334,7 +334,12 @@ pub fn render_layout_svg(
   svg
 }
 
-fn emit_layered_shadow(svg: &mut String, rect: Rect, radius: f32, theme: &ResolvedTheme) {
+pub(crate) fn emit_layered_shadow(
+  svg: &mut String,
+  rect: Rect,
+  radius: f32,
+  theme: &ResolvedTheme,
+) {
   let layers: &[(f32, f32, f32, f32)] = if theme.is_light {
     // (dx, dy, expand, opacity)
     &[
@@ -365,7 +370,7 @@ fn emit_layered_shadow(svg: &mut String, rect: Rect, radius: f32, theme: &Resolv
   svg.push_str("  </g>\n");
 }
 
-fn emit_chrome(
+pub(crate) fn emit_chrome(
   svg: &mut String,
   chrome: &crate::layout::ChromeLayout,
   theme: &ResolvedTheme,
@@ -592,7 +597,7 @@ fn emit_code_row_backgrounds(
   }
 }
 
-fn emit_focus_group_chrome(
+pub(crate) fn emit_focus_group_chrome(
   svg: &mut String,
   fg: &FocusGroupLayout,
   theme: &ResolvedTheme,
@@ -640,7 +645,7 @@ fn emit_focus_group_chrome(
   emit_focus_badge(svg, fg, theme, text_mode);
 }
 
-fn emit_focus_badge(
+pub(crate) fn emit_focus_badge(
   svg: &mut String,
   fg: &FocusGroupLayout,
   theme: &ResolvedTheme,
@@ -886,7 +891,7 @@ fn emit_fold_row(
   );
 }
 
-fn emit_inline_callout(
+pub(crate) fn emit_inline_callout(
   svg: &mut String,
   ic: &InlineCalloutRowLayout,
   theme: &ResolvedTheme,
@@ -967,7 +972,7 @@ fn emit_inline_callout(
   }
 }
 
-fn emit_side_callout(
+pub(crate) fn emit_side_callout(
   svg: &mut String,
   sc: &SideCalloutLayout,
   theme: &ResolvedTheme,
@@ -1011,7 +1016,7 @@ fn emit_side_callout(
   }
 }
 
-fn emit_terminal(
+pub(crate) fn emit_terminal(
   svg: &mut String,
   term: &TerminalLayout,
   theme: &ResolvedTheme,
@@ -1094,7 +1099,7 @@ fn emit_terminal(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn emit_text_runs(
+pub(crate) fn emit_text_runs(
   svg: &mut String,
   runs: &[ShapedRun],
   origin_x: f32,
