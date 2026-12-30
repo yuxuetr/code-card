@@ -347,7 +347,9 @@ fn build_sequence_storyboard(
     .zip(layouts.into_iter().zip(timings))
     .enumerate()
   {
-    let effective_transition_ms = if idx == 0 || step.transition == TransitionKind::Cut {
+    let effective_transition_ms = if step.transition == TransitionKind::Cut
+      || (idx == 0 && step.transition != TransitionKind::Typewriter)
+    {
       0
     } else {
       step.transition_ms

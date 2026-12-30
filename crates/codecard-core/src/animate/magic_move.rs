@@ -8,7 +8,7 @@
 use std::fmt::Write as _;
 
 use crate::highlight::FontStyle;
-use crate::ir::ShadowStyle;
+use crate::ir::{ShadowStyle, TransitionKind};
 use crate::layout::{CardLayout, CodeRowLayout, PaneLayout, PaneRow, Rect};
 use crate::render::{
   SvgTarget, emit_chrome, emit_layered_shadow, emit_terminal, emit_text_runs, escape_xml,
@@ -17,6 +17,11 @@ use crate::render::{
 use crate::text::{ShapedRun, TextRenderMode};
 use crate::theme::Color;
 
+use super::effects::{
+  CameraTransform, FocusBandTrajectory, apply_camera_to_svg, build_focus_band_trajectories,
+  compute_step_camera, emit_animated_callouts, emit_animated_focus_bands, evaluate_focus_bands,
+  render_fade_svg, render_typewriter_svg,
+};
 use super::storyboard::Storyboard;
 
 /// Positioned, styled lexical token extracted from a [`CodeRowLayout`].
@@ -540,10 +545,8 @@ impl MagicMovePlan {
   }
 }
 
-/// Renders a single Magic Move transition frame SVG at `progress ∈ [0.0, 1.0]`.
-///
-/// Endpoints `progress <= 0.0` and `progress >= 1.0` emit the exact static keyframe SVG
-/// so transitions stitch seamlessly onto hold frames with zero pixel pop.
+/// Renders a single Magic Move transition frame SVG at `progress ∈ [0.0, 1.0]` using an
+/// identity camera and auto-computed focus band trajectories.
 #[must_use]
 pub fn render_magic_move_svg(
   storyboard: &Storyboard,
@@ -552,16 +555,46 @@ pub fn render_magic_move_svg(
   text_mode: TextRenderMode,
   target: SvgTarget,
 ) -> String {
+  let from_pane = storyboard.steps[plan.from_step_index].layout.panes.first();
+  let to_pane = storyboard.steps[plan.to_step_index].layout.panes.first();
+  let focus_bands = build_focus_band_trajectories(from_pane, to_pane);
+  render_magic_move_svg_with_effects(
+    storyboard,
+    plan,
+    &focus_bands,
+    progress,
+    CameraTransform::identity(),
+    text_mode,
+    target,
+  )
+}
+
+/// Renders a single Magic Move transition frame SVG with precomputed spotlight gliding bands,
+/// callout pop-in animations, terminal slide-in, and vector camera framing.
+#[must_use]
+pub fn render_magic_move_svg_with_effects(
+  storyboard: &Storyboard,
+  plan: &MagicMovePlan,
+  focus_bands: &[FocusBandTrajectory],
+  progress: f32,
+  camera: CameraTransform,
+  text_mode: TextRenderMode,
+  target: SvgTarget,
+) -> String {
   let p = progress.clamp(0.0, 1.0);
   if p <= 0.0001 {
-    return storyboard
+    let base = storyboard
       .render_step_svg(plan.from_step_index, text_mode, target)
       .unwrap_or_default();
+    let transparent = storyboard.steps[plan.from_step_index].layout.transparent;
+    return apply_camera_to_svg(&base, camera, transparent);
   }
   if p >= 0.9999 {
-    return storyboard
+    let base = storyboard
       .render_step_svg(plan.to_step_index, text_mode, target)
       .unwrap_or_default();
+    let transparent = storyboard.steps[plan.to_step_index].layout.transparent;
+    return apply_camera_to_svg(&base, camera, transparent);
   }
 
   let from_layout = &storyboard.steps[plan.from_step_index].layout;
@@ -613,6 +646,15 @@ pub fn render_magic_move_svg(
       svg,
       r##"  <rect x="0" y="0" width="{w:.1}" height="{h:.1}" fill="{}"/>"##,
       theme.canvas_bg.to_hex()
+    );
+  }
+
+  let has_cam = !camera.is_identity();
+  if has_cam {
+    let _ = writeln!(
+      svg,
+      r##"  <g id="camera" transform="{}">"##,
+      camera.to_svg_transform()
     );
   }
 
@@ -697,6 +739,13 @@ pub fn render_magic_move_svg(
     emit_crossfaded_subtitle(&mut svg, from_layout, to_layout, fade_t, text_mode);
   }
 
+  // Smoothly crossfaded diff row tints behind focus bands & tokens.
+  emit_transition_diff_tints(&mut svg, from_layout, to_layout, fade_t);
+
+  // Smoothly gliding spotlight / box / popout focus bands behind code tokens.
+  let band_states = evaluate_focus_bands(focus_bands, theme, p);
+  emit_animated_focus_bands(&mut svg, &band_states);
+
   // Smoothly crossfade line numbers.
   if plan.show_line_numbers {
     let g_color = theme.gutter_fg.to_hex();
@@ -745,6 +794,16 @@ pub fn render_magic_move_svg(
   }
   svg.push_str("    </g>\n");
 
+  // Animated inline & side callout pop-in / fade-out.
+  emit_animated_callouts(
+    &mut svg,
+    from_layout.panes.first(),
+    to_layout.panes.first(),
+    theme,
+    p,
+    text_mode,
+  );
+
   // Optional terminal dock fade/slide transition.
   emit_transition_terminal(
     &mut svg,
@@ -776,39 +835,105 @@ pub fn render_magic_move_svg(
     svg.push_str("  </g>\n");
   }
 
+  if has_cam {
+    svg.push_str("  </g>\n");
+  }
   svg.push_str("</svg>\n");
   svg
 }
 
-/// Precompiled storyboard with cached [`MagicMovePlan`]s for O(tokens) frame evaluation.
+fn emit_transition_diff_tints(
+  svg: &mut String,
+  from_layout: &CardLayout,
+  to_layout: &CardLayout,
+  fade_t: f32,
+) {
+  use crate::diff::DiffLineKind;
+  let emit_pane_diffs = |svg: &mut String, layout: &CardLayout, op: f32| {
+    if op <= 0.01 {
+      return;
+    }
+    let Some(pane) = layout.panes.first() else {
+      return;
+    };
+    let theme = &layout.theme;
+    for row in &pane.rows {
+      if let PaneRow::Code(c) = row
+        && let Some(dk) = c.diff_kind
+      {
+        let bg = match dk {
+          DiffLineKind::Added => theme.diff_added_bg,
+          DiffLineKind::Removed => theme.diff_removed_bg,
+          DiffLineKind::Modified => theme.diff_modified_bg,
+          DiffLineKind::Context => continue,
+        };
+        let _ = writeln!(
+          svg,
+          r##"    <rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" fill="{}" fill-opacity="{op:.3}"/>"##,
+          pane.rect.x,
+          c.y,
+          pane.rect.w,
+          c.height,
+          bg.to_hex()
+        );
+      }
+    }
+  };
+  emit_pane_diffs(svg, from_layout, 1.0 - fade_t);
+  emit_pane_diffs(svg, to_layout, fade_t);
+}
+
+/// Precompiled storyboard with cached [`MagicMovePlan`]s, focus band trajectories, and
+/// vector camera transforms for lock-free O(tokens) frame evaluation.
 #[derive(Debug, Clone)]
 pub struct CompiledStoryboard {
   pub storyboard: Storyboard,
   /// `transitions[i]` is the plan from step `i - 1` to step `i` (`transitions[0]` is `None`).
   pub transitions: Vec<Option<MagicMovePlan>>,
+  /// `focus_bands[i]` is the gliding spotlight trajectory list for step `i - 1` -> `i`.
+  pub focus_bands: Vec<Vec<FocusBandTrajectory>>,
+  /// Target vector camera framing for every step (`Fit` = identity, `FocusZoom` = tight zoom).
+  pub cameras: Vec<CameraTransform>,
 }
 
 impl CompiledStoryboard {
-  /// Precomputes all adjacent-step Magic Move plans once so frame rendering is lock-free & `Sync`.
+  /// Precomputes all adjacent-step Magic Move plans, focus bands, and camera transforms once
+  /// so frame rendering is lock-free & `Sync`.
   #[must_use]
   pub fn compile(storyboard: Storyboard) -> Self {
     let mut transitions = Vec::with_capacity(storyboard.steps.len());
-    for idx in 0..storyboard.steps.len() {
+    let mut focus_bands = Vec::with_capacity(storyboard.steps.len());
+    let mut cameras = Vec::with_capacity(storyboard.steps.len());
+
+    for (idx, step) in storyboard.steps.iter().enumerate() {
+      cameras.push(compute_step_camera(
+        step,
+        storyboard.canvas_width,
+        storyboard.canvas_height,
+      ));
       if idx == 0 {
         transitions.push(None);
+        focus_bands.push(Vec::new());
       } else {
-        let plan = build_magic_move_plan(
+        let from_layout = &storyboard.steps[idx - 1].layout;
+        let to_layout = &step.layout;
+        transitions.push(Some(build_magic_move_plan(
           idx - 1,
           idx,
-          &storyboard.steps[idx - 1].layout,
-          &storyboard.steps[idx].layout,
-        );
-        transitions.push(Some(plan));
+          from_layout,
+          to_layout,
+        )));
+        focus_bands.push(build_focus_band_trajectories(
+          from_layout.panes.first(),
+          to_layout.panes.first(),
+        ));
       }
     }
     Self {
       storyboard,
       transitions,
+      focus_bands,
+      cameras,
     }
   }
 
@@ -828,10 +953,13 @@ impl CompiledStoryboard {
     let step = &self.storyboard.steps[active_idx];
     let local_ms = t_ms.saturating_sub(step.start_ms);
     let trans_ms = u64::from(step.transition_ms);
-    if active_idx > 0 && trans_ms > 0 && local_ms < trans_ms {
+    if trans_ms > 0
+      && local_ms < trans_ms
+      && (active_idx > 0 || step.transition == TransitionKind::Typewriter)
+    {
       let progress = (local_ms as f32) / (trans_ms as f32);
       TimelineSample::Transition {
-        from_step: active_idx - 1,
+        from_step: active_idx.saturating_sub(1),
         to_step: active_idx,
         progress: progress.clamp(0.0, 1.0),
       }
@@ -842,24 +970,114 @@ impl CompiledStoryboard {
     }
   }
 
-  /// Evaluates a complete zero-`<foreignObject>` SVG frame at timestamp `t_ms`.
+  /// Returns the smoothly interpolated vector [`CameraTransform`] at timestamp `t_ms`.
   #[must_use]
-  pub fn render_svg_at(&self, t_ms: u64, text_mode: TextRenderMode, target: SvgTarget) -> String {
+  pub fn camera_at(&self, t_ms: u64) -> CameraTransform {
     match self.sample_at(t_ms) {
       TimelineSample::Hold { step_index } => self
-        .storyboard
-        .render_step_svg(step_index, text_mode, target)
-        .unwrap_or_default(),
+        .cameras
+        .get(step_index)
+        .copied()
+        .unwrap_or_else(CameraTransform::identity),
       TimelineSample::Transition {
-        to_step, progress, ..
+        from_step,
+        to_step,
+        progress,
       } => {
-        if let Some(Some(plan)) = self.transitions.get(to_step) {
-          render_magic_move_svg(&self.storyboard, plan, progress, text_mode, target)
+        let from_cam = if to_step == 0 {
+          CameraTransform::identity()
         } else {
           self
-            .storyboard
-            .render_step_svg(to_step, text_mode, target)
-            .unwrap_or_default()
+            .cameras
+            .get(from_step)
+            .copied()
+            .unwrap_or_else(CameraTransform::identity)
+        };
+        let to_cam = self
+          .cameras
+          .get(to_step)
+          .copied()
+          .unwrap_or_else(CameraTransform::identity);
+        from_cam.lerp(to_cam, ease_magic_move(progress))
+      }
+    }
+  }
+
+  /// Evaluates a complete zero-`<foreignObject>` SVG frame at timestamp `t_ms`, including
+  /// vector camera framing, spotlight gliding, typewriter reveal, callout pop-in, and terminal slide.
+  #[must_use]
+  pub fn render_svg_at(&self, t_ms: u64, text_mode: TextRenderMode, target: SvgTarget) -> String {
+    let camera = self.camera_at(t_ms);
+    match self.sample_at(t_ms) {
+      TimelineSample::Hold { step_index } => {
+        let base = self
+          .storyboard
+          .render_step_svg(step_index, text_mode, target)
+          .unwrap_or_default();
+        let transparent = self
+          .storyboard
+          .steps
+          .get(step_index)
+          .is_none_or(|s| s.layout.transparent);
+        apply_camera_to_svg(&base, camera, transparent)
+      }
+      TimelineSample::Transition {
+        from_step,
+        to_step,
+        progress,
+      } => {
+        let kind = self
+          .storyboard
+          .steps
+          .get(to_step)
+          .map_or(TransitionKind::MagicMove, |s| s.transition);
+        match kind {
+          TransitionKind::MagicMove => {
+            if let Some(Some(plan)) = self.transitions.get(to_step) {
+              let bands = self.focus_bands.get(to_step).map_or(&[][..], Vec::as_slice);
+              render_magic_move_svg_with_effects(
+                &self.storyboard,
+                plan,
+                bands,
+                progress,
+                camera,
+                text_mode,
+                target,
+              )
+            } else {
+              let base = self
+                .storyboard
+                .render_step_svg(to_step, text_mode, target)
+                .unwrap_or_default();
+              let transparent = self.storyboard.steps[to_step].layout.transparent;
+              apply_camera_to_svg(&base, camera, transparent)
+            }
+          }
+          TransitionKind::Typewriter => render_typewriter_svg(
+            &self.storyboard,
+            to_step,
+            progress,
+            camera,
+            text_mode,
+            target,
+          ),
+          TransitionKind::Fade => render_fade_svg(
+            &self.storyboard,
+            from_step,
+            to_step,
+            progress,
+            camera,
+            text_mode,
+            target,
+          ),
+          TransitionKind::Cut => {
+            let base = self
+              .storyboard
+              .render_step_svg(to_step, text_mode, target)
+              .unwrap_or_default();
+            let transparent = self.storyboard.steps[to_step].layout.transparent;
+            apply_camera_to_svg(&base, camera, transparent)
+          }
         }
       }
     }

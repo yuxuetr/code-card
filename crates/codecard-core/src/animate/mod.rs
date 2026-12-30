@@ -5,14 +5,22 @@
 //!   1-step-per-slide PPTX decks, and downstream video animation interpolation.
 //! - [`magic_move`]: Pure-Rust two-stage line & token LCS matching, cubic-bezier easing,
 //!   token position/color/opacity interpolation, and smooth window frame morphing.
+//! - [`effects`]: Vector-crisp `FocusZoom` camera framing (16:9 & 9:16), spotlight focus
+//!   band gliding, UTF-8 typewriter reveal, crossfade, and callout pop-in animations.
 
+pub mod effects;
 pub mod magic_move;
 pub mod storyboard;
 
+pub use effects::{
+  CameraTransform, FocusBandState, FocusBandTrajectory, apply_camera_to_svg,
+  build_focus_band_trajectories, compute_step_camera, evaluate_focus_bands, render_fade_svg,
+  render_typewriter_svg,
+};
 pub use magic_move::{
   CompiledStoryboard, EvaluatedLineNumber, EvaluatedMagicMove, EvaluatedToken,
   LineNumberTrajectory, MagicMovePlan, MagicMoveStats, TimelineSample, TokenPose, TokenTrajectory,
   build_magic_move_plan, cubic_bezier, ease_in_out_cubic, ease_magic_move, lerp, lerp_rect,
-  render_magic_move_svg,
+  render_magic_move_svg, render_magic_move_svg_with_effects,
 };
 pub use storyboard::{DEFAULT_STEP_DURATION_MS, Storyboard, StoryboardStep, build_storyboard};

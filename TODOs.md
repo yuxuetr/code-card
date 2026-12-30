@@ -35,7 +35,7 @@
 
 - [x] **S2.1** *(DONE)*: 实现 `sequence` 多步分镜布局引擎与逐页递进 PPTX 导出 — 统一分步静态图（`step-01.png`...）与“一步一页”PPTX 自动生成，支持步骤继承前步代码仅切聚焦/标注（落地 `animate/storyboard.rs` 与 `StepLayoutOverrides` 双遍跨步几何锁定，全分镜统一字号、画布、行号/diff 槽位 `code_x` 与窗口顶边锚点；打通 `export/pptx.rs` 与 CLI `--all-steps`/`pptx export`，3 步透明 PNG 与 18 项 `unzip -t` OK 的 3 页递进 `.pptx` 经多模态目检 0 抖动；61/61 单测、`clippy -D warnings` 与双 `wasm32` 全绿）
 - [x] **S2.2** *(DONE)*: 实现纯 Rust Token 级 Myers/LCS Diff 与 Magic Move 轨迹插值 (`animate::magic_move`) — 匹配 Token 平滑位移动画与色彩插值、增删 Token 渐入渐出、窗口尺寸平滑过渡与单步时间轴确定性求值测试（落地 `animate/magic_move.rs` 两级层次化行级+词级+受限跨行标识符 LCS、`cubic-bezier(0.22, 1.0, 0.36, 1.0)` 缓动、`CompiledStoryboard` 预编译零锁时间轴求值、窗口高度/行号/副标题/终端平滑过渡，完成 `t=0.0/0.25/0.5/0.75/1.0` 确定性求值与多时间戳光栅帧单测；64/64 单测、`clippy -D warnings` 与双 `wasm32` 全绿）
-- [ ] **S2.3**: 实现聚焦推镜头相机、重点行聚光灯平滑滑移、打字机逐字揭示、终端输出滑入与标注弹出动效 — 支持重点单行/多行高亮带跨步平滑移位、非重点行明暗渐变与适配 16:9 / 9:16 的局部推镜头特写，确保文字边缘锐利无抖动
+- [x] **S2.3** *(DONE)*: 实现聚焦推镜头相机、重点行聚光灯平滑滑移、打字机逐字揭示、终端输出滑入与标注弹出动效 — 支持重点单行/多行高亮带跨步平滑移位、非重点行明暗渐变与适配 16:9 / 9:16 的局部推镜头特写，确保文字边缘锐利无抖动（落地 `animate/effects.rs` 矢量 `<g id="camera">` 推镜头相机（16:9 与 9:16 聚焦区安全边界零裁切）、跨步聚光灯高亮带平滑滑移与色调渐变、UTF-8 中英安全打字机逐字揭示与实时光标、`Fade` 唯一 ID 交叉淡入淡出及标注弹出/终端滑入动效，全面接入 `CompiledStoryboard`；67/67 单测、`clippy -D warnings` 与双 `wasm32` 全绿）
 - [ ] **S2.4**: 实现 SRT 字幕与 TTS 时间戳绑定器 — 解析标准 `.srt` / JSON 词级时间戳并与 `sequence` `steps` 对齐，支持 `at` / `duration_ms` / `--srt` 校验（防时间倒挂或过短不可读）
 - [ ] **S2.5**: 实现 `rayon` 并行 RGBA 出帧、零依赖 PNG 序列与可选 `ffmpeg` Alpha 管道及叠层合成 — 零依赖导出透明 PNG 序列帧/GIF；检测到 `ffmpeg` 时零临时文件直出 ProRes 4444 `.mov`、WebM VP9 Alpha、`.mp4` 并提供 `codecard video composite`
 - [ ] **S2.6**: 扩展视频 MCP 工具与 AI 视频 Skill 指南并完成性能/Alpha 通道验收 — 验证 10s @ 30fps 1080p 透明动画渲染 `< 5s`、`ffprobe` Alpha 通道完整且实机叠底无黑边
