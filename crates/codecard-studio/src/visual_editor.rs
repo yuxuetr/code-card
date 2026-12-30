@@ -7,7 +7,7 @@
 
 use codecard_core::ir::{
   Anchor, AnnotationPlacement, CameraMode, Card, DiffMarkKind, DiffView, FocusMode, SplitLayout,
-  Tone, TransitionKind,
+  ThemePreset, Tone, TransitionKind,
 };
 use dioxus::prelude::*;
 use dioxus_shadcn::{
@@ -15,6 +15,7 @@ use dioxus_shadcn::{
   NativeSelectOption, NativeSelectSize, Switch, SwitchSize,
 };
 
+use crate::highlight;
 use crate::state::{
   EditorPaneScope, StudioWorkspace, extract_line_tokens, format_anchor_summary,
   resolve_anchor_badge,
@@ -61,9 +62,79 @@ fn language_options_for(current: &str) -> Vec<(String, String)> {
   list
 }
 
+/// Reusable pure-Rust syntax-highlighted code editor with a sticky synchronized line-number
+/// gutter starting at `line_start` (pixel-locked CSS Grid `<pre>` + transparent `<textarea>`).
+#[component]
+fn HighlightedCodeEditor(
+  value: String,
+  language: String,
+  line_start: u32,
+  theme_preset: ThemePreset,
+  dark_chrome: bool,
+  tab_size: u8,
+  #[props(default)] focused_lines: Vec<(usize, usize)>,
+  #[props(default)] compact: bool,
+  testid: String,
+  on_input: EventHandler<String>,
+) -> Element {
+  let code_html = highlight::highlight_code_html(
+    &value,
+    &language,
+    theme_preset,
+    dark_chrome,
+    tab_size,
+    &focused_lines,
+  );
+  let gutter_html = highlight::code_gutter_html(&value, line_start, &focused_lines);
+  let wrap_class = if compact {
+    "studio-code-editor is-compact"
+  } else {
+    "studio-code-editor"
+  };
+  let tab_style = format!("tab-size: {};", tab_size.clamp(1, 8));
+
+  rsx! {
+    div {
+      class: "{wrap_class}",
+      "data-testid": "studio-code-editor-wrap",
+      div {
+        class: "studio-code-editor-inner",
+        pre {
+          class: "studio-code-editor-gutter",
+          "data-testid": "studio-code-editor-gutter",
+          "aria-hidden": "true",
+          dangerous_inner_html: "{gutter_html}",
+        }
+        div {
+          class: "studio-code-editor-surface",
+          pre {
+            class: "studio-code-editor-pre",
+            style: "{tab_style}",
+            "aria-hidden": "true",
+            code { dangerous_inner_html: "{code_html}" }
+          }
+          textarea {
+            class: "studio-code-editor-textarea",
+            style: "{tab_style}",
+            "data-testid": "{testid}",
+            spellcheck: "false",
+            autocomplete: "off",
+            autocapitalize: "off",
+            value: "{value}",
+            oninput: move |ev: FormEvent| on_input.call(ev.value()),
+          }
+        }
+      }
+    }
+  }
+}
+
 /// Visual content form bound reactively to `workspace` (the single source of truth).
 #[component]
-pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
+pub fn VisualCardEditor(
+  mut workspace: Signal<StudioWorkspace>,
+  #[props(default = true)] dark_chrome: bool,
+) -> Element {
   let mut split_pane_tab = use_signal(|| "left".to_owned());
   let mut picker_anchor = use_signal(|| Option::<usize>::None);
   let mut picker_end = use_signal(|| Option::<usize>::None);
@@ -76,6 +147,8 @@ pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
   let caption = ws.doc.meta.caption.clone().unwrap_or_default();
   let watermark = ws.doc.meta.watermark.clone().unwrap_or_default();
   let slug = ws.doc.meta.slug.clone();
+  let theme_preset = ws.doc.theme.preset;
+  let tab_size = ws.doc.canvas.tab_size;
   let card = ws.doc.card.clone();
   let active_step = ws.active_step;
   let terminal = ws.active_terminal().cloned();
@@ -84,8 +157,29 @@ pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
     Card::Split(_) => EditorPaneScope::SplitLeft,
     _ => EditorPaneScope::Primary,
   };
+  let active_language = match &card {
+    Card::Single(c) => c.language.clone(),
+    Card::Split(s) => {
+      if active_scope == EditorPaneScope::SplitRight {
+        s.right.language.clone()
+      } else {
+        s.left.language.clone()
+      }
+    }
+    Card::Diff(d) => d.language.clone(),
+    Card::Sequence(seq) => seq.language.clone(),
+  };
   let pane_snap = ws.pane_authoring_snapshot(active_scope);
   let focus_line_map = ws.resolved_focus_line_map(active_scope);
+  let focused_ranges: Vec<(usize, usize)> =
+    focus_line_map.iter().map(|(s, e, _, _)| (*s, *e)).collect();
+  let picker_line_html = highlight::highlight_code_line_fragments(
+    &pane_snap.lines,
+    &active_language,
+    theme_preset,
+    dark_chrome,
+    tab_size,
+  );
   let ann_overrides: Vec<(f32, f32)> = pane_snap
     .annotations
     .iter()
@@ -195,6 +289,12 @@ pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
           let filename = c.filename.unwrap_or_default();
           let lang_opts = language_options_for(&c.language);
           let line_start_str = c.line_start.to_string();
+          let (range_start, range_end, range_count) =
+            highlight::compute_line_range(&c.code, c.line_start);
+          let line_range_text = format!("L{range_start}–L{range_end} · {range_count} lines");
+          let code_lang = c.language.clone();
+          let code_val = c.code;
+          let focused_for_editor = focused_ranges.clone();
           rsx! {
             div {
               class: "studio-section",
@@ -252,19 +352,28 @@ pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
                   }
                 }
               }
-              label {
+              div {
                 class: "studio-form-field",
-                span { class: "studio-form-label", "Code" }
-                textarea {
-                  class: "studio-form-textarea",
-                  "data-testid": "studio-input-code",
-                  rows: "12",
-                  spellcheck: "false",
-                  autocomplete: "off",
-                  autocapitalize: "off",
-                  value: "{c.code}",
-                  oninput: move |ev: FormEvent| {
-                    let _ = workspace.write().set_single_code(ev.value());
+                div {
+                  class: "studio-form-label-row",
+                  span { class: "studio-form-label", "Code" }
+                  span {
+                    class: "studio-line-range-badge",
+                    "data-testid": "studio-line-range-badge",
+                    "{line_range_text}"
+                  }
+                }
+                HighlightedCodeEditor {
+                  value: code_val,
+                  language: code_lang,
+                  line_start: c.line_start,
+                  theme_preset,
+                  dark_chrome,
+                  tab_size,
+                  focused_lines: focused_for_editor,
+                  testid: "studio-input-code".to_owned(),
+                  on_input: move |val: String| {
+                    let _ = workspace.write().set_single_code(val);
                   },
                 }
               }
@@ -278,8 +387,13 @@ pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
           let pane_filename = pane.filename.clone().unwrap_or_default();
           let pane_lang = pane.language.clone();
           let lang_opts = language_options_for(&pane_lang);
+          let pane_line_start_num = pane.line_start;
           let pane_line_start = pane.line_start.to_string();
           let pane_code = pane.code.clone();
+          let (range_start, range_end, range_count) =
+            highlight::compute_line_range(&pane_code, pane_line_start_num);
+          let line_range_text = format!("L{range_start}–L{range_end} · {range_count} lines");
+          let focused_for_editor = focused_ranges.clone();
           let split_dir = split.layout;
           rsx! {
             div {
@@ -398,19 +512,27 @@ pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
                   }
                 }
               }
-              label {
+              div {
                 class: "studio-form-field",
-                span { class: "studio-form-label", "Pane Code" }
-                textarea {
-                  class: "studio-form-textarea",
-                  "data-testid": "studio-input-code",
-                  rows: "11",
-                  spellcheck: "false",
-                  autocomplete: "off",
-                  autocapitalize: "off",
-                  value: "{pane_code}",
-                  oninput: move |ev: FormEvent| {
-                    let val = ev.value();
+                div {
+                  class: "studio-form-label-row",
+                  span { class: "studio-form-label", "Pane Code" }
+                  span {
+                    class: "studio-line-range-badge",
+                    "data-testid": "studio-line-range-badge",
+                    "{line_range_text}"
+                  }
+                }
+                HighlightedCodeEditor {
+                  value: pane_code,
+                  language: pane_lang.clone(),
+                  line_start: pane_line_start_num,
+                  theme_preset,
+                  dark_chrome,
+                  tab_size,
+                  focused_lines: focused_for_editor,
+                  testid: "studio-input-code".to_owned(),
+                  on_input: move |val: String| {
                     let key = if editing_right { "split.r.code" } else { "split.l.code" };
                     let _ = workspace.write().update_split_pane(editing_right, Some(key), "Edit Pane Code", |p| {
                       p.code = val;
@@ -424,11 +546,19 @@ pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
         Card::Diff(diff) => {
           let filename = diff.filename.unwrap_or_default();
           let lang_opts = language_options_for(&diff.language);
+          let diff_line_start = diff.line_start;
           let line_start_str = diff.line_start.to_string();
+          let diff_lang = diff.language.clone();
           let is_patch_mode = diff.patch.is_some();
           let before_code = diff.before.unwrap_or_default();
           let after_code = diff.after.unwrap_or_default();
           let patch_code = diff.patch.unwrap_or_default();
+          let (before_s, before_e, before_n) =
+            highlight::compute_line_range(&before_code, diff_line_start);
+          let (after_s, after_e, after_n) =
+            highlight::compute_line_range(&after_code, diff_line_start);
+          let (patch_s, patch_e, patch_n) = highlight::compute_line_range(&patch_code, 1);
+          let focused_for_editor = focused_ranges.clone();
           rsx! {
             div {
               class: "studio-section",
@@ -502,50 +632,78 @@ pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
                 }
               }
               if is_patch_mode {
-                label {
+                div {
                   class: "studio-form-field",
-                  span { class: "studio-form-label", "Unified Patch" }
-                  textarea {
-                    class: "studio-form-textarea",
-                    "data-testid": "studio-input-diff-patch",
-                    rows: "12",
-                    spellcheck: "false",
-                    value: "{patch_code}",
-                    oninput: move |ev: FormEvent| {
-                      let _ = workspace.write().set_diff_patch(ev.value());
+                  div {
+                    class: "studio-form-label-row",
+                    span { class: "studio-form-label", "Unified Patch" }
+                    span {
+                      class: "studio-line-range-badge",
+                      "data-testid": "studio-line-range-badge",
+                      "L{patch_s}–L{patch_e} · {patch_n} lines"
+                    }
+                  }
+                  HighlightedCodeEditor {
+                    value: patch_code,
+                    language: "diff".to_owned(),
+                    line_start: 1,
+                    theme_preset,
+                    dark_chrome,
+                    tab_size,
+                    testid: "studio-input-diff-patch".to_owned(),
+                    on_input: move |val: String| {
+                      let _ = workspace.write().set_diff_patch(val);
                     },
                   }
                 }
               } else {
-                label {
+                div {
                   class: "studio-form-field",
-                  span { class: "studio-form-label", "Before (Removed)" }
-                  textarea {
-                    class: "studio-form-textarea",
-                    "data-testid": "studio-input-diff-before",
-                    rows: "6",
-                    spellcheck: "false",
-                    autocomplete: "off",
-                    autocapitalize: "off",
-                    value: "{before_code}",
-                    oninput: move |ev: FormEvent| {
-                      let _ = workspace.write().set_diff_before(ev.value());
+                  div {
+                    class: "studio-form-label-row",
+                    span { class: "studio-form-label", "Before (Removed)" }
+                    span {
+                      class: "studio-line-range-badge",
+                      "L{before_s}–L{before_e} · {before_n} lines"
+                    }
+                  }
+                  HighlightedCodeEditor {
+                    value: before_code,
+                    language: diff_lang.clone(),
+                    line_start: diff_line_start,
+                    theme_preset,
+                    dark_chrome,
+                    tab_size,
+                    compact: true,
+                    testid: "studio-input-diff-before".to_owned(),
+                    on_input: move |val: String| {
+                      let _ = workspace.write().set_diff_before(val);
                     },
                   }
                 }
-                label {
+                div {
                   class: "studio-form-field",
-                  span { class: "studio-form-label", "After (Added)" }
-                  textarea {
-                    class: "studio-form-textarea",
-                    "data-testid": "studio-input-diff-after",
-                    rows: "6",
-                    spellcheck: "false",
-                    autocomplete: "off",
-                    autocapitalize: "off",
-                    value: "{after_code}",
-                    oninput: move |ev: FormEvent| {
-                      let _ = workspace.write().set_diff_after(ev.value());
+                  div {
+                    class: "studio-form-label-row",
+                    span { class: "studio-form-label", "After (Added)" }
+                    span {
+                      class: "studio-line-range-badge",
+                      "data-testid": "studio-line-range-badge",
+                      "L{after_s}–L{after_e} · {after_n} lines"
+                    }
+                  }
+                  HighlightedCodeEditor {
+                    value: after_code,
+                    language: diff_lang,
+                    line_start: diff_line_start,
+                    theme_preset,
+                    dark_chrome,
+                    tab_size,
+                    focused_lines: focused_for_editor,
+                    compact: true,
+                    testid: "studio-input-diff-after".to_owned(),
+                    on_input: move |val: String| {
+                      let _ = workspace.write().set_diff_after(val);
                     },
                   }
                 }
@@ -582,6 +740,11 @@ pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
             .find_map(|s| s.code.as_deref())
             .unwrap_or("")
             .to_owned();
+          let seq_line_start = seq.line_start;
+          let seq_lang = seq.language.clone();
+          let (seq_s, seq_e, seq_n) =
+            highlight::compute_line_range(&effective_code, seq_line_start);
+          let focused_for_editor = focused_ranges.clone();
           let step_summaries: Vec<(usize, String, String, bool)> = seq
             .steps
             .iter()
@@ -931,36 +1094,46 @@ pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
               }
 
               div {
-                class: "flex items-center justify-between gap-2",
+                class: "studio-form-label-row",
                 span {
                   class: "studio-form-label",
                   if inherits_code {
-                    "Step Code (Inherited from previous step — edit to customize)"
+                    "Step Code (Inherited — edit to customize)"
                   } else {
                     "Step Code"
                   }
                 }
-                if !inherits_code && active_step > 0 {
-                  Button {
-                    variant: ButtonVariant::Ghost,
-                    size: ButtonSize::Xs,
-                    onclick: move |_| {
-                      let _ = workspace.write().set_active_step_inherit_code(true);
-                    },
-                    "Inherit Prev"
+                div {
+                  class: "flex items-center gap-1.5",
+                  span {
+                    class: "studio-line-range-badge",
+                    "data-testid": "studio-line-range-badge",
+                    "L{seq_s}–L{seq_e} · {seq_n} lines"
+                  }
+                  if !inherits_code && active_step > 0 {
+                    Button {
+                      variant: ButtonVariant::Ghost,
+                      size: ButtonSize::Xs,
+                      onclick: move |_| {
+                        let _ = workspace.write().set_active_step_inherit_code(true);
+                      },
+                      "Inherit Prev"
+                    }
                   }
                 }
               }
-              textarea {
-                class: "studio-form-textarea",
-                "data-testid": "studio-input-code",
-                rows: "8",
-                spellcheck: "false",
-                autocomplete: "off",
-                autocapitalize: "off",
-                value: "{effective_code}",
-                oninput: move |ev: FormEvent| {
-                  let _ = workspace.write().set_active_step_code(Some(ev.value()));
+              HighlightedCodeEditor {
+                value: effective_code,
+                language: seq_lang,
+                line_start: seq_line_start,
+                theme_preset,
+                dark_chrome,
+                tab_size,
+                focused_lines: focused_for_editor,
+                compact: true,
+                testid: "studio-input-code".to_owned(),
+                on_input: move |val: String| {
+                  let _ = workspace.write().set_active_step_code(Some(val));
                 },
               }
             }
@@ -1048,7 +1221,7 @@ pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
           div {
             class: "studio-line-picker",
             "data-testid": "studio-line-picker",
-            for (idx, line_text) in pane_snap.lines.iter().enumerate() {
+            for idx in 0..pane_snap.lines.len() {
               {
                 let display_no = pane_snap.line_start.saturating_add(idx as u32);
                 let in_sel = sel_range.is_some_and(|(a, b)| idx >= a && idx <= b);
@@ -1057,7 +1230,9 @@ pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
                   .find(|(s, e, _, _)| idx >= *s && idx <= *e);
                 let hit_badge = focus_hit.and_then(|(_, _, _, b)| b.clone());
                 let hit_tone = focus_hit.map(|(_, _, t, _)| tone_id(*t));
-                let preview_text = if line_text.is_empty() { " " } else { line_text.as_str() };
+                let preview_html = picker_line_html
+                  .get(idx)
+                  .map_or(" ", String::as_str);
                 rsx! {
                   button {
                     key: "pick-line-{idx}",
@@ -1078,7 +1253,10 @@ pub fn VisualCardEditor(mut workspace: Signal<StudioWorkspace>) -> Element {
                       }
                     },
                     span { class: "studio-pick-ln", "{display_no}" }
-                    span { class: "studio-pick-code", "{preview_text}" }
+                    span {
+                      class: "studio-pick-code",
+                      dangerous_inner_html: "{preview_html}",
+                    }
                     if let Some(b) = hit_badge {
                       span { class: "studio-pick-badge", "{b}" }
                     }

@@ -1330,37 +1330,40 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                 }
 
                 if left_mode() == "visual" {
-                  VisualCardEditor { workspace }
+                  VisualCardEditor { workspace, dark_chrome: dark_chrome() }
                 } else {
                   div {
                     class: "studio-editor-wrap",
                     "data-testid": "studio-ir-editor",
-                    pre {
-                      class: "studio-editor-gutter",
-                      "aria-hidden": "true",
-                      dangerous_inner_html: "{gutter_html}",
-                    }
                     div {
-                      class: "studio-editor-surface",
+                      class: "studio-code-editor-inner",
                       pre {
-                        class: "studio-editor-pre",
+                        class: "studio-editor-gutter",
                         "aria-hidden": "true",
-                        code { dangerous_inner_html: "{highlighted_html}" }
+                        dangerous_inner_html: "{gutter_html}",
                       }
-                      textarea {
-                        class: "studio-editor-textarea",
-                        spellcheck: "false",
-                        autocomplete: "off",
-                        autocapitalize: "off",
-                        value: "{editor_draft}",
-                        oninput: move |ev: FormEvent| {
-                          let next = ev.value();
-                          editor_draft.set(next.clone());
-                          if auto_apply() {
-                            last_synced_source.set(next.clone());
-                            let _ = workspace.write().apply_raw_source(next, "Edit IR");
-                          }
-                        },
+                      div {
+                        class: "studio-editor-surface",
+                        pre {
+                          class: "studio-editor-pre",
+                          "aria-hidden": "true",
+                          code { dangerous_inner_html: "{highlighted_html}" }
+                        }
+                        textarea {
+                          class: "studio-editor-textarea",
+                          spellcheck: "false",
+                          autocomplete: "off",
+                          autocapitalize: "off",
+                          value: "{editor_draft}",
+                          oninput: move |ev: FormEvent| {
+                            let next = ev.value();
+                            editor_draft.set(next.clone());
+                            if auto_apply() {
+                              last_synced_source.set(next.clone());
+                              let _ = workspace.write().apply_raw_source(next, "Edit IR");
+                            }
+                          },
+                        }
                       }
                     }
                   }
@@ -2969,6 +2972,9 @@ mod tests {
       assert!(html.contains(r#"data-testid="studio-visual-editor""#));
       assert!(html.contains(r#"data-testid="studio-visual-meta""#));
       assert!(html.contains(r#"data-testid="studio-visual-content""#));
+      assert!(html.contains(r#"data-testid="studio-code-editor-wrap""#));
+      assert!(html.contains(r#"data-testid="studio-code-editor-gutter""#));
+      assert!(html.contains(r#"data-testid="studio-line-range-badge""#));
       assert!(html.contains(r#"data-testid="studio-visual-focus""#));
       assert!(html.contains(r#"data-testid="studio-line-picker""#));
       assert!(html.contains(r#"data-testid="studio-add-focus-btn""#));
