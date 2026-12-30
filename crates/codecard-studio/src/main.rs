@@ -25,6 +25,9 @@ const APP_ICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="25
 </svg>"##;
 
 fn main() {
+  #[cfg(target_os = "macos")]
+  reexec_without_poisoned_dylib_env();
+
   let config = parse_launch_config(std::env::args().skip(1));
   let mut window = WindowBuilder::new()
     .with_title("CodeCard Studio")
@@ -43,6 +46,33 @@ fn main() {
     .with_cfg(desktop_cfg)
     .with_context(config)
     .launch(desktop_root);
+}
+
+/// On macOS, user shells with `LD_LIBRARY_PATH=/opt/homebrew/lib` cause Apple's
+/// `ShareKit` -> `IconServices` -> `ImageIO` background queue to load Homebrew's
+/// `libpng`/`libtiff` and abort with `SIGBUS (0x0bad4007)`. Re-exec cleanly once
+/// without those loader variables before AppKit/WebKit initializes.
+#[cfg(target_os = "macos")]
+fn reexec_without_poisoned_dylib_env() {
+  use std::os::unix::process::CommandExt;
+
+  if std::env::var_os("CODECARD_STUDIO_CLEAN_ENV").is_some() {
+    return;
+  }
+  let has_poison = std::env::var_os("LD_LIBRARY_PATH").is_some()
+    || std::env::var_os("DYLD_LIBRARY_PATH").is_some();
+  if !has_poison {
+    return;
+  }
+  if let Ok(exe) = std::env::current_exe() {
+    let mut cmd = std::process::Command::new(exe);
+    cmd
+      .args(std::env::args_os().skip(1))
+      .env_remove("LD_LIBRARY_PATH")
+      .env_remove("DYLD_LIBRARY_PATH")
+      .env("CODECARD_STUDIO_CLEAN_ENV", "1");
+    let _ = cmd.exec();
+  }
 }
 
 fn desktop_root() -> Element {

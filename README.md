@@ -16,7 +16,7 @@
   - **AI 视频辅助透明通道代码动画**（Token 级 Magic Move + 聚光灯滑移 + 16:9/9:16 矢量推镜头相机 + UTF-8 打字机 + SRT/TTS 词级时间戳绑定 + `rayon` 分批并行出帧 + ProRes 4444 / WebM VP9 Alpha / 零依赖 PNG 序列 + `codecard video composite` 无黑边叠底）
 - **AI 自愈闭环**：单文件 CLI（零外部动态库）+ stdio MCP Server（7 项工具，支持 `include_png_preview` / `include_keyframe_preview` 多模态视觉自检）+ 开源 AI Agent Skill（[skills/codecard/](skills/codecard/)），内置 13 项确定性可读性与视觉质检门禁与无损 `--fix`。
 
-## 快速开始 (`v0.2.0`)
+## 快速开始 (`v0.3.0`)
 
 ```bash
 # 从源码编译单文件 CLI（Rust 1.89+，零 C 工具链依赖）
@@ -44,12 +44,22 @@ codecard video composite --base speaker.mp4 --overlay code.webm --position cente
 
 # 7. 启动零依赖 stdio MCP Server（供 AI Agent 调用 7 项工具）
 codecard mcp
+
+# 8. Markdown / Slidev / Marp 围栏 codecard 增量渲染与 CI 新鲜度门禁
+codecard md docs/ --write --strict
+codecard md docs/ --check --strict
+
+# 9. 启动可选原生桌面预览与精修工作台（Dioxus 0.7 + dioxus-shadcn，空闲 CPU 0.0%）
+cargo run --release -p codecard-studio -- fixtures/ppt-tokio-mutex.codecard.yaml
+
+# 10. 构建零 'unsafe-eval'、3.70 MiB 浏览器 WASM Playground
+./examples/wasm-playground/build.sh
 ```
 
 ## 当前状态
 
-- **Stage 0、Stage 1 (`v0.1.0`) 与 Stage 2 (`v0.2.0`) 已全部交付并合入 `main`**（`20/28` 任务完成）：核心引擎、13 项红→绿门禁、SVG/PNG/PDF/PPTX 导出与原位注入、`sequence` 跨步对齐分镜、Token 级 Magic Move、矢量推镜头/聚光灯滑移/打字机动效、SRT/TTS 时间戳绑定、`rayon` 并行透明通道视频管道与叠底合成、单文件 CLI、7 工具 stdio MCP Server 与开源 AI Agent Skill 均已通过实机性能与视觉验收。
-- **下一阶段（Stage 3 `v0.3`）**：可选 Dioxus 0.7 + `dioxus-shadcn` 桌面工作台（`codecard-studio`）、`codecard md` Markdown 增量渲染管线与 `codecard_core.wasm` 浏览器 Playground。
+- **Stage 0、Stage 1 (`v0.1.0`)、Stage 2 (`v0.2.0`) 与 Stage 3 (`v0.3.0`) 已全部交付并合入 `main`**（`25/28` 任务完成）：核心引擎、13 项红→绿门禁、SVG/PNG/PDF/PPTX 导出与原位注入、`sequence` 跨步对齐分镜、Token 级 Magic Move、矢量推镜头/聚光灯滑移/打字机动效、SRT/TTS 时间戳绑定、`rayon` 并行透明通道视频管道与叠底合成、单文件 CLI、7 工具 stdio MCP Server、开源 AI Agent Skill、Dioxus 0.7 原生桌面 `codecard-studio`（60fps 零逐帧 IPC、空闲 CPU `0.0%`、macOS 纯 PNG 剪贴板）、`codecard md --write/--check` 管线与 `3.70 MiB` 零 `'unsafe-eval'` WASM Playground 均已通过实机验收。
+- **下一阶段（Stage 4 `v0.4+`）**：`codecard from-file` / `--git <range>` 真实代码库提取、已有 PDF 留白坐标纯 Rust 矢量叠图与多平台自动化 Release 分发。
 
 ## 文档与资源索引
 
