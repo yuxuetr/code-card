@@ -25,11 +25,12 @@ use codecard_core::export::pptx::{
   export_document_pptx, export_pptx_slides, inject_pptx_placeholders, render_document_slides,
   render_document_step_payload, scan_pptx_placeholders,
 };
-use codecard_core::ir::{Backdrop, BackdropPreset, CanvasPreset, Document, ThemePreset};
+use codecard_core::ir::{Backdrop, BackdropPreset, CanvasPreset, Card, Document, ThemePreset};
 use codecard_core::lint::{fix_document, validate_document};
 use codecard_core::render::export::render_svg_to_pixmap_with_fontdb;
 use codecard_core::render::{
-  SvgTarget, render_document_pdf, render_document_step_png, render_document_step_svg,
+  SvgTarget, render_document_all_steps_pdf, render_document_step_pdf, render_document_step_png,
+  render_document_step_svg,
 };
 use codecard_core::text::{TextEngine, TextRenderMode};
 use codecard_core::{IR_VERSION, IrFormat, detect_ir_format};
@@ -271,6 +272,7 @@ fn tool_definitions() -> Value {
           "out_path": { "type": "string", "description": "Exact output file path when rendering a single format." },
           "scale": { "type": "number", "description": "PNG/PPTX raster scale factor (default 2.0)." },
           "step": { "type": "integer", "description": "0-based sequence step index (default 0)." },
+          "all_steps": { "type": "boolean", "description": "For `sequence` cards with `pdf`, export all steps into one unified multi-page pure-vector PDF." },
           "theme": { "type": "string", "enum": theme_ids, "description": "Optional theme preset override without modifying the IR source." },
           "backdrop": { "type": "string", "enum": backdrop_ids, "description": "Optional built-in pure-vector gradient backdrop override." },
           "font_family": { "type": "string", "description": "Optional custom code font family override (e.g. `Monaco`)." },
@@ -733,6 +735,10 @@ fn tool_render(engine: &mut TextEngine, args: &Value) -> Value {
     .get("step")
     .and_then(Value::as_u64)
     .map_or(0usize, |v| v as usize);
+  let all_steps = args
+    .get("all_steps")
+    .and_then(Value::as_bool)
+    .unwrap_or(false);
   let out_dir = args
     .get("out_dir")
     .and_then(Value::as_str)
@@ -794,7 +800,12 @@ fn tool_render(engine: &mut TextEngine, args: &Value) -> Value {
         }
       }
       "pdf" => {
-        let pdf = match render_document_pdf(&doc, engine) {
+        let pdf_res = if all_steps && matches!(doc.card, Card::Sequence(_)) {
+          render_document_all_steps_pdf(&doc, engine)
+        } else {
+          render_document_step_pdf(&doc, step, engine)
+        };
+        let pdf = match pdf_res {
           Ok(p) => p,
           Err(e) => return tool_err(e.to_string()),
         };

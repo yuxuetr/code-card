@@ -29,7 +29,8 @@ use codecard_core::export::pptx::{
 use codecard_core::ir::{Card, Document, ThemePreset};
 use codecard_core::lint::{fix_document, validate_document};
 use codecard_core::render::{
-  SvgTarget, render_document_pdf, render_document_step_png, render_document_step_svg,
+  SvgTarget, render_document_all_steps_pdf, render_document_step_pdf, render_document_step_png,
+  render_document_step_svg,
 };
 use codecard_core::text::{
   CodeFontPolicy, DEFAULT_CODE_FONT_FAMILY, FontBundle, TextEngine, TextRenderMode,
@@ -1273,6 +1274,7 @@ fn render_once(
   }
 
   let single_format = formats.len() == 1 && !all_steps;
+  let single_document_format = formats.len() == 1;
   let is_sequence = matches!(doc.card, Card::Sequence(_));
   let step_indices: Vec<usize> = if all_steps && let Card::Sequence(ref seq) = doc.card {
     (0..seq.steps.len()).collect()
@@ -1326,14 +1328,26 @@ fn render_once(
         }
       }
       "pdf" => {
-        let pdf = render_document_pdf(&doc, engine).map_err(|e| e.to_string())?;
-        let path = resolve_cli_out_path(out, &doc.meta.slug, "pdf", single_format, false, 0);
+        let pdf = if all_steps && is_sequence {
+          render_document_all_steps_pdf(&doc, engine).map_err(|e| e.to_string())?
+        } else {
+          render_document_step_pdf(&doc, step, engine).map_err(|e| e.to_string())?
+        };
+        let path =
+          resolve_cli_out_path(out, &doc.meta.slug, "pdf", single_document_format, false, 0);
         write_file_creating_parents(&path, &pdf)?;
         written_files.push(path.display().to_string());
       }
       "pptx" => {
         let pptx = export_document_pptx(&doc, engine, scale.max(2.0)).map_err(|e| e.to_string())?;
-        let path = resolve_cli_out_path(out, &doc.meta.slug, "pptx", single_format, false, 0);
+        let path = resolve_cli_out_path(
+          out,
+          &doc.meta.slug,
+          "pptx",
+          single_document_format,
+          false,
+          0,
+        );
         write_file_creating_parents(&path, &pptx)?;
         written_files.push(path.display().to_string());
       }
@@ -1989,6 +2003,75 @@ mod tests {
     assert!(
       svg.contains("#eff1f5"),
       "expected Catppuccin Latte card_bg #eff1f5 in SVG"
+    );
+    let _ = fs::remove_dir_all(&tmp);
+  }
+
+  #[test]
+  fn cli_render_sequence_step_and_multipage_vector_pdf() {
+    let tmp = std::env::temp_dir().join(format!("codecard-cli-seq-pdf-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("mkdir");
+    let seq_path = tmp.join("seq.codecard.yaml");
+    let init_cli = Cli::try_parse_from([
+      "codecard",
+      "init",
+      "sequence",
+      "--slug",
+      "seq-handout",
+      "-o",
+      seq_path.to_str().expect("str"),
+    ])
+    .expect("parse init sequence");
+    run(init_cli).expect("init sequence");
+
+    let step1_pdf = tmp.join("step1.pdf");
+    let step_cli = Cli::try_parse_from([
+      "codecard",
+      "render",
+      seq_path.to_str().expect("str"),
+      "--format",
+      "pdf",
+      "--step",
+      "1",
+      "-o",
+      step1_pdf.to_str().expect("str"),
+      "--strict",
+    ])
+    .expect("parse render step pdf");
+    run(step_cli).expect("render step 1 pdf");
+    let step1_bytes = fs::read(&step1_pdf).expect("read step 1 pdf");
+    assert_eq!(
+      inspect_pdf_pages(&step1_bytes)
+        .expect("inspect step 1")
+        .len(),
+      1
+    );
+
+    let all_pdf = tmp.join("all-steps.pdf");
+    let all_cli = Cli::try_parse_from([
+      "codecard",
+      "render",
+      seq_path.to_str().expect("str"),
+      "--format",
+      "pdf",
+      "--all-steps",
+      "-o",
+      all_pdf.to_str().expect("str"),
+      "--strict",
+    ])
+    .expect("parse render all-steps pdf");
+    run(all_cli).expect("render all-steps pdf");
+    let all_bytes = fs::read(&all_pdf).expect("read all-steps pdf");
+    assert!(
+      inspect_pdf_pages(&all_bytes).expect("inspect all").len() >= 2,
+      "all-steps PDF must contain every sequence step as its own page"
+    );
+    assert!(
+      !all_bytes
+        .windows(b"/Subtype /Image".len())
+        .any(|w| w == b"/Subtype /Image"),
+      "all-steps PDF must stay 0-raster pure vector"
     );
     let _ = fs::remove_dir_all(&tmp);
   }

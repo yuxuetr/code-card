@@ -177,16 +177,56 @@ pub fn render_svg_to_pdf_with_fontdb(
   .map_err(|err| RenderError::PdfConvert(err.to_string()))
 }
 
-/// Renders a [`Document`] directly to pure-vector PDF bytes (auto-degrading `blur` shadows
-/// to `layered` and clamping light-theme dim opacity for crisp print legibility).
+/// Renders a [`Document`] (or step 0 of a `sequence`) directly to pure-vector PDF bytes
+/// (auto-degrading `blur` shadows to `layered` and clamping light-theme dim opacity for crisp print).
 #[cfg(feature = "export-pdf")]
 pub fn render_document_pdf(
   doc: &Document,
   text_engine: &mut TextEngine,
 ) -> Result<Vec<u8>, RenderError> {
-  let svg = render_document_step_svg(doc, 0, text_engine, SvgTarget::Pdf)?;
+  render_document_step_pdf(doc, 0, text_engine)
+}
+
+/// Renders a specific 0-based `step_index` of a [`Document`] directly to a single-page
+/// pure-vector PDF (0 raster XObjects).
+#[cfg(feature = "export-pdf")]
+pub fn render_document_step_pdf(
+  doc: &Document,
+  step_index: usize,
+  text_engine: &mut TextEngine,
+) -> Result<Vec<u8>, RenderError> {
+  let svg = render_document_step_svg(doc, step_index, text_engine, SvgTarget::Pdf)?;
   let fontdb = text_engine.usvg_fontdb();
   render_svg_to_pdf_with_fontdb(&svg, fontdb)
+}
+
+/// Renders every step of a `sequence` [`Document`] into one unified multi-page pure-vector PDF
+/// (sharing locked font size, canvas dimensions, and gutter alignment across all pages, with
+/// strictly 0 raster XObjects). Non-sequence cards return a single-page vector PDF.
+#[cfg(feature = "export-pdf")]
+pub fn render_document_all_steps_pdf(
+  doc: &Document,
+  text_engine: &mut TextEngine,
+) -> Result<Vec<u8>, RenderError> {
+  let step_count = match &doc.card {
+    crate::ir::Card::Sequence(seq) => seq.steps.len(),
+    _ => 1,
+  };
+  if step_count <= 1 {
+    return render_document_step_pdf(doc, 0, text_engine);
+  }
+
+  let sb =
+    crate::animate::build_storyboard(doc, text_engine, crate::text::TextRenderMode::UsvgExact)?;
+  let fontdb = text_engine.usvg_fontdb();
+  let mut page_pdfs = Vec::with_capacity(sb.steps.len());
+  for idx in 0..sb.steps.len() {
+    let svg = sb.render_step_svg(idx, crate::text::TextRenderMode::UsvgExact, SvgTarget::Pdf)?;
+    let page_pdf = render_svg_to_pdf_with_fontdb(&svg, Arc::clone(&fontdb))?;
+    page_pdfs.push(page_pdf);
+  }
+  crate::export::pdf::merge_vector_pdf_pages(&page_pdfs)
+    .map_err(|err| RenderError::PdfConvert(err.to_string()))
 }
 
 #[cfg(test)]
@@ -379,5 +419,47 @@ mod tests {
     assert_eq!(px[3], 128);
     assert_eq!(&px[4..8], &[0, 0, 0, 0]);
     assert_eq!(&px[8..12], &[200, 100, 50, 255]);
+  }
+
+  #[cfg(all(feature = "bundled-fonts", feature = "export-pdf"))]
+  #[test]
+  fn exports_specific_step_and_multipage_sequence_vector_pdf_with_zero_rasters() {
+    let mut engine = TextEngine::with_default_fonts();
+    let doc = Document::parse(FIXTURE_VIDEO).expect("parse sequence fixture");
+
+    let step0 = render_document_step_pdf(&doc, 0, &mut engine).expect("step 0 pdf");
+    let step1 = render_document_step_pdf(&doc, 1, &mut engine).expect("step 1 pdf");
+    assert_ne!(
+      step0, step1,
+      "distinct sequence steps must produce distinct PDFs"
+    );
+
+    let step1_pages = crate::export::pdf::inspect_pdf_pages(&step1).expect("inspect step 1");
+    assert_eq!(step1_pages.len(), 1);
+
+    let multi = render_document_all_steps_pdf(&doc, &mut engine).expect("multi-page pdf");
+    assert!(multi.starts_with(b"%PDF-"));
+    let multi_pages = crate::export::pdf::inspect_pdf_pages(&multi).expect("inspect multi-page");
+    assert_eq!(
+      multi_pages.len(),
+      3,
+      "3-step sequence must emit a 3-page vector PDF"
+    );
+    assert!(
+      (multi_pages[0].width_pt - multi_pages[2].width_pt).abs() < 0.1
+        && (multi_pages[0].height_pt - multi_pages[2].height_pt).abs() < 0.1,
+      "all pages in sequence PDF must share locked storyboard dimensions"
+    );
+
+    let has_raster = multi
+      .windows(b"/Subtype /Image".len())
+      .any(|w| w == b"/Subtype /Image")
+      || multi
+        .windows(b"/Subtype/Image".len())
+        .any(|w| w == b"/Subtype/Image");
+    assert!(
+      !has_raster,
+      "multi-page sequence PDF must contain 0 raster /Subtype /Image XObjects"
+    );
   }
 }

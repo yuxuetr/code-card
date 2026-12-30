@@ -21,7 +21,9 @@ pub use export::{
   render_svg_to_png, unpremultiply_rgba,
 };
 #[cfg(feature = "export-pdf")]
-pub use export::{render_document_pdf, render_svg_to_pdf};
+pub use export::{
+  render_document_all_steps_pdf, render_document_pdf, render_document_step_pdf, render_svg_to_pdf,
+};
 
 /// Downstream delivery target controlling shadow strategy and print-safe dimming floors.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]

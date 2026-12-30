@@ -13,7 +13,7 @@ use codecard_core::animate::{
   stream_straight_rgba_frames, video_frame_dimensions,
 };
 use codecard_core::export::pptx::export_document_pptx;
-use codecard_core::render::render_document_pdf;
+use codecard_core::render::render_document_all_steps_pdf;
 use codecard_core::text::TextRenderMode;
 
 use crate::state::StudioWorkspace;
@@ -116,7 +116,8 @@ pub fn export_workspace_to_path(
     }
     StudioExportFormat::VectorPdf => {
       let doc = ws.doc.clone();
-      let bytes = render_document_pdf(&doc, ws.text_engine_mut()).map_err(|e| e.to_string())?;
+      let bytes =
+        render_document_all_steps_pdf(&doc, ws.text_engine_mut()).map_err(|e| e.to_string())?;
       std::fs::write(target, &bytes)
         .map_err(|e| format!("failed to write PDF {}: {e}", target.display()))?;
       Ok(format!(
@@ -364,5 +365,19 @@ card:
     export_workspace_to_path(&mut ws_seq, StudioExportFormat::VideoPngSeq, &frames_dir)
       .expect("export png seq");
     assert!(frames_dir.join("00001.png").exists());
+
+    let seq_pdf_path = dir.path().join("short-seq.pdf");
+    export_workspace_to_path(&mut ws_seq, StudioExportFormat::VectorPdf, &seq_pdf_path)
+      .expect("export multi-page sequence pdf");
+    let seq_pdf_bytes = std::fs::read(&seq_pdf_path).expect("read sequence pdf");
+    let seq_pages =
+      codecard_core::export::pdf::inspect_pdf_pages(&seq_pdf_bytes).expect("inspect seq pdf");
+    assert_eq!(seq_pages.len(), 2, "2-step sequence PDF must have 2 pages");
+    assert!(
+      !seq_pdf_bytes
+        .windows(b"/Subtype /Image".len())
+        .any(|w| w == b"/Subtype /Image"),
+      "multi-page sequence PDF must stay 100% vector"
+    );
   }
 }

@@ -98,6 +98,92 @@ pub fn inspect_pdf_pages(pdf_bytes: &[u8]) -> Result<Vec<PdfPageInfo>, PdfOverla
   Ok(out)
 }
 
+/// Merges one or more single-page (or multi-page) pure-vector PDF byte buffers into a single
+/// multi-page PDF document while preserving every page's MediaBox, fonts, and zero-raster streams.
+pub fn merge_vector_pdf_pages(page_pdfs: &[Vec<u8>]) -> Result<Vec<u8>, PdfOverlayError> {
+  if page_pdfs.is_empty() {
+    return Err(PdfOverlayError::InvalidPlacement(
+      "cannot merge an empty list of PDF pages".to_owned(),
+    ));
+  }
+  if page_pdfs.len() == 1 {
+    return Ok(page_pdfs[0].clone());
+  }
+
+  let mut merged = PdfDoc::with_version("1.7");
+  let pages_root_id = merged.new_object_id();
+  let mut next_id = merged.max_id.saturating_add(1);
+  let mut all_kids: Vec<Object> = Vec::with_capacity(page_pdfs.len());
+
+  for (idx, bytes) in page_pdfs.iter().enumerate() {
+    let mut sub = PdfDoc::load_mem(bytes)
+      .map_err(|e| PdfOverlayError::Parse(format!("page PDF #{}: {e}", idx + 1)))?;
+    sub.renumber_objects_with(next_id);
+
+    let sub_root_id = sub
+      .trailer
+      .get(b"Root")
+      .ok()
+      .and_then(|o| o.as_reference().ok());
+    let sub_pages_tree_id = sub_root_id.and_then(|rid| {
+      sub
+        .get_dictionary(rid)
+        .ok()
+        .and_then(|d| d.get(b"Pages").ok())
+        .and_then(|o| o.as_reference().ok())
+    });
+
+    let sub_pages: BTreeMap<u32, ObjectId> = sub.get_pages();
+    if sub_pages.is_empty() {
+      return Err(PdfOverlayError::MalformedPdf(format!(
+        "input PDF #{} contains no pages",
+        idx + 1
+      )));
+    }
+    let page_id_set: std::collections::BTreeSet<ObjectId> = sub_pages.values().copied().collect();
+
+    for (id, mut obj) in sub.objects {
+      if Some(id) == sub_root_id || Some(id) == sub_pages_tree_id {
+        continue;
+      }
+      if page_id_set.contains(&id)
+        && let Ok(dict) = obj.as_dict_mut()
+      {
+        dict.set("Parent", Object::Reference(pages_root_id));
+      }
+      if id.0 > merged.max_id {
+        merged.max_id = id.0;
+      }
+      merged.objects.insert(id, obj);
+    }
+
+    for (_, page_id) in sub_pages {
+      all_kids.push(Object::Reference(page_id));
+    }
+    next_id = merged.max_id.saturating_add(1);
+  }
+
+  let mut pages_dict = Dictionary::new();
+  pages_dict.set("Type", Object::Name(b"Pages".to_vec()));
+  pages_dict.set("Count", Object::Integer(all_kids.len() as i64));
+  pages_dict.set("Kids", Object::Array(all_kids));
+  merged
+    .objects
+    .insert(pages_root_id, Object::Dictionary(pages_dict));
+
+  let mut catalog_dict = Dictionary::new();
+  catalog_dict.set("Type", Object::Name(b"Catalog".to_vec()));
+  catalog_dict.set("Pages", Object::Reference(pages_root_id));
+  let catalog_id = merged.add_object(Object::Dictionary(catalog_dict));
+  merged.trailer.set("Root", Object::Reference(catalog_id));
+
+  let mut out = Vec::new();
+  merged
+    .save_to(&mut out)
+    .map_err(|e| PdfOverlayError::Save(e.to_string()))?;
+  Ok(out)
+}
+
 /// Renders a CodeCard [`Document`] (or specific `step_index`) as a 0-raster vector PDF and
 /// overlays it losslessly onto `base_pdf` at `placement`.
 pub fn overlay_document_on_pdf(
