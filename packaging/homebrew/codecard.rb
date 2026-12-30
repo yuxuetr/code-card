@@ -1,27 +1,27 @@
 class Codecard < Formula
   desc "Pure-Rust AI-native declarative code card and code animation engine"
-  homepage "https://github.com/codecard-dev/codecard"
+  homepage "https://github.com/yuxuetr/code-card"
   version "0.4.0"
   license "MIT"
 
   on_macos do
     on_arm do
-      url "https://github.com/codecard-dev/codecard/releases/download/v#{version}/codecard-v#{version}-aarch64-apple-darwin.tar.gz"
+      url "https://github.com/yuxuetr/code-card/releases/download/v#{version}/codecard-v#{version}-aarch64-apple-darwin.tar.gz"
       sha256 "REPLACE_WITH_AARCH64_APPLE_DARWIN_SHA256"
     end
     on_intel do
-      url "https://github.com/codecard-dev/codecard/releases/download/v#{version}/codecard-v#{version}-x86_64-apple-darwin.tar.gz"
+      url "https://github.com/yuxuetr/code-card/releases/download/v#{version}/codecard-v#{version}-x86_64-apple-darwin.tar.gz"
       sha256 "REPLACE_WITH_X86_64_APPLE_DARWIN_SHA256"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/codecard-dev/codecard/releases/download/v#{version}/codecard-v#{version}-aarch64-unknown-linux-gnu.tar.gz"
+      url "https://github.com/yuxuetr/code-card/releases/download/v#{version}/codecard-v#{version}-aarch64-unknown-linux-gnu.tar.gz"
       sha256 "REPLACE_WITH_AARCH64_LINUX_SHA256"
     end
     on_intel do
-      url "https://github.com/codecard-dev/codecard/releases/download/v#{version}/codecard-v#{version}-x86_64-unknown-linux-gnu.tar.gz"
+      url "https://github.com/yuxuetr/code-card/releases/download/v#{version}/codecard-v#{version}-x86_64-unknown-linux-gnu.tar.gz"
       sha256 "REPLACE_WITH_X86_64_LINUX_SHA256"
     end
   end

@@ -42,7 +42,7 @@
 
 ### 1. 一键脚本安装（macOS / Linux，强制校验 `SHA256SUMS`）
 ```sh
-curl -fsSL https://raw.githubusercontent.com/codecard-dev/codecard/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/yuxuetr/code-card/main/scripts/install.sh | sh
 ```
 
 ### 2. Homebrew（Formula 见 [packaging/homebrew/codecard.rb](packaging/homebrew/codecard.rb)）
