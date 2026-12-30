@@ -8,27 +8,53 @@
 
 不要让概率型图像/视频大模型去“画”代码像素。**CodeCard** 采用“**AI 产出声明式语义 IR，纯 Rust 引擎做 100% 确定性渲染与注入**”的架构：
 
-- **统一声明式 IR（`.codecard.yaml` / `.codecard.json` / `.codecard`）**：支持单卡（`single`）、对比卡（`split`）、差异卡（`diff`）与多步分镜演进（`sequence`），内置代码子串**语义锚点（Semantic Anchor）**避免 AI 数错行号。
-- **零 `<foreignObject>` 纯 Rust 像素级渲染**：`syntect (regex-fancy)` + `two-face`（150+ 语言）+ `cosmic-text` 精确中英混排测量 + 零外部浏览器依赖的纯 SVG 引擎，稳定输出：
-  - **SVG / 2×–4K 透明底 PNG**（`resvg`）
-  - **可复制文字的矢量 PDF**（`svg2pdf`）
-  - **PPTX 幻灯片导出 & 已有 `.pptx` 占位框原位注入**（`codecard pptx inject`）
-  - **AI 视频辅助透明通道代码动画**（纯 Rust Token 级 Magic Move / 聚光灯推镜头 / 打字机 / 终端输出 + SRT 时间戳同步，支持零依赖 PNG 序列帧或管道直出 ProRes 4444 `.mov` / WebM VP9 Alpha / `.mp4`）
-- **AI 自愈闭环**：单文件 CLI + stdio MCP Server + 开源 AI Agent Skill，内置可读性字号下限、溢出、锚点、缺字形与对比度等确定性门禁。
-- **可选桌面工作台**：基于 Dioxus 0.7 + `dioxus-shadcn` 的轻量实时预览与局部微调（微调仅写 `overrides`，不污染语义层）。
+- **统一声明式 IR（`.codecard.yaml` / `.codecard.json` / `.codecard`）**：支持单卡（`single`）、对比卡（`split`）、差异卡（`diff`）与多步分镜演进（`sequence`），内置代码子串**语义锚点（Semantic Anchor）**避免 AI 数错行号，内置单行/多行/多组非连续重点行着重提示（`spotlight` / `band` / `box` / `popout` + `context_lines` 自动折叠 + Token 标注）。
+- **零 `<foreignObject>` 纯 Rust 像素级渲染**：`syntect (regex-fancy)` + `two-face`（199 种语法 + ANSI 终端解析）+ `cosmic-text` 精确中英混排测量 + 内置 SIL OFL 1.1 字体（`JetBrains Mono` + `Inter` + `Noto Sans SC`，并支持 `--font-dir` 外挂 `Maple Mono CN`），零外部动态库依赖，稳定输出：
+  - **SVG / 高清透明 PNG**（`resvg`）
+  - **0 光栅图纯矢量 PDF**（`svg2pdf`，自动降级阴影为纯矢量多层软影）
+  - **独立 16:9 PPTX 幻灯片 & 已有 `.pptx` 占位框原位注入**（`codecard pptx scan` / `inject`）
+  - **（Stage 2）AI 视频辅助透明通道代码动画**（Token 级 Magic Move + 聚光灯滑移 + 推镜头 + SRT 时间戳绑定 + ProRes 4444 / WebM VP9 Alpha）
+- **AI 自愈闭环**：单文件 CLI（15 MB 零外部动态库）+ stdio MCP Server（支持 `include_png_preview: true` 多模态视觉自检）+ 开源 AI Agent Skill（[skills/codecard/](skills/codecard/)），内置 13 项确定性可读性与视觉质检门禁与无损 `--fix`。
+
+## 快速开始 (`v0.1.0`)
+
+```bash
+# 从源码编译单文件 CLI（Rust 1.89+，零 C 工具链依赖）
+cargo build --release -p codecard-cli
+
+# 1. 生成零告警起始模板（single | split | diff | sequence）
+codecard init single --slug tokio-mutex --preset ppt-16x9 -o card.codecard.yaml
+
+# 2. 严格运行 13 项确定性门禁（可加 --fix 自动修复溢出/碰撞/孤立覆盖项）
+codecard validate card.codecard.yaml --strict --json
+
+# 3. 一次导出 SVG / 2x 透明 PNG / 零光栅矢量 PDF / 16:9 PPTX
+codecard render card.codecard.yaml --format svg,png,pdf,pptx --scale 2.0 -o ./out --strict
+
+# 4. 扫描并向已有 .pptx 模板原位注入 300 DPI 代码卡片
+codecard pptx scan deck.pptx --json
+codecard pptx inject deck.pptx card.codecard.yaml -o deck-filled.pptx --scale 3.0
+
+# 5. 启动零依赖 stdio MCP Server（供 AI Agent 调用）
+codecard mcp
+```
 
 ## 当前状态
 
-项目处于 **Stage 0（规划与技术选型验证）**，遵循 Document-First 与 TODO 驱动开发模式。
+- **Stage 0 & Stage 1 (`v0.1.0`) 已全部交付并合入 `main`**（`14/28` 任务完成）：核心引擎、13 项红→绿门禁、SVG/PNG/PDF/PPTX 导出与原位注入、单文件 CLI、stdio MCP Server 与开源 AI Agent Skill 均已通过回归验收。
+- **下一阶段（Stage 2 `v0.2`）**：AI 视频辅助代码动画引擎（`sequence` Token 级 Magic Move、聚光灯滑移、推镜头相机、SRT 卡点与并行透明通道视频管道）。
 
-## 文档索引
+## 文档与资源索引
 
 - 工程规范与协作红线：[AGENTS.md](AGENTS.md)
+- 统一声明式 IR v0.1 规格：[docs/ir-spec-v0.1.md](docs/ir-spec-v0.1.md)
 - 目标、技术决策与演进路线：[docs/vision-and-roadmap.md](docs/vision-and-roadmap.md)
-- 系统架构、IR 概念分层与阶段规划：[docs/architecture-and-phases.md](docs/architecture-and-phases.md)
+- 系统架构与阶段规划：[docs/architecture-and-phases.md](docs/architecture-and-phases.md)
+- 开源 AI Agent Skill 与自动校验 Hook：[skills/codecard/SKILL.md](skills/codecard/SKILL.md)
+- 黄金样例集：[fixtures/](fixtures/)
 - `dioxus-ui` 上游反哺台账：[docs/DIOXUS_UI_FEEDBACK.md](docs/DIOXUS_UI_FEEDBACK.md)
 - 任务进度看板：[TODOs.md](TODOs.md)
 
 ## License
 
-MIT License — see [LICENSE](LICENSE).
+MIT License — see [LICENSE](LICENSE). Bundled fonts are licensed under SIL OFL 1.1 (see [crates/codecard-core/THIRD_PARTY_NOTICES.md](crates/codecard-core/THIRD_PARTY_NOTICES.md)).
