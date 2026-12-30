@@ -10,8 +10,8 @@ authors.workspace = true
 [features]
 default = ["bundled-fonts", "export-raster", "export-pdf", "export-pptx", "schema"]
 bundled-fonts = []
-export-raster = []
-export-pdf = ["export-raster"]
+export-raster = ["dep:resvg"]
+export-pdf = ["export-raster", "dep:svg2pdf"]
 export-pptx = []
 schema = ["dep:schemars"]
 animate = ["export-raster"]
@@ -19,10 +19,12 @@ wasm = []
 
 [dependencies]
 cosmic-text.workspace = true
+resvg = { workspace = true, optional = true }
 schemars = { workspace = true, optional = true }
 serde.workspace = true
 serde-saphyr.workspace = true
 serde_json.workspace = true
+svg2pdf = { workspace = true, optional = true }
 syntect.workspace = true
 thiserror.workspace = true
 two-face.workspace = true

@@ -98,10 +98,12 @@ pub struct LayoutMetrics {
   pub focus_tones: Vec<Tone>,
 }
 
-/// Outer title + subtitle block rendered cleanly above the code window.
+/// Outer or embedded title + subtitle block rendered cleanly for the card.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HeaderBlockLayout {
   pub rect: Rect,
+  pub embedded: bool,
+  pub title_x: f32,
   pub title_y: f32,
   pub title_runs: Vec<ShapedRun>,
   pub subtitle_y: Option<f32>,
@@ -459,23 +461,31 @@ fn build_layout_pass(
   let card_w = (canvas_width - 2.0 * pad).max(280.0);
   let card_x = ((canvas_width - card_w) * 0.5).max(pad);
 
-  // 1. Optional outer title + subtitle header block.
+  // 1. Optional outer title + subtitle header (for opaque canvas) OR embedded inside card
+  //    (when `transparent: true`, ensuring dark cards stay 100% legible on white slides/videos).
+  let embed_header = doc.canvas.transparent;
   let mut cursor_y = pad;
-  let header = build_header_block(
-    doc,
-    step_subtitle.as_deref(),
-    theme,
-    card_x,
-    card_w,
-    cursor_y,
-    font_size,
-    text_engine,
-    mode,
-    &mut metrics,
-  );
-  if let Some(ref h) = header {
-    cursor_y = h.rect.bottom() + 14.0;
-  }
+  let outer_header = if !embed_header {
+    let h = build_header_block(
+      doc,
+      step_subtitle.as_deref(),
+      theme,
+      card_x,
+      card_w,
+      cursor_y,
+      font_size,
+      false,
+      text_engine,
+      mode,
+      &mut metrics,
+    );
+    if let Some(ref hdr) = h {
+      cursor_y = hdr.rect.bottom() + 14.0;
+    }
+    h
+  } else {
+    None
+  };
 
   let card_top = cursor_y;
 
@@ -492,6 +502,30 @@ fn build_layout_pass(
     mode,
   );
   let mut inner_y = chrome.rect.bottom();
+
+  // 2b. Embedded card title banner when `transparent: true`.
+  let embedded_header = if embed_header {
+    let h = build_header_block(
+      doc,
+      step_subtitle.as_deref(),
+      theme,
+      card_x,
+      card_w,
+      inner_y,
+      font_size,
+      true,
+      text_engine,
+      mode,
+      &mut metrics,
+    );
+    if let Some(ref hdr) = h {
+      inner_y = hdr.rect.bottom();
+    }
+    h
+  } else {
+    None
+  };
+  let header = outer_header.or(embedded_header);
 
   // 3. Lay out one or two panes.
   let mut panes = Vec::with_capacity(pane_inputs.len());
@@ -844,6 +878,7 @@ fn build_header_block(
   w: f32,
   y: f32,
   code_font_size: f32,
+  embedded: bool,
   text_engine: &mut TextEngine,
   mode: TextRenderMode,
   metrics: &mut LayoutMetrics,
@@ -852,7 +887,14 @@ fn build_header_block(
   if title.is_empty() {
     return None;
   }
-  let title_size = (code_font_size * 1.25).clamp(16.0, 32.0);
+  let pad_x = if embedded { 20.0 } else { 0.0 };
+  let pad_top = if embedded { 13.0 } else { 0.0 };
+  let pad_bot = if embedded { 11.0 } else { 0.0 };
+  let title_size = if embedded {
+    (code_font_size * 1.04).clamp(15.0, 24.0)
+  } else {
+    (code_font_size * 1.25).clamp(16.0, 32.0)
+  };
   let title_span = StyledSpan {
     text: title.to_string(),
     color: theme.title_fg,
@@ -875,8 +917,8 @@ fn build_header_block(
     });
   }
 
-  let title_y = y + title_size * 0.92;
-  let mut height = title_size * 1.3;
+  let title_y = y + pad_top + title_size * 0.92;
+  let mut height = pad_top + title_size * 1.3;
 
   let subtitle_text = step_subtitle.filter(|s| !s.trim().is_empty()).or_else(|| {
     doc
@@ -887,7 +929,7 @@ fn build_header_block(
   });
 
   let (subtitle_y, subtitle_runs) = if let Some(sub) = subtitle_text {
-    let sub_size = (code_font_size * 0.82).clamp(12.0, 18.0);
+    let sub_size = (code_font_size * 0.78).clamp(12.0, 17.0);
     let sub_span = StyledSpan {
       text: sub.to_string(),
       color: theme.subtitle_fg,
@@ -910,9 +952,12 @@ fn build_header_block(
   } else {
     (None, Vec::new())
   };
+  height += pad_bot;
 
   Some(HeaderBlockLayout {
     rect: Rect::new(x, y, w, height),
+    embedded,
+    title_x: x + pad_x,
     title_y,
     title_runs: shaped_title.runs,
     subtitle_y,
@@ -1266,25 +1311,26 @@ fn layout_pane(
     )
     .max(font_size * 0.6);
 
+  let is_split_pane = input.label.is_some();
   let show_line_numbers = doc.theme.line_numbers;
-  let gutter_x = x + 14.0;
+  let gutter_x = x + if is_split_pane { 10.0 } else { 14.0 };
   let gutter_width = if show_line_numbers {
-    let base = (digits as f32) * char_w + 16.0;
+    let base = (digits as f32) * char_w + if is_split_pane { 10.0 } else { 16.0 };
     if is_diff_pane {
-      base + (digits as f32) * char_w + 22.0
+      base + (digits as f32) * char_w + 30.0
     } else if !line_diff_kinds.is_empty() {
-      base + 16.0
+      base + 24.0
     } else {
       base
     }
   } else if is_diff_pane || !line_diff_kinds.is_empty() {
-    24.0
+    28.0
   } else {
     8.0
   };
 
-  let code_x = gutter_x + gutter_width + 10.0;
-  let right_pad = 22.0;
+  let code_x = gutter_x + gutter_width + if is_split_pane { 6.0 } else { 12.0 };
+  let right_pad = if is_split_pane { 14.0 } else { 22.0 };
   let code_max_width = (x + w - code_x - right_pad).max(120.0);
   let line_height = (font_size * 1.52).round().max(font_size + 6.0);
   let top_pad = 14.0;
@@ -1581,7 +1627,7 @@ fn layout_pane(
         key,
         false,
         item.tone,
-        item.pretty_badge.clone(),
+        item.badge.clone(),
         label_text,
         code_x,
         (first_row_w).clamp(32.0, code_max_width),
@@ -1622,9 +1668,9 @@ fn layout_pane(
       1.0
     };
 
-    let (badge_rect, badge_runs, badge_y) = if let Some(ref btext) = item.pretty_badge {
+    let (badge_rect, badge_runs, badge_y) = if let Some(ref btext) = item.badge {
       let pal = theme.tone(item.tone);
-      let b_sz = (font_size * 0.72).clamp(11.0, 15.0);
+      let b_sz = (font_size * 0.68).clamp(11.0, 14.5);
       let b_span = StyledSpan {
         text: btext.clone(),
         color: pal.badge_fg,

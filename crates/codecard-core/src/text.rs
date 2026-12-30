@@ -5,6 +5,8 @@
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 use std::sync::Arc;
+#[cfg(feature = "export-raster")]
+use std::sync::OnceLock;
 
 use cosmic_text::{
   Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, Weight, Wrap, fontdb,
@@ -169,6 +171,8 @@ pub struct ShapedLine {
 pub struct TextEngine {
   font_system: FontSystem,
   bundle: FontBundle,
+  #[cfg(feature = "export-raster")]
+  usvg_fontdb: OnceLock<Arc<resvg::usvg::fontdb::Database>>,
 }
 
 impl TextEngine {
@@ -180,6 +184,8 @@ impl TextEngine {
     Self {
       font_system,
       bundle,
+      #[cfg(feature = "export-raster")]
+      usvg_fontdb: OnceLock::new(),
     }
   }
 
@@ -193,6 +199,17 @@ impl TextEngine {
   #[must_use]
   pub fn bundle(&self) -> &FontBundle {
     &self.bundle
+  }
+
+  /// Returns a lazily initialized, cached `usvg::fontdb::Database` built strictly from `bundle`.
+  #[cfg(feature = "export-raster")]
+  #[must_use]
+  pub fn usvg_fontdb(&self) -> Arc<resvg::usvg::fontdb::Database> {
+    Arc::clone(
+      self
+        .usvg_fontdb
+        .get_or_init(|| crate::render::export::build_usvg_fontdb(&self.bundle)),
+    )
   }
 
   /// Returns `true` if `family_name` is present in the loaded font database.

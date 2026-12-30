@@ -10,6 +10,7 @@ pub mod highlight;
 pub mod ir;
 pub mod layout;
 pub mod lint;
+pub mod render;
 pub mod text;
 pub mod theme;
 
