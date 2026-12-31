@@ -27,6 +27,7 @@ use codecard_core::{IrFormat, detect_ir_format};
 use serde::Serialize;
 use serde_json::json;
 
+use crate::specdraw_bridge;
 use crate::{format_report_human, load_external_cues, read_input};
 
 /// CLI wrapper for procedural audio SFX preset (`--sfx none|subtle|mechanical`).
@@ -119,6 +120,45 @@ impl VideoFormat {
   }
 }
 
+/// Composite layout preset for `codecard video composite`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CompositeLayout {
+  /// Standard transparent overlay placed directly onto the base video or diagram.
+  #[default]
+  Overlay,
+  /// Picture-in-Picture corner overlay (scales CodeCard to ~46% width over full-frame base).
+  Pip,
+  /// Horizontal 50/50 split-screen (Left: base/SpecDraw diagram, Right: CodeCard animation).
+  SplitH,
+  /// Vertical 50/50 split-screen (Top: base/SpecDraw diagram, Bottom: CodeCard animation).
+  SplitV,
+}
+
+impl CompositeLayout {
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::Overlay => "overlay",
+      Self::Pip => "pip",
+      Self::SplitH => "split-h",
+      Self::SplitV => "split-v",
+    }
+  }
+
+  /// Parses MCP / CLI composite layout names.
+  #[must_use]
+  pub fn parse_name(raw: &str) -> Option<Self> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+      "overlay" | "default" => Some(Self::Overlay),
+      "pip" | "picture-in-picture" => Some(Self::Pip),
+      "split-h" | "splith" | "horizontal" | "side-by-side" => Some(Self::SplitH),
+      "split-v" | "splitv" | "vertical" | "stacked" => Some(Self::SplitV),
+      _ => None,
+    }
+  }
+}
+
 /// Overlay anchor position preset for `codecard video composite`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
 pub enum OverlayPosition {
@@ -188,17 +228,29 @@ pub enum VideoCommand {
     #[arg(long)]
     json: bool,
   },
-  /// Composites a transparent CodeCard animation (`.mov` / `.webm`) cleanly onto a base video.
+  /// Composites a transparent CodeCard animation (`.mov` / `.webm`) cleanly onto a base video, static image, or `.specdraw.yaml` architecture diagram.
   Composite {
-    /// Base background video file (e.g. talking-head or screencast `.mp4`).
+    /// Base background video (`.mp4`), static image (`.png`/`.jpg`), or `.specdraw.yaml` diagram.
     #[arg(long)]
     base: PathBuf,
-    /// Transparent CodeCard overlay video (`.mov` ProRes 4444 or `.webm` VP9 Alpha).
+    /// Transparent CodeCard overlay video (`.mov` ProRes 4444 or `.webm` VP9 Alpha, or `.mp4`).
     #[arg(long)]
     overlay: PathBuf,
     /// Output composited `.mp4` video path.
     #[arg(short, long)]
     output: PathBuf,
+    /// Composition layout (`overlay`, `pip`, `split-h`, `split-v`).
+    #[arg(long, value_enum, default_value_t = CompositeLayout::Overlay)]
+    layout: CompositeLayout,
+    /// Optional narration/music audio track (`.mp3`/`.wav`/`.m4a`) to mux or mix with overlay SFX.
+    #[arg(long)]
+    audio: Option<PathBuf>,
+    /// Theme used when `--base` is a `.specdraw.yaml` diagram (`dark`, `light`, `doc`, `blueprint`, `academic`, `sketch`).
+    #[arg(long = "specdraw-theme", default_value = "dark")]
+    specdraw_theme: String,
+    /// Optional `#RRGGBB` canvas background fill for `split-h` / `split-v` / static-image matte (auto-matched to theme by default).
+    #[arg(long)]
+    bg: Option<String>,
     /// Preset overlay placement (`center`, `top-left`, `top-right`, `bottom-left`, `bottom-right`).
     #[arg(long, value_enum, default_value_t = OverlayPosition::Center)]
     position: OverlayPosition,
@@ -363,6 +415,10 @@ pub fn run_video(
       base,
       overlay,
       output,
+      layout,
+      audio,
+      specdraw_theme,
+      bg,
       position,
       x,
       y,
@@ -374,6 +430,10 @@ pub fn run_video(
         &base,
         &overlay,
         &output,
+        layout,
+        audio.as_deref(),
+        &specdraw_theme,
+        bg.as_deref(),
         position,
         x.as_deref(),
         y.as_deref(),
@@ -386,7 +446,8 @@ pub fn run_video(
         ))
       } else {
         Ok(Some(format!(
-          "composited {} onto {} -> {} ({:.1} ms)",
+          "composited [{}] {} onto {} -> {} ({:.1} ms)",
+          layout.as_str(),
           overlay.display(),
           base.display(),
           output.display(),
@@ -1034,12 +1095,104 @@ fn encode_via_ffmpeg_stdin(
   }
 }
 
-/// Composites a transparent CodeCard animation (`.mov` or `.webm`) onto a base background video.
+fn is_static_image_path(path: &Path) -> bool {
+  path
+    .extension()
+    .and_then(|e| e.to_str())
+    .is_some_and(|ext| {
+      matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "png" | "jpg" | "jpeg" | "webp" | "bmp"
+      )
+    })
+}
+
+fn probe_media_dimensions(path: &Path) -> Option<(u32, u32)> {
+  let out = ProcessCommand::new("ffprobe")
+    .args([
+      "-v",
+      "error",
+      "-select_streams",
+      "v:0",
+      "-show_entries",
+      "stream=width,height",
+      "-of",
+      "csv=s=x:p=0",
+    ])
+    .arg(path)
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null())
+    .output()
+    .ok()?;
+  if !out.status.success() {
+    return None;
+  }
+  let text = String::from_utf8_lossy(&out.stdout);
+  let line = text.lines().next()?.trim();
+  let (w_s, h_s) = line.split_once('x')?;
+  Some((w_s.parse().ok()?, h_s.parse().ok()?))
+}
+
+fn probe_has_audio_stream(path: &Path) -> bool {
+  ProcessCommand::new("ffprobe")
+    .args([
+      "-v",
+      "error",
+      "-select_streams",
+      "a",
+      "-show_entries",
+      "stream=index",
+      "-of",
+      "csv=p=0",
+    ])
+    .arg(path)
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null())
+    .output()
+    .ok()
+    .is_some_and(|out| {
+      out.status.success() && !String::from_utf8_lossy(&out.stdout).trim().is_empty()
+    })
+}
+
+fn normalize_ffmpeg_hex_color(
+  raw: Option<&str>,
+  specdraw_theme: &str,
+) -> Result<(String, String), String> {
+  if let Some(bg) = raw.map(str::trim).filter(|s| !s.is_empty()) {
+    let hex = bg.strip_prefix('#').unwrap_or(bg);
+    if hex.len() != 6 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+      return Err(format!(
+        "invalid `--bg` hex color '{bg}'; expected `#RRGGBB` (e.g. `#0f172a`)"
+      ));
+    }
+    let r = u8::from_str_radix(&hex[0..2], 16).unwrap_or(15);
+    let g = u8::from_str_radix(&hex[2..4], 16).unwrap_or(23);
+    let b = u8::from_str_radix(&hex[4..6], 16).unwrap_or(42);
+    let is_light = (u16::from(r) * 299 + u16::from(g) * 587 + u16::from(b) * 114) / 1000 > 140;
+    let sep = if is_light { "0xcbd5e1" } else { "0x334155" };
+    return Ok((format!("0x{}", hex.to_ascii_lowercase()), sep.to_string()));
+  }
+  match specdraw_theme.trim().to_ascii_lowercase().as_str() {
+    "light" | "editorial-light" | "academic" | "sketch" => {
+      Ok(("0xf8fafc".to_string(), "0xcbd5e1".to_string()))
+    }
+    _ => Ok(("0x0f172a".to_string(), "0x334155".to_string())),
+  }
+}
+
+/// Composites a transparent CodeCard animation (`.mov` / `.webm` / `.mp4`) onto a base video,
+/// static image (`.png` / `.jpg`), or `.specdraw.yaml` architecture diagram with optional
+/// `overlay` / `pip` / `split-h` / `split-v` layouts and `--audio` track mixing.
 #[allow(clippy::too_many_arguments)]
 pub fn composite_overlay(
   base: &Path,
   overlay: &Path,
   output: &Path,
+  layout: CompositeLayout,
+  audio: Option<&Path>,
+  specdraw_theme: &str,
+  bg_hex: Option<&str>,
   position: OverlayPosition,
   x_expr: Option<&str>,
   y_expr: Option<&str>,
@@ -1051,7 +1204,7 @@ pub fn composite_overlay(
     return Err("`codecard video composite` requires `ffmpeg` to be installed on PATH".to_string());
   }
   if !base.exists() {
-    return Err(format!("base video '{}' does not exist", base.display()));
+    return Err(format!("base input '{}' does not exist", base.display()));
   }
   if !overlay.exists() {
     return Err(format!(
@@ -1059,43 +1212,240 @@ pub fn composite_overlay(
       overlay.display()
     ));
   }
+  if let Some(aud) = audio
+    && !aud.exists()
+  {
+    return Err(format!("audio file '{}' does not exist", aud.display()));
+  }
   if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
     fs::create_dir_all(parent)
       .map_err(|e| format!("failed to create directory '{}': {e}", parent.display()))?;
   }
 
-  let (default_x, default_y) = match position {
-    OverlayPosition::Center => ("(W-w)/2", "(H-h)/2"),
-    OverlayPosition::TopLeft => ("48", "48"),
-    OverlayPosition::TopRight => ("W-w-48", "48"),
-    OverlayPosition::BottomLeft => ("48", "H-h-48"),
-    OverlayPosition::BottomRight => ("W-w-48", "H-h-48"),
+  let (bg_color, sep_color) = normalize_ffmpeg_hex_color(bg_hex, specdraw_theme)?;
+
+  // Auto-render `.specdraw.yaml` / `.specdraw.json` base input via optional local `specdraw` CLI.
+  let mut temp_specdraw_png: Option<PathBuf> = None;
+  let mut specdraw_version: Option<String> = None;
+  let effective_base: PathBuf = if specdraw_bridge::is_specdraw_ir_path(base) {
+    let unique = std::time::SystemTime::now()
+      .duration_since(std::time::UNIX_EPOCH)
+      .map_or(0, |d| d.as_nanos());
+    let tmp_png = std::env::temp_dir().join(format!(
+      "codecard-composite-base-{}-{unique}.png",
+      std::process::id()
+    ));
+    let ver = specdraw_bridge::render_specdraw_to_png_file(base, specdraw_theme, 2.0, &tmp_png)?;
+    specdraw_version = Some(ver);
+    temp_specdraw_png = Some(tmp_png.clone());
+    tmp_png
+  } else {
+    base.to_path_buf()
   };
-  let x = x_expr.unwrap_or(default_x);
-  let y = y_expr.unwrap_or(default_y);
 
-  let mut ov_filters: Vec<String> = vec!["format=rgba".to_string()];
-  if (scale - 1.0).abs() > 0.001 {
-    let s = scale.clamp(0.1, 4.0);
-    ov_filters.push(format!("scale=iw*{s:.4}:ih*{s:.4}:flags=lanczos"));
-  }
-  if start_secs > 0.001 {
-    ov_filters.push(format!("setpts=PTS-STARTPTS+{start_secs:.3}/TB"));
-  }
+  let base_is_image = is_static_image_path(&effective_base);
+  let overlay_dims = probe_media_dimensions(overlay).unwrap_or((1920, 1080));
+  let base_has_audio = !base_is_image && probe_has_audio_stream(&effective_base);
+  let overlay_has_audio = probe_has_audio_stream(overlay);
 
+  let (canvas_w, canvas_h) = match layout {
+    CompositeLayout::SplitV if overlay_dims.1 > overlay_dims.0 => (1080u32, 1920u32),
+    CompositeLayout::SplitH | CompositeLayout::SplitV => (1920u32, 1080u32),
+    CompositeLayout::Pip | CompositeLayout::Overlay if base_is_image => (1920u32, 1080u32),
+    CompositeLayout::Pip | CompositeLayout::Overlay => {
+      let (bw, bh) = probe_media_dimensions(&effective_base).unwrap_or((1920, 1080));
+      ((bw & !1).max(2), (bh & !1).max(2))
+    }
+  };
+
+  let shortest_opt = if base_is_image {
+    ":shortest=1"
+  } else {
+    ":eof_action=pass"
+  };
   let enable_clause = if start_secs > 0.001 {
     format!(":enable='gte(t,{start_secs:.3})'")
   } else {
     String::new()
   };
-  let filter_complex = format!(
-    "[1:v]{}[ov];[0:v][ov]overlay=x={x}:y={y}:eof_action=pass{enable_clause},format=yuv420p[vout]",
-    ov_filters.join(",")
-  );
+  let start_pts_clause = if start_secs > 0.001 {
+    format!(",setpts=PTS-STARTPTS+{start_secs:.3}/TB")
+  } else {
+    String::new()
+  };
+
+  let video_filter_complex = match layout {
+    CompositeLayout::Overlay => {
+      let (default_x, default_y) = match position {
+        OverlayPosition::Center => ("(W-w)/2", "(H-h)/2"),
+        OverlayPosition::TopLeft => ("48", "48"),
+        OverlayPosition::TopRight => ("W-w-48", "48"),
+        OverlayPosition::BottomLeft => ("48", "H-h-48"),
+        OverlayPosition::BottomRight => ("W-w-48", "H-h-48"),
+      };
+      let x = x_expr.unwrap_or(default_x);
+      let y = y_expr.unwrap_or(default_y);
+      let mut ov_filters: Vec<String> = vec!["format=rgba".to_string()];
+      if (scale - 1.0).abs() > 0.001 {
+        let s = scale.clamp(0.1, 4.0);
+        ov_filters.push(format!("scale=iw*{s:.4}:ih*{s:.4}:flags=lanczos"));
+      }
+      if start_secs > 0.001 {
+        ov_filters.push(format!("setpts=PTS-STARTPTS+{start_secs:.3}/TB"));
+      }
+      if base_is_image {
+        // Composite static base image cleanly onto harmonious matte with zero black bars.
+        format!(
+          "color=c={bg_color}:s={canvas_w}x{canvas_h}:r=30[bg];\
+[0:v]format=rgba,scale={canvas_w}:{canvas_h}:force_original_aspect_ratio=decrease:flags=lanczos[b0];\
+[bg][b0]overlay=x=(W-w)/2:y=(H-h)/2[base];\
+[1:v]{}[ov];\
+[base][ov]overlay=x={x}:y={y}{shortest_opt}{enable_clause},format=yuv420p[vout]",
+          ov_filters.join(",")
+        )
+      } else {
+        format!(
+          "[1:v]{}[ov];[0:v][ov]overlay=x={x}:y={y}{shortest_opt}{enable_clause},format=yuv420p[vout]",
+          ov_filters.join(",")
+        )
+      }
+    }
+    CompositeLayout::Pip => {
+      // Picture-in-Picture defaults to bottom-right when position was left at Center.
+      let pip_pos = if position == OverlayPosition::Center {
+        OverlayPosition::BottomRight
+      } else {
+        position
+      };
+      let (default_x, default_y) = match pip_pos {
+        OverlayPosition::Center => ("(W-w)/2", "(H-h)/2"),
+        OverlayPosition::TopLeft => ("48", "48"),
+        OverlayPosition::TopRight => ("W-w-48", "48"),
+        OverlayPosition::BottomLeft => ("48", "H-h-48"),
+        OverlayPosition::BottomRight => ("W-w-48", "H-h-48"),
+      };
+      let x = x_expr.unwrap_or(default_x);
+      let y = y_expr.unwrap_or(default_y);
+      let pip_w = (((canvas_w as f32) * 0.46 * scale.clamp(0.25, 2.0)).round() as u32)
+        .clamp(160, canvas_w.saturating_sub(64));
+      let pip_h = (((canvas_h as f32) * 0.48 * scale.clamp(0.25, 2.0)).round() as u32)
+        .clamp(120, canvas_h.saturating_sub(64));
+      if base_is_image {
+        format!(
+          "color=c={bg_color}:s={canvas_w}x{canvas_h}:r=30[bg];\
+[0:v]format=rgba,scale={}:{}:force_original_aspect_ratio=decrease:flags=lanczos[b0];\
+[bg][b0]overlay=x=(W-w)/2:y=(H-h)/2[base];\
+[1:v]format=rgba,scale={pip_w}:{pip_h}:force_original_aspect_ratio=decrease:flags=lanczos{start_pts_clause}[ov];\
+[base][ov]overlay=x={x}:y={y}{shortest_opt}{enable_clause},format=yuv420p[vout]",
+          canvas_w.saturating_sub(64),
+          canvas_h.saturating_sub(64)
+        )
+      } else {
+        format!(
+          "[1:v]format=rgba,scale={pip_w}:{pip_h}:force_original_aspect_ratio=decrease:flags=lanczos{start_pts_clause}[ov];\
+[0:v][ov]overlay=x={x}:y={y}{shortest_opt}{enable_clause},format=yuv420p[vout]"
+        )
+      }
+    }
+    CompositeLayout::SplitH => {
+      let half_w = canvas_w / 2;
+      let pad = 32u32;
+      let panel_w = half_w.saturating_sub(pad * 2);
+      let panel_h = canvas_h.saturating_sub(pad * 2);
+      let base_shortest = if base_is_image { "" } else { ":shortest=1" };
+      let ov_stop = if base_is_image {
+        ":shortest=1"
+      } else {
+        ":eof_action=pass"
+      };
+      format!(
+        "color=c={bg_color}:s={canvas_w}x{canvas_h}:r=30[bg];\
+[0:v]format=rgba,scale={panel_w}:{panel_h}:force_original_aspect_ratio=decrease:flags=lanczos[left];\
+[1:v]format=rgba,scale={panel_w}:{panel_h}:force_original_aspect_ratio=decrease:flags=lanczos{start_pts_clause}[right];\
+[bg][left]overlay=x=({half_w}-w)/2:y=({canvas_h}-h)/2{base_shortest}[step1];\
+[step1]drawbox=x={}:y=56:w=2:h={}:color={sep_color}@0.45:t=fill[step2];\
+[step2][right]overlay=x={half_w}+({half_w}-w)/2:y=({canvas_h}-h)/2{ov_stop}{enable_clause},format=yuv420p[vout]",
+        half_w.saturating_sub(1),
+        canvas_h.saturating_sub(112)
+      )
+    }
+    CompositeLayout::SplitV => {
+      let half_h = canvas_h / 2;
+      let pad = 28u32;
+      let panel_w = canvas_w.saturating_sub(pad * 2);
+      let panel_h = half_h.saturating_sub(pad * 2);
+      let base_shortest = if base_is_image { "" } else { ":shortest=1" };
+      let ov_stop = if base_is_image {
+        ":shortest=1"
+      } else {
+        ":eof_action=pass"
+      };
+      format!(
+        "color=c={bg_color}:s={canvas_w}x{canvas_h}:r=30[bg];\
+[0:v]format=rgba,scale={panel_w}:{panel_h}:force_original_aspect_ratio=decrease:flags=lanczos[top];\
+[1:v]format=rgba,scale={panel_w}:{panel_h}:force_original_aspect_ratio=decrease:flags=lanczos{start_pts_clause}[bot];\
+[bg][top]overlay=x=({canvas_w}-w)/2:y=({half_h}-h)/2{base_shortest}[step1];\
+[step1]drawbox=x=56:y={}:w={}:h=2:color={sep_color}@0.45:t=fill[step2];\
+[step2][bot]overlay=x=({canvas_w}-w)/2:y={half_h}+({half_h}-h)/2{ov_stop}{enable_clause},format=yuv420p[vout]",
+        half_h.saturating_sub(1),
+        canvas_w.saturating_sub(112)
+      )
+    }
+  };
+
+  // Build deterministic audio routing/mixing graph across base, overlay SFX, and external `--audio`.
+  let mut filter_complex = video_filter_complex;
+  let audio_map: Option<&str>;
+  let mut use_shortest_flag = false;
+
+  match (audio.is_some(), base_has_audio, overlay_has_audio) {
+    (true, _, true) => {
+      filter_complex.push_str(
+        ";[2:a]aformat=sample_rates=44100:channel_layouts=stereo[a_ext];\
+[1:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=0.85[a_ov];\
+[a_ext][a_ov]amix=inputs=2:duration=shortest:dropout_transition=2[aout]",
+      );
+      audio_map = Some("[aout]");
+      use_shortest_flag = true;
+    }
+    (true, true, false) => {
+      filter_complex.push_str(
+        ";[2:a]aformat=sample_rates=44100:channel_layouts=stereo[a_ext];\
+[0:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=0.85[a_base];\
+[a_ext][a_base]amix=inputs=2:duration=shortest:dropout_transition=2[aout]",
+      );
+      audio_map = Some("[aout]");
+      use_shortest_flag = true;
+    }
+    (true, false, false) => {
+      audio_map = Some("2:a:0");
+      use_shortest_flag = true;
+    }
+    (false, true, true) => {
+      filter_complex.push_str(
+        ";[0:a]aformat=sample_rates=44100:channel_layouts=stereo[a_base];\
+[1:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=0.85[a_ov];\
+[a_base][a_ov]amix=inputs=2:duration=first:dropout_transition=2[aout]",
+      );
+      audio_map = Some("[aout]");
+    }
+    (false, true, false) => {
+      audio_map = Some("0:a:0");
+    }
+    (false, false, true) => {
+      audio_map = Some("1:a:0");
+    }
+    (false, false, false) => {
+      audio_map = None;
+    }
+  }
 
   let mut cmd = ProcessCommand::new("ffmpeg");
-  cmd.args(["-y", "-hide_banner", "-loglevel", "error", "-i"]);
-  cmd.arg(base);
+  cmd.args(["-y", "-hide_banner", "-loglevel", "error"]);
+  if base_is_image {
+    cmd.args(["-loop", "1", "-framerate", "30"]);
+  }
+  cmd.arg("-i").arg(&effective_base);
 
   // Explicit libvpx-vp9 decoder is mandatory so FFmpeg preserves the alpha channel of WebM VP9!
   if overlay
@@ -1107,29 +1457,41 @@ pub fn composite_overlay(
   }
   cmd.arg("-i").arg(overlay);
 
+  if let Some(aud) = audio {
+    cmd.arg("-i").arg(aud);
+  }
+
   cmd.args([
     "-filter_complex",
     &filter_complex,
     "-map",
     "[vout]",
-    "-map",
-    "0:a?",
     "-c:v",
     "libx264",
     "-crf",
     "18",
     "-preset",
     "fast",
-    "-c:a",
-    "copy",
     "-movflags",
     "+faststart",
   ]);
+  if let Some(amap) = audio_map {
+    cmd.args(["-map", amap, "-c:a", "aac", "-b:a", "192k"]);
+    if use_shortest_flag {
+      cmd.arg("-shortest");
+    }
+  } else {
+    cmd.arg("-an");
+  }
   cmd.arg(output);
 
   let out = cmd
     .output()
-    .map_err(|e| format!("failed to run ffmpeg composite: {e}"))?;
+    .map_err(|e| format!("failed to run ffmpeg composite: {e}"));
+  if let Some(ref tmp_png) = temp_specdraw_png {
+    let _ = fs::remove_file(tmp_png);
+  }
+  let out = out?;
   if !out.status.success() {
     let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
     return Err(format!("ffmpeg composite failed: {stderr}"));
@@ -1139,8 +1501,14 @@ pub fn composite_overlay(
   let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
   Ok(json!({
     "ok": true,
+    "layout": layout.as_str(),
     "base": base.display().to_string(),
     "overlay": overlay.display().to_string(),
+    "audio": audio.map(|p| p.display().to_string()),
+    "has_audio": audio_map.is_some(),
+    "specdraw": specdraw_version,
+    "width": canvas_w,
+    "height": canvas_h,
     "output": output.display().to_string(),
     "bytes": bytes,
     "elapsed_ms": (elapsed_ms * 100.0).round() / 100.0,
@@ -1470,6 +1838,131 @@ mod tests {
       assert_eq!(mp4_res["burned_subtitles"], 3);
       assert!(mp4_out.exists() && fs::metadata(&mp4_out).expect("meta").len() > 2_000);
     }
+
+    let _ = fs::remove_dir_all(&tmp);
+  }
+
+  #[test]
+  fn cli_video_composite_specdraw_split_and_pip_with_audio() {
+    assert_eq!(
+      CompositeLayout::parse_name("split-h"),
+      Some(CompositeLayout::SplitH)
+    );
+    assert_eq!(
+      CompositeLayout::parse_name("split-v"),
+      Some(CompositeLayout::SplitV)
+    );
+    assert_eq!(
+      CompositeLayout::parse_name("pip"),
+      Some(CompositeLayout::Pip)
+    );
+    assert_eq!(
+      normalize_ffmpeg_hex_color(Some("#1e293b"), "dark").expect("hex"),
+      ("0x1e293b".to_string(), "0x334155".to_string())
+    );
+    assert!(normalize_ffmpeg_hex_color(Some("not-hex"), "dark").is_err());
+
+    if detect_ffmpeg().is_none() || specdraw_bridge::detect_specdraw().is_none() {
+      return;
+    }
+
+    let tmp = std::env::temp_dir().join(format!(
+      "codecard-composite-specdraw-test-{}",
+      std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("mkdir");
+
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+      .join("../../fixtures/video-auth-refactor.codecard.json");
+    let mut engine = TextEngine::with_default_fonts();
+
+    // 1. Render a transparent WebM VP9 Alpha overlay with procedural SFX audio.
+    let overlay_webm = tmp.join("overlay.webm");
+    let ov_res = render_video_file(
+      &fixture,
+      VideoFormat::WebmAlpha,
+      &overlay_webm,
+      Some(4),
+      0.35,
+      None,
+      None,
+      false,
+      SfxPreset::Mechanical,
+      false,
+      8,
+      true,
+      crate::ThemePolicy::default(),
+      None,
+      &mut engine,
+    )
+    .expect("render alpha overlay");
+    assert_eq!(ov_res["has_audio"], true);
+
+    // 2. Generate a real SpecDraw architecture diagram IR and a tiny narration WAV.
+    let specdraw_ir = tmp.join("arch.specdraw.yaml");
+    let init_out = ProcessCommand::new("specdraw")
+      .args(["init", "--kind", "arch"])
+      .output()
+      .expect("specdraw init");
+    assert!(init_out.status.success());
+    fs::write(&specdraw_ir, init_out.stdout).expect("write specdraw");
+
+    let narration_wav = tmp.join("narration.wav");
+    let silence = vec![0.02f32; 44_100 * 3];
+    fs::write(
+      &narration_wav,
+      codecard_core::animate::encode_pcm16_mono_wav(&silence, 44_100),
+    )
+    .expect("write wav");
+
+    // 3. Composite in split-h (Left: SpecDraw dark diagram, Right: CodeCard alpha animation + mixed audio).
+    let split_out = tmp.join("split-h.mp4");
+    let split_res = composite_overlay(
+      &specdraw_ir,
+      &overlay_webm,
+      &split_out,
+      CompositeLayout::SplitH,
+      Some(&narration_wav),
+      "dark",
+      None,
+      OverlayPosition::Center,
+      None,
+      None,
+      1.0,
+      0.0,
+    )
+    .expect("composite split-h");
+    assert_eq!(split_res["ok"], true);
+    assert_eq!(split_res["layout"], "split-h");
+    assert_eq!(split_res["has_audio"], true);
+    assert_eq!(split_res["width"], 1920);
+    assert_eq!(split_res["height"], 1080);
+    assert!(split_out.exists() && fs::metadata(&split_out).expect("meta").len() > 5_000);
+    assert_eq!(probe_media_dimensions(&split_out), Some((1920, 1080)));
+    assert!(probe_has_audio_stream(&split_out));
+
+    // 4. Composite in pip mode preserving overlay SFX.
+    let pip_out = tmp.join("pip.mp4");
+    let pip_res = composite_overlay(
+      &specdraw_ir,
+      &overlay_webm,
+      &pip_out,
+      CompositeLayout::Pip,
+      None,
+      "dark",
+      None,
+      OverlayPosition::BottomRight,
+      None,
+      None,
+      1.0,
+      0.0,
+    )
+    .expect("composite pip");
+    assert_eq!(pip_res["ok"], true);
+    assert_eq!(pip_res["layout"], "pip");
+    assert_eq!(pip_res["has_audio"], true);
+    assert!(pip_out.exists() && fs::metadata(&pip_out).expect("meta").len() > 5_000);
 
     let _ = fs::remove_dir_all(&tmp);
   }

@@ -45,7 +45,9 @@ use crate::from_file::{ExtractOptions, extract_document};
 use crate::load_and_bind_external_timeline;
 use crate::markdown::{MdArgs, MdAssetFormat, run_md};
 use crate::templates::StarterKind;
-use crate::video::{OverlayPosition, VideoFormat, composite_overlay, render_video_source};
+use crate::video::{
+  CompositeLayout, OverlayPosition, VideoFormat, composite_overlay, render_video_source,
+};
 
 const SERVER_NAME: &str = "codecard";
 const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -212,8 +214,8 @@ fn dispatch_request(
 fn tool_definitions() -> Value {
   let theme_ids: Vec<&'static str> = ThemePreset::ALL.iter().map(|p| p.id()).collect();
   let backdrop_ids: Vec<&'static str> = BackdropPreset::ALL.iter().map(|p| p.id()).collect();
-  json!([
-    {
+  Value::Array(vec![
+    json!({
       "name": "codecard_schema",
       "description": "Returns the CodeCard IR v0.1 JSON Schema plus available presets, themes, backdrops, focus modes, and diagnostic codes.",
       "inputSchema": {
@@ -225,8 +227,8 @@ fn tool_definitions() -> Value {
           }
         }
       }
-    },
-    {
+    }),
+    json!({
       "name": "codecard_init",
       "description": "Generates a valid, 0-lint starter CodeCard IR document (`single`, `split`, `diff`, or `sequence`) in YAML or JSON.",
       "inputSchema": {
@@ -243,8 +245,8 @@ fn tool_definitions() -> Value {
         },
         "required": ["kind"]
       }
-    },
-    {
+    }),
+    json!({
       "name": "codecard_validate",
       "description": "Validates a CodeCard IR document (inline `source` or local `path`) against all 13 deterministic lint gates, optional `.srt` or TTS JSON timeline alignment, and safe lossless `--fix`.",
       "inputSchema": {
@@ -259,8 +261,8 @@ fn tool_definitions() -> Value {
           "write": { "type": "boolean", "description": "Write fixed IR back to `path` when `fix: true`." }
         }
       }
-    },
-    {
+    }),
+    json!({
       "name": "codecard_render",
       "description": "Validates and renders a CodeCard IR document (`source` or local `path`) to SVG, high-DPI PNG, pure-vector PDF, or 16:9 PPTX. Set `include_png_preview: true` to receive a multimodal PNG image for visual self-inspection.",
       "inputSchema": {
@@ -285,8 +287,8 @@ fn tool_definitions() -> Value {
           "include_png_preview": { "type": "boolean", "description": "Attach rendered PNG as an MCP multimodal image block for visual QA." }
         }
       }
-    },
-    {
+    }),
+    json!({
       "name": "codecard_format",
       "description": "Canonicalizes a CodeCard IR document to YAML or JSON and optionally prunes orphan overrides.",
       "inputSchema": {
@@ -299,8 +301,8 @@ fn tool_definitions() -> Value {
           "write": { "type": "boolean" }
         }
       }
-    },
-    {
+    }),
+    json!({
       "name": "codecard_pptx",
       "description": "Scans an existing `.pptx` template for `{{code:<slug>}}`, `{{diagram:<slug>}}`, `{{asset:<slug>}}`, `descr=\"codecard:<slug>\"`, or `descr=\"specdraw:<slug>\"` placeholders, exports multi-card 16:9 PPTX decks, or injects rendered 300 DPI CodeCard + SpecDraw + PNG assets in-place.",
       "inputSchema": {
@@ -332,8 +334,8 @@ fn tool_definitions() -> Value {
         },
         "required": ["action"]
       }
-    },
-    {
+    }),
+    json!({
       "name": "codecard_video",
       "description": "Renders a `sequence` CodeCard IR (`path` or `source`) into transparent alpha animations (`prores-alpha`, `webm-alpha`, `mp4`, `gif`, or zero-ffmpeg pure-Rust `svg-anim`, `apng`, `png-seq`) with optional SRT/TTS sync, or composites a transparent animation onto a base video (`action: \"composite\"`).",
       "inputSchema": {
@@ -356,8 +358,12 @@ fn tool_definitions() -> Value {
           "strict": { "type": "boolean", "description": "Fail render if any lint warning exists." },
           "include_keyframe_preview": { "type": "boolean", "description": "Attach a mid-transition multimodal PNG preview frame for visual QA." },
           "preview_ms": { "type": "integer", "description": "Optional timestamp (ms) for keyframe preview (defaults to first transition midpoint)." },
-          "base_path": { "type": "string", "description": "Base background video path (for `composite`)." },
-          "overlay_path": { "type": "string", "description": "Transparent overlay `.mov` / `.webm` path (for `composite`)." },
+          "base_path": { "type": "string", "description": "Base background video (`.mp4`), static image (`.png`/`.jpg`), or `.specdraw.yaml` diagram path (for `composite`)." },
+          "overlay_path": { "type": "string", "description": "Transparent overlay `.mov` / `.webm` (or `.mp4`) path (for `composite`)." },
+          "layout": { "type": "string", "enum": ["overlay", "pip", "split-h", "split-v"], "description": "Composite layout mode (default `overlay`; use `split-h`/`split-v`/`pip` for SpecDraw + CodeCard presentations)." },
+          "audio_path": { "type": "string", "description": "Optional external narration/music audio file (`.mp3`/`.wav`/`.m4a`) to mux/mix (for `composite`)." },
+          "specdraw_theme": { "type": "string", "description": "SpecDraw theme when `base_path` is a `.specdraw.yaml` diagram (default `dark`)." },
+          "bg": { "type": "string", "description": "Optional `#RRGGBB` matte fill color for split-screen / static-image compositing." },
           "position": { "type": "string", "enum": ["center", "top-left", "top-right", "bottom-left", "bottom-right"] },
           "x": { "type": "string", "description": "Optional FFmpeg X expression." },
           "y": { "type": "string", "description": "Optional FFmpeg Y expression." },
@@ -365,8 +371,8 @@ fn tool_definitions() -> Value {
         },
         "required": ["out_path"]
       }
-    },
-    {
+    }),
+    json!({
       "name": "codecard_from_file",
       "description": "Deterministically extracts a real source file line slice (`single`), Git diff (`diff`), or Git commit history (`sequence`) directly into CodeCard IR v0.1 to eliminate manual code transcription errors.",
       "inputSchema": {
@@ -387,8 +393,8 @@ fn tool_definitions() -> Value {
         },
         "required": ["file"]
       }
-    },
-    {
+    }),
+    json!({
       "name": "codecard_pdf",
       "description": "Inspects an existing PDF's page dimensions (`action: \"info\"`) or losslessly overlays a CodeCard IR document as a 0-raster pure-vector Form XObject onto a target page whitespace box (`action: \"overlay\"`).",
       "inputSchema": {
@@ -411,8 +417,8 @@ fn tool_definitions() -> Value {
         },
         "required": ["action", "base_pdf"]
       }
-    },
-    {
+    }),
+    json!({
       "name": "codecard_md",
       "description": "Scans Markdown / MDX / Slidev / Marp files or directories for fenced ```codecard blocks, incrementally renders SVG/PNG assets (`mode: \"write\"`), or runs a zero-write CI freshness gate (`mode: \"check\"`).",
       "inputSchema": {
@@ -433,7 +439,7 @@ fn tool_definitions() -> Value {
         },
         "required": ["paths", "mode"]
       }
-    }
+    }),
   ])
 }
 
@@ -1278,6 +1284,20 @@ fn tool_video(engine: &mut TextEngine, args: &Value) -> Value {
       let Some(overlay) = args.get("overlay_path").and_then(Value::as_str) else {
         return tool_err("`overlay_path` is required for `action: \"composite\"`");
       };
+      let layout = args
+        .get("layout")
+        .and_then(Value::as_str)
+        .and_then(CompositeLayout::parse_name)
+        .unwrap_or_default();
+      let audio_path = args
+        .get("audio_path")
+        .and_then(Value::as_str)
+        .map(PathBuf::from);
+      let specdraw_theme = args
+        .get("specdraw_theme")
+        .and_then(Value::as_str)
+        .unwrap_or("dark");
+      let bg = args.get("bg").and_then(Value::as_str);
       let position = args
         .get("position")
         .and_then(Value::as_str)
@@ -1298,6 +1318,10 @@ fn tool_video(engine: &mut TextEngine, args: &Value) -> Value {
         Path::new(base),
         Path::new(overlay),
         &out_path,
+        layout,
+        audio_path.as_deref(),
+        specdraw_theme,
+        bg,
         position,
         x,
         y,

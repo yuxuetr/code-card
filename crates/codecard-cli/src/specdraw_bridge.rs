@@ -227,6 +227,27 @@ pub fn render_specdraw_to_png_bytes(
   bytes_res.map(|bytes| (bytes, version))
 }
 
+/// Renders a SpecDraw IR file directly to `out_png` on disk (used by video compositing).
+pub fn render_specdraw_to_png_file(
+  input: &Path,
+  theme: &str,
+  scale: f32,
+  out_png: &Path,
+) -> Result<String, String> {
+  let (bytes, version) = render_specdraw_to_png_bytes(input, theme, scale)?;
+  if let Some(parent) = out_png.parent().filter(|p| !p.as_os_str().is_empty()) {
+    fs::create_dir_all(parent)
+      .map_err(|e| format!("failed to create directory '{}': {e}", parent.display()))?;
+  }
+  fs::write(out_png, &bytes).map_err(|e| {
+    format!(
+      "failed to write rendered specdraw PNG '{}': {e}",
+      out_png.display()
+    )
+  })?;
+  Ok(version)
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
