@@ -9,9 +9,9 @@ use crate::anchor::{prettify_badge, resolve_anchor};
 use crate::diff::{DiffLineKind, DiffRow, compute_diff, parse_unified_patch};
 use crate::highlight::{FontStyle, HighlightedLine, StyledSpan, highlight_ansi, highlight_code};
 use crate::ir::{
-  Annotation, AnnotationPlacement, CanvasPreset, Card, ChromeStyle, CodePane, DiffCard, DiffMark,
-  DiffMarkKind, DiffView, Document, FocusMode, FocusSpec, FoldRange, Overrides, SingleCard,
-  SplitCard, SplitLayout, TerminalDock, ThemeConfig, Tone, WrapMode,
+  Annotation, AnnotationPlacement, CanvasPreset, Card, ChromeStyle, CodePane, CoverSpec, DiffCard,
+  DiffMark, DiffMarkKind, DiffView, Document, FocusMode, FocusSpec, FoldRange, Overrides,
+  SingleCard, SplitCard, SplitLayout, TerminalDock, ThemeConfig, Tone, WrapMode,
 };
 use crate::text::{FontRole, MissingGlyphHit, ShapedLine, ShapedRun, TextEngine, TextRenderMode};
 use crate::theme::{BackdropError, ResolvedBackdrop, ResolvedTheme, ThemeError};
@@ -104,10 +104,47 @@ pub struct HeaderBlockLayout {
   pub rect: Rect,
   pub embedded: bool,
   pub title_x: f32,
-  pub title_y: f32,
-  pub title_runs: Vec<ShapedRun>,
-  pub subtitle_y: Option<f32>,
-  pub subtitle_runs: Vec<ShapedRun>,
+  pub title_lines: Vec<(f32, Vec<ShapedRun>)>,
+  pub subtitle_lines: Vec<(f32, Vec<ShapedRun>)>,
+}
+
+/// Collision-free slide/step progress capsule (e.g., `02 / 06`) for `sequence` cards.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProgressBadgeLayout {
+  pub text: String,
+  pub rect: Rect,
+  pub text_x: f32,
+  pub text_y: f32,
+  pub runs: Vec<ShapedRun>,
+  pub tone: Tone,
+  /// `true` when rendered inside `<g clip-path="url(#card-clip)">`, `false` in the outer header.
+  pub in_card: bool,
+}
+
+/// One laid-out topic tag pill on a [`CoverLayout`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct CoverTagLayout {
+  pub rect: Rect,
+  pub text_x: f32,
+  pub text_y: f32,
+  pub runs: Vec<ShapedRun>,
+}
+
+/// Typographic cover slide layout replacing the code pane on a cover [`SequenceStep`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct CoverLayout {
+  pub tone: Tone,
+  pub accent_bar_rect: Rect,
+  pub eyebrow_rect: Option<Rect>,
+  pub eyebrow_x: f32,
+  pub eyebrow_y: f32,
+  pub eyebrow_runs: Vec<ShapedRun>,
+  pub title_x: f32,
+  pub title_lines: Vec<(f32, Vec<ShapedRun>)>,
+  pub divider_rect: Rect,
+  pub subtitle_x: f32,
+  pub subtitle_lines: Vec<(f32, Vec<ShapedRun>)>,
+  pub tags: Vec<CoverTagLayout>,
 }
 
 /// Window chrome bar layout (macOS traffic lights / minimal / terminal / none).
@@ -295,6 +332,8 @@ pub struct CardLayout {
   pub effective_font_size: f32,
   pub min_font_size: f32,
   pub header: Option<HeaderBlockLayout>,
+  pub progress_badge: Option<ProgressBadgeLayout>,
+  pub cover: Option<CoverLayout>,
   pub card_rect: Rect,
   pub chrome: ChromeLayout,
   pub split_layout: Option<SplitLayout>,
@@ -497,6 +536,7 @@ const fn default_start_font_size(preset: CanvasPreset) -> f32 {
     CanvasPreset::PptHalf => 17.0,
     CanvasPreset::Video16x9 => 25.0,
     CanvasPreset::Video9x16 => 23.0,
+    CanvasPreset::Social3x4 => 23.0,
     CanvasPreset::Square => 20.0,
     CanvasPreset::A4Print => 13.0,
   }
@@ -544,6 +584,46 @@ fn build_layout_pass(
   let code_font_css = text_engine.css_font_stack(FontRole::Code, custom_font);
   let mut metrics = LayoutMetrics::default();
 
+  // Optional progress badge label for multi-step sequence cards (`01 / 06`).
+  let progress_label = match &doc.card {
+    Card::Sequence(seq) if seq.progress_badge && !seq.steps.is_empty() => {
+      let total = seq.steps.len();
+      let width = if total >= 100 { 3 } else { 2 };
+      let current = (step_index + 1).min(total);
+      Some(format!("{current:0width$} / {total:0width$}"))
+    }
+    _ => None,
+  };
+
+  // Dedicated typographic cover step layout when `step.cover` is set on a sequence step.
+  if let Card::Sequence(seq) = &doc.card {
+    if step_index >= seq.steps.len() {
+      return Err(LayoutError::StepOutOfBounds {
+        index: step_index,
+        len: seq.steps.len(),
+      });
+    }
+    if let Some(ref cover_spec) = seq.steps[step_index].cover {
+      return build_cover_card_layout(
+        doc,
+        step_index,
+        cover_spec,
+        progress_label.as_deref(),
+        theme,
+        backdrop,
+        font_size,
+        fixed_w,
+        fixed_h,
+        step_overrides,
+        code_font_family,
+        code_font_css,
+        text_engine,
+        mode,
+        metrics,
+      );
+    }
+  }
+
   // Extract normalized pane inputs, header filename/language, and terminal dock.
   let (
     pane_inputs,
@@ -564,9 +644,26 @@ fn build_layout_pass(
   let card_w = (canvas_width - 2.0 * pad).max(280.0);
   let card_x = ((canvas_width - card_w) * 0.5).max(pad);
 
+  // Measure optional progress badge pill up front so headers reserve clean collision-free room.
+  let embed_header = doc.canvas.transparent || backdrop.is_some();
+  let badge_metrics = progress_label.as_deref().map(|lbl| {
+    measure_progress_badge(
+      lbl,
+      Tone::Accent,
+      embed_header,
+      font_size,
+      theme,
+      text_engine,
+      mode,
+      &mut metrics,
+    )
+  });
+  let header_badge_reserve = badge_metrics
+    .as_ref()
+    .map_or(0.0, |(_, _, bw, _)| *bw + 16.0);
+
   // 1. Optional outer title + subtitle header (for opaque solid canvas) OR embedded inside card
   //    (when `transparent: true` or a gradient `backdrop` is active, guaranteeing WCAG-AA contrast).
-  let embed_header = doc.canvas.transparent || backdrop.is_some();
   let mut cursor_y = pad;
   let outer_header = if !embed_header {
     let h = build_header_block(
@@ -578,6 +675,7 @@ fn build_layout_pass(
       cursor_y,
       font_size,
       false,
+      header_badge_reserve,
       text_engine,
       mode,
       &mut metrics,
@@ -606,7 +704,7 @@ fn build_layout_pass(
   );
   let mut inner_y = chrome.rect.bottom();
 
-  // 2b. Embedded card title banner when `transparent: true`.
+  // 2b. Embedded card title banner when `transparent: true` or gradient `backdrop` is active.
   let embedded_header = if embed_header {
     let h = build_header_block(
       doc,
@@ -617,6 +715,7 @@ fn build_layout_pass(
       inner_y,
       font_size,
       true,
+      header_badge_reserve,
       text_engine,
       mode,
       &mut metrics,
@@ -629,6 +728,28 @@ fn build_layout_pass(
     None
   };
   let header = outer_header.or(embedded_header);
+
+  // 2c. Place optional progress badge collision-free in header, chrome, or reserved top strip.
+  let progress_badge = badge_metrics.map(|(text, runs, bw, bh)| {
+    if let Some(ref hdr) = header {
+      let right_pad = if hdr.embedded { 20.0 } else { 0.0 };
+      let bx = (hdr.rect.right() - right_pad - bw).max(hdr.title_x);
+      let by = hdr.rect.y + ((hdr.rect.h - bh) * 0.5).max(0.0);
+      finalize_progress_badge(text, runs, bx, by, bw, bh, Tone::Accent, hdr.embedded)
+    } else if chrome.style != ChromeStyle::None && chrome.rect.h > 0.0 {
+      let right_edge = chrome
+        .language_rect
+        .map_or(chrome.rect.right() - 14.0, |lr| lr.x - 8.0);
+      let bx = (right_edge - bw).max(chrome.rect.x + 14.0);
+      let by = chrome.rect.y + ((chrome.rect.h - bh) * 0.5).max(0.0);
+      finalize_progress_badge(text, runs, bx, by, bw, bh, Tone::Accent, true)
+    } else {
+      let bx = (card_x + card_w - 16.0 - bw).max(card_x + 16.0);
+      let by = inner_y + 10.0;
+      inner_y += bh + 16.0;
+      finalize_progress_badge(text, runs, bx, by, bw, bh, Tone::Accent, true)
+    }
+  });
 
   // 3. Lay out one or two panes.
   let mut panes = Vec::with_capacity(pane_inputs.len());
@@ -810,6 +931,8 @@ fn build_layout_pass(
     effective_font_size: font_size,
     min_font_size: doc.canvas.effective_min_font_size(),
     header,
+    progress_badge,
+    cover: None,
     card_rect,
     chrome,
     split_layout,
@@ -1030,6 +1153,522 @@ fn estimate_auto_canvas_width(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn measure_progress_badge(
+  label: &str,
+  tone: Tone,
+  in_card: bool,
+  code_font_size: f32,
+  theme: &ResolvedTheme,
+  text_engine: &mut TextEngine,
+  mode: TextRenderMode,
+  metrics: &mut LayoutMetrics,
+) -> (String, Vec<ShapedRun>, f32, f32) {
+  let badge_sz = (code_font_size * 0.66).clamp(11.5, 15.0);
+  let ink = if in_card {
+    theme.callout_label_fg(tone)
+  } else {
+    theme.title_fg
+  };
+  let span = StyledSpan {
+    text: label.to_string(),
+    color: ink,
+    bg: None,
+    style: FontStyle {
+      bold: true,
+      italic: false,
+      underline: false,
+    },
+    byte_start: 0,
+    byte_end: label.len(),
+  };
+  let shaped = text_engine.shape_spans(&[span], FontRole::Ui, badge_sz, None, true, mode);
+  for hit in shaped.missing_glyphs {
+    metrics.missing_glyphs.push(LineMissingGlyph {
+      path: "card.progress_badge".to_string(),
+      display_line: None,
+      hit,
+    });
+  }
+  let bw = (shaped.width + 20.0).max(58.0);
+  let bh = (badge_sz + 12.0).clamp(24.0, 30.0);
+  (label.to_string(), shaped.runs, bw, bh)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finalize_progress_badge(
+  text: String,
+  runs: Vec<ShapedRun>,
+  x: f32,
+  y: f32,
+  w: f32,
+  h: f32,
+  tone: Tone,
+  in_card: bool,
+) -> ProgressBadgeLayout {
+  let font_sz = runs.first().map_or(13.0, |r| r.font_size);
+  ProgressBadgeLayout {
+    text,
+    rect: Rect::new(x, y, w, h),
+    text_x: x + 10.0,
+    text_y: y + h * 0.5 + font_sz * 0.34,
+    runs,
+    tone,
+    in_card,
+  }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_cover_card_layout(
+  doc: &Document,
+  step_index: usize,
+  cover_spec: &CoverSpec,
+  progress_label: Option<&str>,
+  theme: &ResolvedTheme,
+  backdrop: Option<&ResolvedBackdrop>,
+  code_font_size: f32,
+  fixed_w: Option<f32>,
+  fixed_h: Option<f32>,
+  step_overrides: StepLayoutOverrides,
+  code_font_family: String,
+  code_font_css: String,
+  text_engine: &mut TextEngine,
+  mode: TextRenderMode,
+  mut metrics: LayoutMetrics,
+) -> Result<CardLayout, LayoutError> {
+  let pad = doc.canvas.padding as f32;
+  let canvas_width = fixed_w.unwrap_or(960.0);
+  let card_w = (canvas_width - 2.0 * pad).max(280.0);
+  let card_x = ((canvas_width - card_w) * 0.5).max(pad);
+  let card_top = pad;
+  let inner_pad_x = (card_w * 0.085).clamp(32.0, 72.0);
+  let content_x = card_x + inner_pad_x;
+  let content_w = (card_w - inner_pad_x * 2.0).max(200.0);
+  let step_path = format!("card.steps[{step_index}].cover");
+  metrics.focus_tones.push(cover_spec.tone);
+
+  // Measure optional progress badge at top-right inside the cover card.
+  let progress_badge = progress_label.map(|lbl| {
+    let (text, runs, bw, bh) = measure_progress_badge(
+      lbl,
+      cover_spec.tone,
+      true,
+      code_font_size,
+      theme,
+      text_engine,
+      mode,
+      &mut metrics,
+    );
+    let bx = (card_x + card_w - inner_pad_x - bw).max(content_x);
+    let by = card_top + 30.0;
+    finalize_progress_badge(text, runs, bx, by, bw, bh, cover_spec.tone, true)
+  });
+
+  let top_safe = progress_badge
+    .as_ref()
+    .map_or(card_top + 48.0, |b| b.rect.bottom() + 24.0);
+  let bottom_pad = 52.0f32;
+  let has_footer = doc
+    .meta
+    .caption
+    .as_deref()
+    .is_some_and(|s| !s.trim().is_empty())
+    || doc
+      .meta
+      .watermark
+      .as_deref()
+      .is_some_and(|s| !s.trim().is_empty());
+  let footer_reserve = if has_footer { 42.0 } else { 0.0 };
+
+  // Pick generous display title scale and gracefully step down if a long title would overflow
+  // the fixed vertical canvas height.
+  let max_stack_h = fixed_h.map(|h| {
+    let avail_card = (h - pad * 2.0 - footer_reserve).max(320.0);
+    (avail_card - (top_safe - card_top) - bottom_pad).max(220.0)
+  });
+
+  let mut title_size = (card_w * 0.056).clamp(26.0, 56.0);
+  let min_title_size = 24.0f32;
+
+  let mut layout_cover_stack = |t_sz: f32, record_glyphs: bool, metrics: &mut LayoutMetrics| {
+    let mut stack_y = 0.0f32;
+
+    // 1. Optional eyebrow pill.
+    let (eyebrow_rect, eyebrow_x, eyebrow_y, eyebrow_runs) = if let Some(eyebrow) = cover_spec
+      .eyebrow
+      .as_deref()
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+    {
+      let eb_sz = (t_sz * 0.32).clamp(13.0, 18.0);
+      let eb_span = StyledSpan {
+        text: eyebrow.to_string(),
+        color: theme.callout_label_fg(cover_spec.tone),
+        bg: None,
+        style: FontStyle {
+          bold: true,
+          italic: false,
+          underline: false,
+        },
+        byte_start: 0,
+        byte_end: eyebrow.len(),
+      };
+      let shaped = text_engine.shape_spans(&[eb_span], FontRole::Ui, eb_sz, None, true, mode);
+      if record_glyphs {
+        for hit in shaped.missing_glyphs {
+          metrics.missing_glyphs.push(LineMissingGlyph {
+            path: format!("{step_path}.eyebrow"),
+            display_line: None,
+            hit,
+          });
+        }
+      }
+      let eb_w = (shaped.width + 24.0).min(content_w);
+      let eb_h = (eb_sz + 14.0).clamp(28.0, 34.0);
+      let rect = Rect::new(content_x, stack_y, eb_w, eb_h);
+      let tx = rect.x + 12.0;
+      let ty = rect.y + eb_h * 0.5 + eb_sz * 0.34;
+      stack_y += eb_h + 22.0;
+      (Some(rect), tx, ty, shaped.runs)
+    } else {
+      (None, content_x, stack_y, Vec::new())
+    };
+
+    // 2. Hero bold wrapped title.
+    let title_text = cover_spec.title.trim();
+    let title_lh = (t_sz * 1.26).round().max(t_sz + 8.0);
+    let title_span = StyledSpan {
+      text: title_text.to_string(),
+      color: theme.title_fg,
+      bg: None,
+      style: FontStyle {
+        bold: true,
+        italic: false,
+        underline: false,
+      },
+      byte_start: 0,
+      byte_end: title_text.len(),
+    };
+    let wrapped_title =
+      text_engine.wrap_spans(&[title_span], FontRole::Ui, t_sz, None, content_w, false);
+    let mut title_lines = Vec::with_capacity(wrapped_title.len());
+    for chunk in &wrapped_title {
+      let shaped = text_engine.shape_spans(chunk, FontRole::Ui, t_sz, None, true, mode);
+      if record_glyphs {
+        for hit in shaped.missing_glyphs {
+          metrics.missing_glyphs.push(LineMissingGlyph {
+            path: format!("{step_path}.title"),
+            display_line: None,
+            hit,
+          });
+        }
+      }
+      title_lines.push((stack_y + t_sz * 0.90, shaped.runs));
+      stack_y += title_lh;
+    }
+
+    // 3. Short accent divider rule.
+    stack_y += 14.0;
+    let divider_rect = Rect::new(content_x, stack_y, 72.0, 4.0);
+    stack_y += 28.0;
+
+    // 4. Optional supporting subtitle.
+    let mut subtitle_lines = Vec::new();
+    if let Some(sub) = cover_spec
+      .subtitle
+      .as_deref()
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+    {
+      let sub_sz = (t_sz * 0.44).clamp(16.0, 26.0);
+      let sub_lh = (sub_sz * 1.44).round().max(sub_sz + 6.0);
+      let sub_span = StyledSpan {
+        text: sub.to_string(),
+        color: theme.subtitle_fg,
+        bg: None,
+        style: FontStyle::default(),
+        byte_start: 0,
+        byte_end: sub.len(),
+      };
+      let wrapped_sub =
+        text_engine.wrap_spans(&[sub_span], FontRole::Ui, sub_sz, None, content_w, false);
+      for chunk in &wrapped_sub {
+        let shaped = text_engine.shape_spans(chunk, FontRole::Ui, sub_sz, None, true, mode);
+        if record_glyphs {
+          for hit in shaped.missing_glyphs {
+            metrics.missing_glyphs.push(LineMissingGlyph {
+              path: format!("{step_path}.subtitle"),
+              display_line: None,
+              hit,
+            });
+          }
+        }
+        subtitle_lines.push((stack_y + sub_sz * 0.88, shaped.runs));
+        stack_y += sub_lh;
+      }
+      stack_y += 22.0;
+    }
+
+    // 5. Optional wrapped topic tag pills.
+    let mut tags = Vec::new();
+    let non_empty_tags: Vec<&str> = cover_spec
+      .tags
+      .iter()
+      .map(|s| s.trim())
+      .filter(|s| !s.is_empty())
+      .collect();
+    if !non_empty_tags.is_empty() {
+      let tag_sz = (t_sz * 0.34).clamp(13.5, 19.0);
+      let tag_h = (tag_sz + 16.0).clamp(30.0, 38.0);
+      let gap_x = 10.0f32;
+      let gap_y = 10.0f32;
+      let mut tx = content_x;
+      let mut ty = stack_y;
+      for (tag_idx, tag) in non_empty_tags.iter().enumerate() {
+        let tag_span = StyledSpan {
+          text: (*tag).to_string(),
+          color: theme.title_fg,
+          bg: None,
+          style: FontStyle {
+            bold: true,
+            italic: false,
+            underline: false,
+          },
+          byte_start: 0,
+          byte_end: tag.len(),
+        };
+        let shaped = text_engine.shape_spans(&[tag_span], FontRole::Ui, tag_sz, None, true, mode);
+        if record_glyphs {
+          for hit in shaped.missing_glyphs {
+            metrics.missing_glyphs.push(LineMissingGlyph {
+              path: format!("{step_path}.tags[{tag_idx}]"),
+              display_line: None,
+              hit,
+            });
+          }
+        }
+        let pill_w = (shaped.width + 26.0).min(content_w);
+        if tx > content_x + 0.5 && tx + pill_w > content_x + content_w + 0.5 {
+          tx = content_x;
+          ty += tag_h + gap_y;
+        }
+        tags.push(CoverTagLayout {
+          rect: Rect::new(tx, ty, pill_w, tag_h),
+          text_x: tx + 13.0,
+          text_y: ty + tag_h * 0.5 + tag_sz * 0.34,
+          runs: shaped.runs,
+        });
+        tx += pill_w + gap_x;
+      }
+      stack_y = ty + tag_h;
+    }
+
+    (
+      stack_y,
+      eyebrow_rect,
+      eyebrow_x,
+      eyebrow_y,
+      eyebrow_runs,
+      title_lines,
+      divider_rect,
+      subtitle_lines,
+      tags,
+    )
+  };
+
+  if let Some(budget_h) = max_stack_h {
+    while title_size > min_title_size + 0.5 {
+      let (stack_h, ..) = layout_cover_stack(title_size, false, &mut metrics);
+      if stack_h <= budget_h {
+        break;
+      }
+      title_size = (title_size - 2.0).max(min_title_size);
+    }
+  }
+
+  let (
+    stack_h,
+    mut eyebrow_rect,
+    eyebrow_x,
+    mut eyebrow_y,
+    eyebrow_runs,
+    mut title_lines,
+    mut divider_rect,
+    mut subtitle_lines,
+    mut tags,
+  ) = layout_cover_stack(title_size, true, &mut metrics);
+
+  let min_card_h = (top_safe - card_top) + stack_h + bottom_pad;
+  let card_h = match fixed_h {
+    Some(h) => {
+      let avail_h = (h - pad * 2.0 - footer_reserve).max(min_card_h);
+      let target_h = (avail_h * 0.72).round().max(min_card_h);
+      target_h.min(avail_h)
+    }
+    None => min_card_h.max(400.0),
+  };
+  let card_rect = Rect::new(card_x, card_top, card_w, card_h);
+
+  // Optically center the hero typography stack vertically inside [top_safe .. card_bottom - bottom_pad].
+  let avail_inner_h = (card_rect.bottom() - bottom_pad - top_safe).max(stack_h);
+  let stack_offset_y = top_safe + ((avail_inner_h - stack_h) * 0.46).max(0.0);
+
+  if let Some(ref mut er) = eyebrow_rect {
+    er.y += stack_offset_y;
+  }
+  eyebrow_y += stack_offset_y;
+  for (ly, _) in &mut title_lines {
+    *ly += stack_offset_y;
+  }
+  divider_rect.y += stack_offset_y;
+  for (ly, _) in &mut subtitle_lines {
+    *ly += stack_offset_y;
+  }
+  for tag in &mut tags {
+    tag.rect.y += stack_offset_y;
+    tag.text_y += stack_offset_y;
+  }
+
+  let cover = CoverLayout {
+    tone: cover_spec.tone,
+    accent_bar_rect: Rect::new(card_x, card_top, card_w, 6.0),
+    eyebrow_rect,
+    eyebrow_x,
+    eyebrow_y,
+    eyebrow_runs,
+    title_x: content_x,
+    title_lines,
+    divider_rect,
+    subtitle_x: content_x,
+    subtitle_lines,
+    tags,
+  };
+
+  let chrome = ChromeLayout {
+    style: ChromeStyle::None,
+    rect: Rect::new(card_x, card_top, card_w, 0.0),
+    filename: None,
+    filename_runs: Vec::new(),
+    filename_x: card_x,
+    filename_y: card_top,
+    language_badge: None,
+    language_runs: Vec::new(),
+    language_rect: None,
+    language_y: card_top,
+  };
+
+  // Optional caption & creator watermark shared cleanly below the cover card frame.
+  let footer_ink = backdrop.map_or(theme.subtitle_fg, ResolvedBackdrop::contrasting_ink);
+  let mut caption_width = 0.0f32;
+  let mut caption = doc
+    .meta
+    .caption
+    .as_deref()
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .map(|cap| {
+      let cap_size = (code_font_size * 0.76).clamp(12.0, 16.5);
+      let span = StyledSpan {
+        text: cap.to_string(),
+        color: footer_ink,
+        bg: None,
+        style: FontStyle::default(),
+        byte_start: 0,
+        byte_end: cap.len(),
+      };
+      let shaped = text_engine.shape_spans(&[span], FontRole::Ui, cap_size, None, true, mode);
+      caption_width = shaped.width;
+      let cap_y = card_rect.bottom() + 26.0;
+      let cap_x = card_x + ((card_w - shaped.width) * 0.5).max(0.0);
+      CaptionLayout {
+        x: cap_x,
+        y: cap_y,
+        runs: shaped.runs,
+      }
+    });
+
+  let watermark = doc
+    .meta
+    .watermark
+    .as_deref()
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .map(|wm| {
+      let wm_size = (code_font_size * 0.70).clamp(11.0, 14.5);
+      let span = StyledSpan {
+        text: wm.to_string(),
+        color: footer_ink,
+        bg: None,
+        style: FontStyle::default(),
+        byte_start: 0,
+        byte_end: wm.len(),
+      };
+      let shaped = text_engine.shape_spans(&[span], FontRole::Ui, wm_size, None, true, mode);
+      let wm_x = (card_x + card_w - shaped.width - 4.0).max(card_x);
+      let mut wm_y = card_rect.bottom() + 26.0;
+      if let Some(ref mut cap) = caption
+        && cap.x + caption_width + 16.0 > wm_x
+      {
+        let left_cap_x = card_x + 4.0;
+        if left_cap_x + caption_width + 16.0 <= wm_x {
+          cap.x = left_cap_x;
+        } else {
+          wm_y = cap.y + 18.0;
+        }
+      }
+      CaptionLayout {
+        x: wm_x,
+        y: wm_y,
+        runs: shaped.runs,
+      }
+    });
+
+  let content_bottom = caption
+    .as_ref()
+    .map_or(card_rect.bottom(), |c| c.y + 12.0)
+    .max(
+      watermark
+        .as_ref()
+        .map_or(card_rect.bottom(), |w| w.y + 12.0),
+    );
+  let natural_height = content_bottom + pad;
+  let canvas_height = fixed_h.map_or(natural_height, |h| h.max(natural_height));
+
+  let mut layout = CardLayout {
+    canvas_width,
+    canvas_height,
+    transparent: doc.canvas.transparent,
+    backdrop: backdrop.cloned(),
+    theme: theme.clone(),
+    theme_config: doc.theme.clone(),
+    code_font_family,
+    code_font_css,
+    effective_font_size: code_font_size.max(doc.canvas.effective_min_font_size()),
+    min_font_size: doc.canvas.effective_min_font_size(),
+    header: None,
+    progress_badge,
+    cover: Some(cover),
+    card_rect,
+    chrome,
+    split_layout: None,
+    panes: Vec::new(),
+    terminal: None,
+    caption,
+    watermark,
+    metrics,
+  };
+
+  if !step_overrides.skip_vertical_center
+    && let Some(target_h) = fixed_h
+    && target_h > natural_height + 2.0
+  {
+    let dy = ((target_h - natural_height) * 0.5).floor();
+    shift_layout_y(&mut layout, dy);
+  }
+
+  Ok(layout)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn build_header_block(
   doc: &Document,
   step_subtitle: Option<&str>,
@@ -1039,6 +1678,7 @@ fn build_header_block(
   y: f32,
   code_font_size: f32,
   embedded: bool,
+  right_reserve: f32,
   text_engine: &mut TextEngine,
   mode: TextRenderMode,
   metrics: &mut LayoutMetrics,
@@ -1050,11 +1690,13 @@ fn build_header_block(
   let pad_x = if embedded { 20.0 } else { 0.0 };
   let pad_top = if embedded { 13.0 } else { 0.0 };
   let pad_bot = if embedded { 11.0 } else { 0.0 };
+  let max_text_w = (w - pad_x * 2.0 - right_reserve).max(160.0);
   let title_size = if embedded {
     (code_font_size * 1.04).clamp(15.0, 24.0)
   } else {
     (code_font_size * 1.25).clamp(16.0, 32.0)
   };
+  let title_lh = (title_size * 1.3).round().max(title_size + 4.0);
   let title_span = StyledSpan {
     text: title.to_string(),
     color: theme.title_fg,
@@ -1067,18 +1709,28 @@ fn build_header_block(
     byte_start: 0,
     byte_end: title.len(),
   };
-  let shaped_title =
-    text_engine.shape_spans(&[title_span], FontRole::Ui, title_size, None, true, mode);
-  for hit in shaped_title.missing_glyphs {
-    metrics.missing_glyphs.push(LineMissingGlyph {
-      path: "meta.title".to_string(),
-      display_line: None,
-      hit,
-    });
+  let wrapped_title = text_engine.wrap_spans(
+    &[title_span],
+    FontRole::Ui,
+    title_size,
+    None,
+    max_text_w,
+    false,
+  );
+  let mut height = pad_top;
+  let mut title_lines = Vec::with_capacity(wrapped_title.len());
+  for chunk in &wrapped_title {
+    let shaped = text_engine.shape_spans(chunk, FontRole::Ui, title_size, None, true, mode);
+    for hit in shaped.missing_glyphs {
+      metrics.missing_glyphs.push(LineMissingGlyph {
+        path: "meta.title".to_string(),
+        display_line: None,
+        hit,
+      });
+    }
+    title_lines.push((y + height + title_size * 0.92, shaped.runs));
+    height += title_lh;
   }
-
-  let title_y = y + pad_top + title_size * 0.92;
-  let mut height = pad_top + title_size * 1.3;
 
   let subtitle_text = step_subtitle.filter(|s| !s.trim().is_empty()).or_else(|| {
     doc
@@ -1088,8 +1740,10 @@ fn build_header_block(
       .filter(|s| !s.trim().is_empty())
   });
 
-  let (subtitle_y, subtitle_runs) = if let Some(sub) = subtitle_text {
+  let mut subtitle_lines = Vec::new();
+  if let Some(sub) = subtitle_text {
     let sub_size = (code_font_size * 0.78).clamp(12.0, 17.0);
+    let sub_lh = (sub_size * 1.35).round().max(sub_size + 4.0);
     let sub_span = StyledSpan {
       text: sub.to_string(),
       color: theme.subtitle_fg,
@@ -1098,30 +1752,29 @@ fn build_header_block(
       byte_start: 0,
       byte_end: sub.len(),
     };
-    let shaped_sub = text_engine.shape_spans(&[sub_span], FontRole::Ui, sub_size, None, true, mode);
-    for hit in shaped_sub.missing_glyphs {
-      metrics.missing_glyphs.push(LineMissingGlyph {
-        path: "meta.subtitle".to_string(),
-        display_line: None,
-        hit,
-      });
+    let wrapped_sub =
+      text_engine.wrap_spans(&[sub_span], FontRole::Ui, sub_size, None, max_text_w, false);
+    for chunk in &wrapped_sub {
+      let shaped = text_engine.shape_spans(chunk, FontRole::Ui, sub_size, None, true, mode);
+      for hit in shaped.missing_glyphs {
+        metrics.missing_glyphs.push(LineMissingGlyph {
+          path: "meta.subtitle".to_string(),
+          display_line: None,
+          hit,
+        });
+      }
+      subtitle_lines.push((y + height + sub_size * 0.88, shaped.runs));
+      height += sub_lh;
     }
-    let sy = y + height + sub_size * 0.88;
-    height += sub_size * 1.35;
-    (Some(sy), shaped_sub.runs)
-  } else {
-    (None, Vec::new())
-  };
+  }
   height += pad_bot;
 
   Some(HeaderBlockLayout {
     rect: Rect::new(x, y, w, height),
     embedded,
     title_x: x + pad_x,
-    title_y,
-    title_runs: shaped_title.runs,
-    subtitle_y,
-    subtitle_runs,
+    title_lines,
+    subtitle_lines,
   })
 }
 
@@ -2337,9 +2990,33 @@ fn layout_terminal(
 pub fn shift_layout_y(layout: &mut CardLayout, dy: f32) {
   if let Some(ref mut h) = layout.header {
     h.rect.y += dy;
-    h.title_y += dy;
-    if let Some(ref mut sy) = h.subtitle_y {
-      *sy += dy;
+    for (ly, _) in &mut h.title_lines {
+      *ly += dy;
+    }
+    for (ly, _) in &mut h.subtitle_lines {
+      *ly += dy;
+    }
+  }
+  if let Some(ref mut pb) = layout.progress_badge {
+    pb.rect.y += dy;
+    pb.text_y += dy;
+  }
+  if let Some(ref mut cov) = layout.cover {
+    cov.accent_bar_rect.y += dy;
+    if let Some(ref mut er) = cov.eyebrow_rect {
+      er.y += dy;
+    }
+    cov.eyebrow_y += dy;
+    for (ly, _) in &mut cov.title_lines {
+      *ly += dy;
+    }
+    cov.divider_rect.y += dy;
+    for (ly, _) in &mut cov.subtitle_lines {
+      *ly += dy;
+    }
+    for tag in &mut cov.tags {
+      tag.rect.y += dy;
+      tag.text_y += dy;
     }
   }
   layout.card_rect.y += dy;

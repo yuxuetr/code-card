@@ -450,6 +450,26 @@ fn check_schema_ranges(doc: &Document, out: &mut Vec<Diagnostic>) {
             Some("Use a subtle zoom factor such as 1.12..=1.35."),
           ));
         }
+        if let Some(ref cover) = step.cover {
+          if cover.title.trim().is_empty() {
+            out.push(Diagnostic::error(
+              DiagnosticCode::IrSchemaError,
+              Some(format!("card.steps[{idx}].cover.title")),
+              "Cover step `cover.title` cannot be empty",
+              Some("Provide a concise headline for the cover slide."),
+            ));
+          }
+          for (t_idx, tag) in cover.tags.iter().enumerate() {
+            if tag.trim().is_empty() {
+              out.push(Diagnostic::error(
+                DiagnosticCode::IrSchemaError,
+                Some(format!("card.steps[{idx}].cover.tags[{t_idx}]")),
+                "Cover tag entries cannot be empty",
+                Some("Remove empty strings from `cover.tags`."),
+              ));
+            }
+          }
+        }
         check_focus(
           step.focus.as_ref(),
           &format!("card.steps[{idx}].focus"),
@@ -559,14 +579,17 @@ fn check_empty_code(doc: &Document, out: &mut Vec<Diagnostic>) {
       }
     }
     Card::Sequence(seq) => {
-      for (idx, _step) in seq.steps.iter().enumerate() {
+      for (idx, step) in seq.steps.iter().enumerate() {
+        if step.cover.is_some() {
+          continue;
+        }
         match seq.resolved_code(idx) {
           None => {
             out.push(Diagnostic::error(
               DiagnosticCode::EmptyCode,
               Some(format!("card.steps[{idx}].code")),
               format!("Step {idx} has no `code` and no preceding step to inherit from"),
-              Some("Provide `code` on the first sequence step."),
+              Some("Provide `code` on the first non-cover sequence step."),
             ));
           }
           Some(code) if code.trim().is_empty() => {
@@ -680,6 +703,18 @@ fn check_forbidden_terms(doc: &Document, out: &mut Vec<Diagnostic>) {
     }
     Card::Sequence(seq) => {
       for (idx, step) in seq.steps.iter().enumerate() {
+        if let Some(ref cover) = step.cover {
+          if let Some(eyebrow) = cover.eyebrow.as_deref() {
+            scan(&format!("card.steps[{idx}].cover.eyebrow"), eyebrow);
+          }
+          scan(&format!("card.steps[{idx}].cover.title"), &cover.title);
+          if let Some(sub) = cover.subtitle.as_deref() {
+            scan(&format!("card.steps[{idx}].cover.subtitle"), sub);
+          }
+          for (t_idx, tag) in cover.tags.iter().enumerate() {
+            scan(&format!("card.steps[{idx}].cover.tags[{t_idx}]"), tag);
+          }
+        }
         if let Some(code) = step.code.as_deref() {
           scan(&format!("card.steps[{idx}].code"), code);
         }
@@ -1002,6 +1037,27 @@ fn check_contrast(theme: &ResolvedTheme, layouts: &[CardLayout], out: &mut Vec<D
           "Dimmed context contrast {ratio:.2}:1 at dim_opacity={alpha:.2} is below readability floor (2.5:1)"
         ),
         Some("Increase `focus.dim_opacity` (recommended >= 0.35 on dark themes, >= 0.55 on light/PDF themes)."),
+      ));
+    }
+  }
+
+  if layouts.iter().any(|l| l.cover.is_some()) {
+    let title_ratio = theme.title_fg.contrast_ratio(bg);
+    if title_ratio < 4.5 {
+      out.push(Diagnostic::warning(
+        DiagnosticCode::ContrastBelowAa,
+        Some("theme.tokens.title_fg"),
+        format!("Cover title contrast {title_ratio:.2}:1 is below WCAG-AA (4.5:1)"),
+        Some("Increase `theme.tokens.title_fg` contrast against `card_bg`."),
+      ));
+    }
+    let subtitle_ratio = theme.subtitle_fg.contrast_ratio(bg);
+    if subtitle_ratio < 4.5 {
+      out.push(Diagnostic::warning(
+        DiagnosticCode::ContrastBelowAa,
+        Some("theme.tokens.subtitle_fg"),
+        format!("Cover subtitle contrast {subtitle_ratio:.2}:1 is below WCAG-AA (4.5:1)"),
+        Some("Increase `theme.tokens.subtitle_fg` contrast against `card_bg`."),
       ));
     }
   }
@@ -1490,5 +1546,101 @@ card:
 
     doc.canvas.backdrop = Some(Backdrop::Preset(BackdropPreset::Aurora));
     assert!(validate_document(&doc, &mut engine).is_strict_ok());
+  }
+
+  // Gate 16 (Red -> Green): Social 3:4 carousel cover step (empty title, forbidden term, contrast)
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn gate_social_carousel_cover_red_then_green() {
+    let base = r#"version: "0.1"
+meta:
+  slug: "social-demo"
+  title: "Rust Concurrency Tip"
+  watermark: "@hal"
+  forbidden:
+    - "SECRET_TOKEN"
+canvas:
+  preset: "social-3x4"
+  backdrop: "aurora"
+  padding: 44
+card:
+  kind: "sequence"
+  language: "rust"
+  progress_badge: true
+  steps:
+    - id: "cover"
+      duration_ms: 2500
+      cover:
+        eyebrow: "RUST · SERIES"
+        title: "Avoid Holding Mutex Across .await"
+        subtitle: "Scope the guard so futures remain Send"
+        tags: ["Rust", "Tokio", "Async"]
+        tone: "accent"
+    - id: "step_1"
+      title: "01 · Drop guard before .await"
+      transition: "fade"
+      filename: "src/worker.rs"
+      code: |
+        let snapshot = {
+          let guard = state.lock()?;
+          guard.clone()
+        };
+        tx.send(snapshot).await?;
+"#;
+    let mut engine = TextEngine::with_default_fonts();
+    let clean = Document::from_yaml(base).expect("parse valid social carousel");
+    assert!(
+      validate_document(&clean, &mut engine).is_strict_ok(),
+      "clean social carousel should pass strictly: {:?}",
+      validate_document(&clean, &mut engine).diagnostics
+    );
+
+    // Red 1: empty cover title -> IR_SCHEMA_ERROR
+    let mut empty_title = clean.clone();
+    if let Card::Sequence(ref mut seq) = empty_title.card
+      && let Some(ref mut cov) = seq.steps[0].cover
+    {
+      cov.title = "   ".to_string();
+    }
+    assert!(
+      validate_document(&empty_title, &mut engine)
+        .diagnostics
+        .iter()
+        .any(|d| d.code == DiagnosticCode::IrSchemaError
+          && d.path.as_deref() == Some("card.steps[0].cover.title"))
+    );
+
+    // Red 2: forbidden term inside cover tags -> FORBIDDEN_TERM
+    let mut leaked = clean.clone();
+    if let Card::Sequence(ref mut seq) = leaked.card
+      && let Some(ref mut cov) = seq.steps[0].cover
+    {
+      cov.tags.push("SECRET_TOKEN".to_string());
+    }
+    assert!(
+      validate_document(&leaked, &mut engine)
+        .diagnostics
+        .iter()
+        .any(|d| d.code == DiagnosticCode::ForbiddenTerm
+          && d.path.as_deref() == Some("card.steps[0].cover.tags[3]"))
+    );
+
+    // Red 3: low-contrast cover title token -> CONTRAST_BELOW_AA
+    let mut low_contrast = clean;
+    low_contrast
+      .theme
+      .tokens
+      .insert("title_fg".to_string(), "#1f2335".to_string());
+    assert!(
+      validate_document(&low_contrast, &mut engine)
+        .diagnostics
+        .iter()
+        .any(|d| d.code == DiagnosticCode::ContrastBelowAa
+          && d.path.as_deref() == Some("theme.tokens.title_fg"))
+    );
+
+    // Green: restoring clean token clears all warnings/errors
+    low_contrast.theme.tokens.remove("title_fg");
+    assert!(validate_document(&low_contrast, &mut engine).is_strict_ok());
   }
 }

@@ -235,7 +235,7 @@ fn tool_definitions() -> Value {
         "properties": {
           "kind": { "type": "string", "enum": ["single", "split", "diff", "sequence"] },
           "slug": { "type": "string" },
-          "preset": { "type": "string", "enum": ["auto", "ppt-16x9", "ppt-half", "video-16x9", "video-9x16", "square", "a4-print"] },
+          "preset": { "type": "string", "enum": ["auto", "ppt-16x9", "ppt-half", "video-16x9", "video-9x16", "social-3x4", "square", "a4-print"] },
           "theme": { "type": "string", "enum": theme_ids },
           "backdrop": { "type": "string", "enum": backdrop_ids, "description": "Optional built-in pure-vector gradient wallpaper preset." },
           "font_family": { "type": "string", "description": "Optional custom monospace code font family (e.g. `Monaco`, `Monaco Nerd Font`, `Fira Code`)." },
@@ -465,7 +465,7 @@ fn tool_schema(args: &Value) -> Value {
   let backdrop_ids: Vec<&'static str> = BackdropPreset::ALL.iter().map(|p| p.id()).collect();
   tool_ok(json!({
     "ir_version": IR_VERSION,
-    "presets": ["auto", "ppt-16x9", "ppt-half", "video-16x9", "video-9x16", "square", "a4-print"],
+    "presets": ["auto", "ppt-16x9", "ppt-half", "video-16x9", "video-9x16", "social-3x4", "square", "a4-print"],
     "themes": theme_ids,
     "backdrops": backdrop_ids,
     "focus_modes": ["spotlight", "band", "box", "popout"],
@@ -1477,6 +1477,7 @@ pub(crate) fn parse_canvas_preset(raw: &str) -> Option<CanvasPreset> {
     "ppt-half" => Some(CanvasPreset::PptHalf),
     "video-16x9" => Some(CanvasPreset::Video16x9),
     "video-9x16" => Some(CanvasPreset::Video9x16),
+    "social-3x4" => Some(CanvasPreset::Social3x4),
     "square" => Some(CanvasPreset::Square),
     "a4-print" => Some(CanvasPreset::A4Print),
     _ => None,

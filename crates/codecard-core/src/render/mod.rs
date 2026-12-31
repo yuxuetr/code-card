@@ -9,8 +9,9 @@ use std::fmt::Write as _;
 use crate::diff::DiffLineKind;
 use crate::ir::{ChromeStyle, Document, FocusMode, ShadowStyle, SplitLayout, Tone};
 use crate::layout::{
-  CardLayout, CodeRowLayout, FocusGroupLayout, FoldRowLayout, InlineCalloutRowLayout, PaneLayout,
-  PaneRow, Rect, SideCalloutLayout, TerminalLayout, layout_document_step,
+  CardLayout, CodeRowLayout, CoverLayout, FocusGroupLayout, FoldRowLayout, InlineCalloutRowLayout,
+  PaneLayout, PaneRow, ProgressBadgeLayout, Rect, SideCalloutLayout, TerminalLayout,
+  layout_document_step,
 };
 use crate::text::{ShapedRun, TextEngine, TextRenderMode};
 use crate::theme::{Color, ResolvedBackdrop, ResolvedTheme};
@@ -155,29 +156,40 @@ pub fn render_layout_svg(
     && !hdr.embedded
   {
     svg.push_str("  <g id=\"header\">\n");
-    emit_text_runs(
-      &mut svg,
-      &hdr.title_runs,
-      hdr.title_x,
-      hdr.title_y,
-      1.0,
-      true,
-      text_mode,
-      "    ",
-    );
-    if let Some(sy) = hdr.subtitle_y {
+    for (ty, runs) in &hdr.title_lines {
       emit_text_runs(
         &mut svg,
-        &hdr.subtitle_runs,
+        runs,
         hdr.title_x,
-        sy,
+        *ty,
         1.0,
         true,
         text_mode,
         "    ",
       );
     }
+    for (sy, runs) in &hdr.subtitle_lines {
+      emit_text_runs(
+        &mut svg,
+        runs,
+        hdr.title_x,
+        *sy,
+        1.0,
+        true,
+        text_mode,
+        "    ",
+      );
+    }
+    if let Some(ref pb) = layout.progress_badge
+      && !pb.in_card
+    {
+      emit_progress_badge(&mut svg, pb, theme, 1.0, text_mode);
+    }
     svg.push_str("  </g>\n");
+  } else if let Some(ref pb) = layout.progress_badge
+    && !pb.in_card
+  {
+    emit_progress_badge(&mut svg, pb, theme, 1.0, text_mode);
   }
 
   // Pure-vector layered shadow (default & PDF-safe) behind card frame.
@@ -203,105 +215,122 @@ pub fn render_layout_svg(
 
   let gutter_font = layout.gutter_font_family(text_mode);
 
-  // Clipped inner card content (chrome + optional embedded header + panes + terminal).
+  // Clipped inner card content (cover slide OR chrome + embedded header + panes + terminal).
   svg.push_str("  <g clip-path=\"url(#card-clip)\">\n");
-  emit_chrome(&mut svg, &layout.chrome, theme, gutter_font, text_mode);
-
-  if let Some(ref hdr) = layout.header
-    && hdr.embedded
-  {
-    let r = hdr.rect;
-    let header_bg = theme
-      .chrome_bg
-      .blend_over(theme.card_bg, if theme.is_light { 0.5 } else { 0.65 });
-    let _ = writeln!(
-      svg,
-      r##"    <rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" fill="{}"/>"##,
-      r.x,
-      r.y,
-      r.w,
-      r.h,
-      header_bg.to_hex()
-    );
-    let _ = writeln!(
-      svg,
-      r##"    <line x1="{:.1}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="{}" stroke-width="1" stroke-opacity="0.7"/>"##,
-      r.x,
-      r.bottom(),
-      r.right(),
-      r.bottom(),
-      theme.border.to_hex()
-    );
-    emit_text_runs(
-      &mut svg,
-      &hdr.title_runs,
-      hdr.title_x,
-      hdr.title_y,
-      1.0,
-      true,
-      text_mode,
-      "    ",
-    );
-    if let Some(sy) = hdr.subtitle_y {
-      emit_text_runs(
-        &mut svg,
-        &hdr.subtitle_runs,
-        hdr.title_x,
-        sy,
-        1.0,
-        true,
-        text_mode,
-        "    ",
-      );
+  if let Some(ref cov) = layout.cover {
+    emit_cover(&mut svg, cov, theme, text_mode);
+    if let Some(ref pb) = layout.progress_badge
+      && pb.in_card
+    {
+      emit_progress_badge(&mut svg, pb, theme, 1.0, text_mode);
     }
-  }
+  } else {
+    emit_chrome(&mut svg, &layout.chrome, theme, gutter_font, text_mode);
 
-  for (idx, pane) in layout.panes.iter().enumerate() {
-    emit_pane(
-      &mut svg,
-      pane,
-      theme,
-      gutter_font,
-      layout.theme_config.ligatures,
-      text_mode,
-      target,
-    );
-    // Split divider line between panes.
-    if idx == 0 && layout.panes.len() == 2 {
-      match layout.split_layout {
-        Some(SplitLayout::Horizontal) => {
-          let dx = pane.rect.right();
-          let _ = writeln!(
-            svg,
-            r##"    <line x1="{dx:.1}" y1="{:.1}" x2="{dx:.1}" y2="{:.1}" stroke="{}" stroke-width="1"/>"##,
-            pane.rect.y,
-            pane.rect.bottom(),
-            theme.border.to_hex()
-          );
-        }
-        Some(SplitLayout::Vertical) => {
-          let dy = pane.rect.bottom();
-          let _ = writeln!(
-            svg,
-            r##"    <line x1="{:.1}" y1="{dy:.1}" x2="{:.1}" y2="{dy:.1}" stroke="{}" stroke-width="1"/>"##,
-            pane.rect.x,
-            pane.rect.right(),
-            theme.border.to_hex()
-          );
-        }
-        None => {}
+    if let Some(ref hdr) = layout.header
+      && hdr.embedded
+    {
+      let r = hdr.rect;
+      let header_bg = theme
+        .chrome_bg
+        .blend_over(theme.card_bg, if theme.is_light { 0.5 } else { 0.65 });
+      let _ = writeln!(
+        svg,
+        r##"    <rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" fill="{}"/>"##,
+        r.x,
+        r.y,
+        r.w,
+        r.h,
+        header_bg.to_hex()
+      );
+      let _ = writeln!(
+        svg,
+        r##"    <line x1="{:.1}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="{}" stroke-width="1" stroke-opacity="0.7"/>"##,
+        r.x,
+        r.bottom(),
+        r.right(),
+        r.bottom(),
+        theme.border.to_hex()
+      );
+      for (ty, runs) in &hdr.title_lines {
+        emit_text_runs(
+          &mut svg,
+          runs,
+          hdr.title_x,
+          *ty,
+          1.0,
+          true,
+          text_mode,
+          "    ",
+        );
+      }
+      for (sy, runs) in &hdr.subtitle_lines {
+        emit_text_runs(
+          &mut svg,
+          runs,
+          hdr.title_x,
+          *sy,
+          1.0,
+          true,
+          text_mode,
+          "    ",
+        );
       }
     }
-  }
 
-  if let Some(ref term) = layout.terminal {
-    emit_terminal(
-      &mut svg,
-      term,
-      theme,
-      layout.theme_config.ligatures,
-      text_mode,
-    );
+    if let Some(ref pb) = layout.progress_badge
+      && pb.in_card
+    {
+      emit_progress_badge(&mut svg, pb, theme, 1.0, text_mode);
+    }
+
+    for (idx, pane) in layout.panes.iter().enumerate() {
+      emit_pane(
+        &mut svg,
+        pane,
+        theme,
+        gutter_font,
+        layout.theme_config.ligatures,
+        text_mode,
+        target,
+      );
+      // Split divider line between panes.
+      if idx == 0 && layout.panes.len() == 2 {
+        match layout.split_layout {
+          Some(SplitLayout::Horizontal) => {
+            let dx = pane.rect.right();
+            let _ = writeln!(
+              svg,
+              r##"    <line x1="{dx:.1}" y1="{:.1}" x2="{dx:.1}" y2="{:.1}" stroke="{}" stroke-width="1"/>"##,
+              pane.rect.y,
+              pane.rect.bottom(),
+              theme.border.to_hex()
+            );
+          }
+          Some(SplitLayout::Vertical) => {
+            let dy = pane.rect.bottom();
+            let _ = writeln!(
+              svg,
+              r##"    <line x1="{:.1}" y1="{dy:.1}" x2="{:.1}" y2="{dy:.1}" stroke="{}" stroke-width="1"/>"##,
+              pane.rect.x,
+              pane.rect.right(),
+              theme.border.to_hex()
+            );
+          }
+          None => {}
+        }
+      }
+    }
+
+    if let Some(ref term) = layout.terminal {
+      emit_terminal(
+        &mut svg,
+        term,
+        theme,
+        layout.theme_config.ligatures,
+        text_mode,
+      );
+    }
   }
   svg.push_str("  </g>\n");
 
@@ -448,6 +477,170 @@ pub(crate) fn emit_layered_shadow(
     );
   }
   svg.push_str("  </g>\n");
+}
+
+pub(crate) fn emit_progress_badge(
+  svg: &mut String,
+  badge: &ProgressBadgeLayout,
+  theme: &ResolvedTheme,
+  opacity: f32,
+  text_mode: TextRenderMode,
+) {
+  if opacity <= 0.01 {
+    return;
+  }
+  let r = badge.rect;
+  let rx = (r.h * 0.5).min(14.0);
+  let pal = theme.tone(badge.tone);
+  let _ = writeln!(
+    svg,
+    r##"    <g id="progress-badge" opacity="{opacity:.3}">"##
+  );
+  if badge.in_card {
+    let _ = writeln!(
+      svg,
+      r##"      <rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="{rx:.1}" ry="{rx:.1}" fill="{}" fill-opacity="{:.3}" stroke="{}" stroke-opacity="0.55" stroke-width="1.1"/>"##,
+      r.x,
+      r.y,
+      r.w,
+      r.h,
+      pal.fill.to_hex(),
+      (pal.fill_opacity * 1.15).clamp(0.12, 0.22),
+      pal.stroke.to_hex()
+    );
+  } else {
+    let _ = writeln!(
+      svg,
+      r##"      <rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="{rx:.1}" ry="{rx:.1}" fill="{}" stroke="{}" stroke-width="1.1"/>"##,
+      r.x,
+      r.y,
+      r.w,
+      r.h,
+      theme.card_bg.to_hex(),
+      theme.border.to_hex()
+    );
+  }
+  emit_text_runs(
+    svg,
+    &badge.runs,
+    badge.text_x,
+    badge.text_y,
+    1.0,
+    true,
+    text_mode,
+    "      ",
+  );
+  svg.push_str("    </g>\n");
+}
+
+pub(crate) fn emit_cover(
+  svg: &mut String,
+  cover: &CoverLayout,
+  theme: &ResolvedTheme,
+  text_mode: TextRenderMode,
+) {
+  let pal = theme.tone(cover.tone);
+  svg.push_str("    <g id=\"cover-slide\">\n");
+  // Crisp top accent bar spanning the cover card edge.
+  let bar = cover.accent_bar_rect;
+  let _ = writeln!(
+    svg,
+    r##"      <rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" fill="{}"/>"##,
+    bar.x,
+    bar.y,
+    bar.w,
+    bar.h,
+    pal.stroke.to_hex()
+  );
+
+  // Optional eyebrow series badge.
+  if let Some(er) = cover.eyebrow_rect {
+    let rx = (er.h * 0.5).min(16.0);
+    let _ = writeln!(
+      svg,
+      r##"      <rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="{rx:.1}" ry="{rx:.1}" fill="{}" fill-opacity="{:.3}" stroke="{}" stroke-opacity="0.55" stroke-width="1.1"/>"##,
+      er.x,
+      er.y,
+      er.w,
+      er.h,
+      pal.fill.to_hex(),
+      (pal.fill_opacity * 1.15).clamp(0.12, 0.22),
+      pal.stroke.to_hex()
+    );
+    emit_text_runs(
+      svg,
+      &cover.eyebrow_runs,
+      cover.eyebrow_x,
+      cover.eyebrow_y,
+      1.0,
+      true,
+      text_mode,
+      "      ",
+    );
+  }
+
+  // Hero display headline lines.
+  for (ty, runs) in &cover.title_lines {
+    emit_text_runs(
+      svg,
+      runs,
+      cover.title_x,
+      *ty,
+      1.0,
+      true,
+      text_mode,
+      "      ",
+    );
+  }
+
+  // Short accent divider bar.
+  let div = cover.divider_rect;
+  let _ = writeln!(
+    svg,
+    r##"      <rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="2" fill="{}"/>"##,
+    div.x,
+    div.y,
+    div.w,
+    div.h,
+    pal.stroke.to_hex()
+  );
+
+  // Optional supporting subtitle lines.
+  for (sy, runs) in &cover.subtitle_lines {
+    emit_text_runs(
+      svg,
+      runs,
+      cover.subtitle_x,
+      *sy,
+      1.0,
+      true,
+      text_mode,
+      "      ",
+    );
+  }
+
+  // Optional wrapped topic tag pills.
+  let tag_fill = if theme.is_light {
+    theme.fold_bg.to_hex()
+  } else {
+    theme.chrome_bg.to_hex()
+  };
+  for tag in &cover.tags {
+    let tr = tag.rect;
+    let _ = writeln!(
+      svg,
+      r##"      <rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="8" ry="8" fill="{tag_fill}" stroke="{}" stroke-width="1"/>"##,
+      tr.x,
+      tr.y,
+      tr.w,
+      tr.h,
+      theme.border.to_hex()
+    );
+    emit_text_runs(
+      svg, &tag.runs, tag.text_x, tag.text_y, 1.0, true, text_mode, "      ",
+    );
+  }
+  svg.push_str("    </g>\n");
 }
 
 pub(crate) fn emit_chrome(

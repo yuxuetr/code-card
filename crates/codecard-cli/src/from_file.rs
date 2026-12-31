@@ -453,6 +453,7 @@ fn extract_git_sequence(
       },
       transition_ms: if idx == 0 { 0 } else { 650 },
       camera: None,
+      cover: None,
       code: Some(sliced),
       filename: None,
       focus,
@@ -469,6 +470,7 @@ fn extract_git_sequence(
     language: language.to_owned(),
     line_start: line_start_first,
     fps: 30,
+    progress_badge: false,
     steps,
   });
 

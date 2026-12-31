@@ -3664,7 +3664,7 @@ const SHADOW_STYLE_OPTIONS: [(&str, &str, ShadowStyle); 3] = [
   ("none", "None", ShadowStyle::None),
 ];
 
-const CANVAS_PRESET_OPTIONS: [(&str, &str, CanvasPreset); 7] = [
+const CANVAS_PRESET_OPTIONS: [(&str, &str, CanvasPreset); 8] = [
   ("auto", "Auto Fit", CanvasPreset::Auto),
   ("ppt-16x9", "PPT 16:9 (1280×720)", CanvasPreset::Ppt16x9),
   ("ppt-half", "PPT Half (640×720)", CanvasPreset::PptHalf),
@@ -3677,6 +3677,11 @@ const CANVAS_PRESET_OPTIONS: [(&str, &str, CanvasPreset); 7] = [
     "video-9x16",
     "Video 9:16 (1080×1920)",
     CanvasPreset::Video9x16,
+  ),
+  (
+    "social-3x4",
+    "Social 3:4 (1080×1440)",
+    CanvasPreset::Social3x4,
   ),
   ("square", "Square (1080×1080)", CanvasPreset::Square),
   ("a4-print", "A4 Print (794w)", CanvasPreset::A4Print),

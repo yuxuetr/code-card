@@ -12,7 +12,7 @@ use crate::ir::{ShadowStyle, TransitionKind};
 use crate::layout::{CardLayout, CodeRowLayout, PaneLayout, PaneRow, Rect};
 use crate::render::{
   SvgTarget, emit_backdrop_defs, emit_canvas_background, emit_chrome, emit_layered_shadow,
-  emit_terminal, emit_text_runs, escape_xml, lerp_color,
+  emit_progress_badge, emit_terminal, emit_text_runs, escape_xml, lerp_color,
 };
 use crate::text::{ShapedRun, TextRenderMode};
 use crate::theme::Color;
@@ -669,18 +669,23 @@ pub fn render_magic_move_svg_with_effects(
     && !hdr.embedded
   {
     svg.push_str("  <g id=\"header\">\n");
-    emit_text_runs(
-      &mut svg,
-      &hdr.title_runs,
-      hdr.title_x,
-      hdr.title_y,
-      1.0,
-      true,
-      text_mode,
-      "    ",
-    );
+    for (ty, runs) in &hdr.title_lines {
+      emit_text_runs(
+        &mut svg,
+        runs,
+        hdr.title_x,
+        *ty,
+        1.0,
+        true,
+        text_mode,
+        "    ",
+      );
+    }
     emit_crossfaded_subtitle(&mut svg, from_layout, to_layout, fade_t, text_mode);
+    emit_crossfaded_progress_badge(&mut svg, from_layout, to_layout, false, fade_t, text_mode);
     svg.push_str("  </g>\n");
+  } else {
+    emit_crossfaded_progress_badge(&mut svg, from_layout, to_layout, false, fade_t, text_mode);
   }
 
   if effective_shadow == ShadowStyle::Layered {
@@ -740,18 +745,22 @@ pub fn render_magic_move_svg_with_effects(
       r.bottom(),
       theme.border.to_hex()
     );
-    emit_text_runs(
-      &mut svg,
-      &hdr.title_runs,
-      hdr.title_x,
-      hdr.title_y,
-      1.0,
-      true,
-      text_mode,
-      "    ",
-    );
+    for (ty, runs) in &hdr.title_lines {
+      emit_text_runs(
+        &mut svg,
+        runs,
+        hdr.title_x,
+        *ty,
+        1.0,
+        true,
+        text_mode,
+        "    ",
+      );
+    }
     emit_crossfaded_subtitle(&mut svg, from_layout, to_layout, fade_t, text_mode);
   }
+
+  emit_crossfaded_progress_badge(&mut svg, from_layout, to_layout, true, fade_t, text_mode);
 
   // Smoothly crossfaded diff row tints behind focus bands & tokens.
   emit_transition_diff_tints(&mut svg, from_layout, to_layout, fade_t);
@@ -1051,6 +1060,27 @@ impl CompiledStoryboard {
           .steps
           .get(to_step)
           .map_or(TransitionKind::MagicMove, |s| s.transition);
+        let involves_cover = self
+          .storyboard
+          .steps
+          .get(from_step)
+          .is_some_and(|s| s.layout.cover.is_some())
+          || self
+            .storyboard
+            .steps
+            .get(to_step)
+            .is_some_and(|s| s.layout.cover.is_some());
+        if involves_cover && kind != TransitionKind::Cut {
+          return render_fade_svg(
+            &self.storyboard,
+            from_step,
+            to_step,
+            progress,
+            camera,
+            text_mode,
+            target,
+          );
+        }
         match kind {
           TransitionKind::MagicMove => {
             if let Some(Some(plan)) = self.transitions.get(to_step) {
@@ -1416,6 +1446,95 @@ fn lcs_match_tokens(from: &[TokenPose], to: &[TokenPose]) -> Vec<(usize, usize)>
   pairs
 }
 
+fn emit_crossfaded_progress_badge(
+  svg: &mut String,
+  from_layout: &CardLayout,
+  to_layout: &CardLayout,
+  in_card: bool,
+  fade_t: f32,
+  text_mode: TextRenderMode,
+) {
+  let from_badge = from_layout
+    .progress_badge
+    .as_ref()
+    .filter(|b| b.in_card == in_card);
+  let to_badge = to_layout
+    .progress_badge
+    .as_ref()
+    .filter(|b| b.in_card == in_card);
+  match (from_badge, to_badge) {
+    (Some(fb), Some(tb)) if fb.text == tb.text => {
+      emit_progress_badge(svg, tb, &to_layout.theme, 1.0, text_mode);
+    }
+    (Some(fb), Some(tb)) => {
+      // Keep the pill capsule rock-solid while crossfading the page label inside it.
+      let theme = &to_layout.theme;
+      let r = lerp_rect(fb.rect, tb.rect, fade_t);
+      let rx = (r.h * 0.5).min(14.0);
+      let pal = theme.tone(tb.tone);
+      svg.push_str("    <g id=\"progress-badge\">\n");
+      if tb.in_card {
+        let _ = writeln!(
+          svg,
+          r##"      <rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="{rx:.1}" ry="{rx:.1}" fill="{}" fill-opacity="{:.3}" stroke="{}" stroke-opacity="0.55" stroke-width="1.1"/>"##,
+          r.x,
+          r.y,
+          r.w,
+          r.h,
+          pal.fill.to_hex(),
+          (pal.fill_opacity * 1.15).clamp(0.12, 0.22),
+          pal.stroke.to_hex()
+        );
+      } else {
+        let _ = writeln!(
+          svg,
+          r##"      <rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="{rx:.1}" ry="{rx:.1}" fill="{}" stroke="{}" stroke-width="1.1"/>"##,
+          r.x,
+          r.y,
+          r.w,
+          r.h,
+          theme.card_bg.to_hex(),
+          theme.border.to_hex()
+        );
+      }
+      let out_op = (1.0 - fade_t * 1.8).clamp(0.0, 1.0);
+      if out_op > 0.01 {
+        emit_text_runs(
+          svg,
+          &fb.runs,
+          r.x + 10.0,
+          fb.text_y,
+          out_op,
+          true,
+          text_mode,
+          "      ",
+        );
+      }
+      let in_op = ((fade_t - 0.35) / 0.65).clamp(0.0, 1.0);
+      if in_op > 0.01 {
+        emit_text_runs(
+          svg,
+          &tb.runs,
+          r.x + 10.0,
+          tb.text_y,
+          in_op,
+          true,
+          text_mode,
+          "      ",
+        );
+      }
+      svg.push_str("    </g>\n");
+    }
+    (Some(fb), None) => {
+      emit_progress_badge(svg, fb, &from_layout.theme, 1.0 - fade_t, text_mode);
+    }
+    (None, Some(tb)) => {
+      emit_progress_badge(svg, tb, &to_layout.theme, fade_t, text_mode);
+    }
+    (None, None) => {}
+  }
+}
+
 fn emit_crossfaded_subtitle(
   svg: &mut String,
   from_layout: &CardLayout,
@@ -1425,30 +1544,23 @@ fn emit_crossfaded_subtitle(
 ) {
   let same_sub = match (&from_layout.header, &to_layout.header) {
     (Some(a), Some(b)) => {
-      a.subtitle_runs.len() == b.subtitle_runs.len()
+      a.subtitle_lines.len() == b.subtitle_lines.len()
         && a
-          .subtitle_runs
+          .subtitle_lines
           .iter()
-          .zip(&b.subtitle_runs)
-          .all(|(x, y)| x.text == y.text)
+          .zip(&b.subtitle_lines)
+          .all(|((_, ar), (_, br))| {
+            ar.len() == br.len() && ar.iter().zip(br).all(|(x, y)| x.text == y.text)
+          })
     }
     _ => false,
   };
 
   if same_sub {
-    if let Some(ref hdr) = to_layout.header
-      && let Some(sy) = hdr.subtitle_y
-    {
-      emit_text_runs(
-        svg,
-        &hdr.subtitle_runs,
-        hdr.title_x,
-        sy,
-        1.0,
-        true,
-        text_mode,
-        "    ",
-      );
+    if let Some(ref hdr) = to_layout.header {
+      for (sy, runs) in &hdr.subtitle_lines {
+        emit_text_runs(svg, runs, hdr.title_x, *sy, 1.0, true, text_mode, "    ");
+      }
     }
     return;
   }
@@ -1456,40 +1568,44 @@ fn emit_crossfaded_subtitle(
   // Stagger subtitle fade-out [0.0..0.40] and fade-in [0.45..1.0] so two subtitles never collide.
   if fade_t < 0.42
     && let Some(ref hdr) = from_layout.header
-    && let Some(sy) = hdr.subtitle_y
+    && !hdr.subtitle_lines.is_empty()
   {
     let u = (fade_t / 0.42).clamp(0.0, 1.0);
     let op = 1.0 - ease_in_out_cubic(u);
     if op > 0.01 {
-      emit_text_runs(
-        svg,
-        &hdr.subtitle_runs,
-        hdr.title_x,
-        sy - 2.0 * u,
-        op,
-        true,
-        text_mode,
-        "    ",
-      );
+      for (sy, runs) in &hdr.subtitle_lines {
+        emit_text_runs(
+          svg,
+          runs,
+          hdr.title_x,
+          *sy - 2.0 * u,
+          op,
+          true,
+          text_mode,
+          "    ",
+        );
+      }
     }
   }
   if fade_t > 0.46
     && let Some(ref hdr) = to_layout.header
-    && let Some(sy) = hdr.subtitle_y
+    && !hdr.subtitle_lines.is_empty()
   {
     let u = ((fade_t - 0.46) / 0.54).clamp(0.0, 1.0);
     let op = ease_in_out_cubic(u);
     if op > 0.01 {
-      emit_text_runs(
-        svg,
-        &hdr.subtitle_runs,
-        hdr.title_x,
-        sy + 2.0 * (1.0 - u),
-        op,
-        true,
-        text_mode,
-        "    ",
-      );
+      for (sy, runs) in &hdr.subtitle_lines {
+        emit_text_runs(
+          svg,
+          runs,
+          hdr.title_x,
+          *sy + 2.0 * (1.0 - u),
+          op,
+          true,
+          text_mode,
+          "    ",
+        );
+      }
     }
   }
 }

@@ -11,7 +11,8 @@ use crate::ir::{CameraMode, FocusMode, ShadowStyle, Tone};
 use crate::layout::{CardLayout, FocusGroupLayout, PaneLayout, PaneRow, Rect};
 use crate::render::{
   SvgTarget, emit_backdrop_defs, emit_canvas_background, emit_chrome, emit_inline_callout,
-  emit_layered_shadow, emit_side_callout, emit_terminal, emit_text_runs, escape_xml, lerp_color,
+  emit_layered_shadow, emit_progress_badge, emit_side_callout, emit_terminal, emit_text_runs,
+  escape_xml, lerp_color,
 };
 use crate::text::TextRenderMode;
 use crate::theme::{Color, ResolvedTheme};
@@ -671,29 +672,40 @@ pub fn render_typewriter_svg(
     && !hdr.embedded
   {
     svg.push_str("  <g id=\"header\">\n");
-    emit_text_runs(
-      &mut svg,
-      &hdr.title_runs,
-      hdr.title_x,
-      hdr.title_y,
-      1.0,
-      true,
-      text_mode,
-      "    ",
-    );
-    if let Some(sy) = hdr.subtitle_y {
+    for (ty, runs) in &hdr.title_lines {
       emit_text_runs(
         &mut svg,
-        &hdr.subtitle_runs,
+        runs,
         hdr.title_x,
-        sy,
+        *ty,
         1.0,
         true,
         text_mode,
         "    ",
       );
     }
+    for (sy, runs) in &hdr.subtitle_lines {
+      emit_text_runs(
+        &mut svg,
+        runs,
+        hdr.title_x,
+        *sy,
+        1.0,
+        true,
+        text_mode,
+        "    ",
+      );
+    }
+    if let Some(ref pb) = layout.progress_badge
+      && !pb.in_card
+    {
+      emit_progress_badge(&mut svg, pb, theme, 1.0, text_mode);
+    }
     svg.push_str("  </g>\n");
+  } else if let Some(ref pb) = layout.progress_badge
+    && !pb.in_card
+  {
+    emit_progress_badge(&mut svg, pb, theme, 1.0, text_mode);
   }
 
   if effective_shadow == ShadowStyle::Layered {
@@ -745,28 +757,36 @@ pub fn render_typewriter_svg(
       r.bottom(),
       theme.border.to_hex()
     );
-    emit_text_runs(
-      &mut svg,
-      &hdr.title_runs,
-      hdr.title_x,
-      hdr.title_y,
-      1.0,
-      true,
-      text_mode,
-      "    ",
-    );
-    if let Some(sy) = hdr.subtitle_y {
+    for (ty, runs) in &hdr.title_lines {
       emit_text_runs(
         &mut svg,
-        &hdr.subtitle_runs,
+        runs,
         hdr.title_x,
-        sy,
+        *ty,
         1.0,
         true,
         text_mode,
         "    ",
       );
     }
+    for (sy, runs) in &hdr.subtitle_lines {
+      emit_text_runs(
+        &mut svg,
+        runs,
+        hdr.title_x,
+        *sy,
+        1.0,
+        true,
+        text_mode,
+        "    ",
+      );
+    }
+  }
+
+  if let Some(ref pb) = layout.progress_badge
+    && pb.in_card
+  {
+    emit_progress_badge(&mut svg, pb, theme, 1.0, text_mode);
   }
 
   // Reveal code characters progressively across the primary pane.

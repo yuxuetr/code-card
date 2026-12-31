@@ -277,6 +277,7 @@ fn build_sequence_storyboard(
     .unwrap_or(2);
 
   // Pass 1: measure every step's natural adaptive font size & canvas width with locked gutter.
+  // Cover steps use hero display typography and must not pull down code font sizing across steps.
   let pass1_overrides = StepLayoutOverrides {
     font_size: None,
     canvas_width: None,
@@ -286,15 +287,24 @@ fn build_sequence_storyboard(
   };
 
   let mut layouts = Vec::with_capacity(seq.steps.len());
-  let mut unified_font = f32::INFINITY;
+  let mut unified_code_font = f32::INFINITY;
+  let mut unified_any_font = f32::INFINITY;
   let mut unified_width = 0.0f32;
 
   for idx in 0..seq.steps.len() {
     let layout = layout_document_step_with_overrides(doc, idx, pass1_overrides, text_engine, mode)?;
-    unified_font = unified_font.min(layout.effective_font_size);
+    if layout.cover.is_none() {
+      unified_code_font = unified_code_font.min(layout.effective_font_size);
+    }
+    unified_any_font = unified_any_font.min(layout.effective_font_size);
     unified_width = unified_width.max(layout.canvas_width);
     layouts.push(layout);
   }
+  let unified_font = if unified_code_font.is_finite() {
+    unified_code_font
+  } else {
+    unified_any_font
+  };
 
   // Pass 2: re-layout any step whose font size or canvas width differed from the unified lock.
   let pass2_overrides = StepLayoutOverrides {
@@ -306,22 +316,29 @@ fn build_sequence_storyboard(
   };
 
   for (idx, layout) in layouts.iter_mut().enumerate() {
-    let font_diff = (layout.effective_font_size - unified_font).abs() > 0.01;
+    let font_diff =
+      layout.cover.is_none() && (layout.effective_font_size - unified_font).abs() > 0.01;
     let width_diff = (layout.canvas_width - unified_width).abs() > 0.5;
     if font_diff || width_diff {
       *layout = layout_document_step_with_overrides(doc, idx, pass2_overrides, text_engine, mode)?;
     }
   }
 
-  // Lock a single canvas height and one uniform vertical centering offset derived from the
-  // tallest step so the card top chrome stays rock-steady from step to step.
+  // Lock a single canvas height across all steps. Code steps share one uniform vertical
+  // centering offset derived from the tallest code step so consecutive code cards never
+  // jump vertically, while cover steps center cleanly on their own generous hero frame.
   let max_natural_h = layouts
     .iter()
     .map(|l| l.natural_height(pad))
     .fold(0.0f32, f32::max);
   let unified_height = fixed_h.map_or(max_natural_h, |h| h.max(max_natural_h));
-  let uniform_dy = if unified_height > max_natural_h + 2.0 {
-    ((unified_height - max_natural_h) * 0.5).floor()
+  let max_code_natural_h = layouts
+    .iter()
+    .filter(|l| l.cover.is_none())
+    .map(|l| l.natural_height(pad))
+    .fold(0.0f32, f32::max);
+  let code_uniform_dy = if max_code_natural_h > 0.0 && unified_height > max_code_natural_h + 2.0 {
+    ((unified_height - max_code_natural_h) * 0.5).floor()
   } else {
     0.0
   };
@@ -329,8 +346,18 @@ fn build_sequence_storyboard(
   for layout in &mut layouts {
     layout.canvas_width = unified_width;
     layout.canvas_height = unified_height;
-    if uniform_dy > 0.0 {
-      shift_layout_y(layout, uniform_dy);
+    let dy = if layout.cover.is_some() {
+      let nh = layout.natural_height(pad);
+      if unified_height > nh + 2.0 {
+        ((unified_height - nh) * 0.5).floor()
+      } else {
+        0.0
+      }
+    } else {
+      code_uniform_dy
+    };
+    if dy > 0.0 {
+      shift_layout_y(layout, dy);
     }
   }
 
@@ -588,5 +615,174 @@ card:
     assert_eq!(sb.len(), 1);
     assert_eq!(sb.steps[0].id, doc.meta.slug);
     assert_eq!(sb.total_duration_ms, DEFAULT_STEP_DURATION_MS);
+  }
+
+  #[cfg(all(
+    feature = "bundled-fonts",
+    feature = "export-raster",
+    feature = "export-pdf",
+    feature = "export-pptx"
+  ))]
+  #[test]
+  fn social_3x4_carousel_cover_and_progress_badge_lock_geometry_across_all_outputs() {
+    let yaml = r#"version: "0.1"
+meta:
+  slug: "rust-mutex-carousel"
+  title: "Rust 异步代码不要跨 .await 持有 Mutex"
+  watermark: "@hal · codecard.dev"
+canvas:
+  preset: "social-3x4"
+  backdrop: "aurora"
+  padding: 44
+theme:
+  preset: "tokyo-night"
+  shadow: "layered"
+card:
+  kind: "sequence"
+  language: "rust"
+  progress_badge: true
+  steps:
+    - id: "cover"
+      duration_ms: 2500
+      cover:
+        eyebrow: "RUST ASYNC · 避坑指南"
+        title: "为什么绝对不要跨 .await 持有 Mutex？"
+        subtitle: "3 分钟看懂 Future: !Send 报错与最小作用域解法"
+        tags: ["Rust", "Tokio", "Async", "并发安全"]
+        tone: "accent"
+    - id: "problem"
+      title: "01 · 踩坑写法：MutexGuard 跨越了 .await"
+      transition: "magic-move"
+      transition_ms: 600
+      filename: "src/worker.rs"
+      code: |
+        pub async fn push(state: &AppState, v: u64) -> Result<()> {
+          let mut guard = state.counter.lock()?;
+          *guard += v;
+          state.tx.send(guard.snapshot()).await?;
+          Ok(())
+        }
+      focus:
+        items:
+          - target: { match: "state.tx.send(guard.snapshot()).await?" }
+            tone: "danger"
+            badge: "1"
+            label: "锁跨越 .await，Future 丧失 Send 约束"
+    - id: "fixed"
+      title: "02 · 正确写法：局部作用域立即释放锁"
+      transition: "magic-move"
+      transition_ms: 600
+      code: |
+        pub async fn push(state: &AppState, v: u64) -> Result<()> {
+          let payload = {
+            let mut guard = state.counter.lock()?;
+            *guard += v;
+            guard.snapshot()
+          };
+          state.tx.send(payload).await?;
+          Ok(())
+        }
+      focus:
+        items:
+          - target: { range: { start_match: "let payload = {", end_match: "};" } }
+            tone: "accent"
+            badge: "1"
+            label: "离开作用域立即 drop(guard)"
+          - target: { match: "state.tx.send(payload).await?" }
+            tone: "success"
+            badge: "2"
+            label: "无锁状态下安全挂起执行异步 I/O"
+"#;
+
+    let mut engine = TextEngine::with_default_fonts();
+    let doc = Document::from_yaml(yaml).expect("parse social carousel");
+    let report = crate::lint::validate_document(&doc, &mut engine);
+    assert!(
+      report.is_strict_ok(),
+      "expected 0 errors/warnings, got: {:?}",
+      report.diagnostics
+    );
+
+    let sb = build_storyboard(&doc, &mut engine, TextRenderMode::UsvgExact).expect("storyboard");
+    assert_eq!(sb.len(), 3);
+    assert!((sb.canvas_width - 1080.0).abs() < 0.01);
+    assert!((sb.canvas_height - 1440.0).abs() < 0.01);
+    assert!(sb.steps[0].layout.cover.is_some());
+    assert!(sb.steps[1].layout.cover.is_none());
+    assert!(sb.steps[2].layout.cover.is_none());
+
+    // Code steps share identical top edge and unified code font size.
+    assert!(
+      (sb.steps[1].layout.card_rect.y - sb.steps[2].layout.card_rect.y).abs() < 0.01,
+      "code steps must share locked card top edge"
+    );
+    assert!(
+      (sb.steps[1].layout.effective_font_size - sb.steps[2].layout.effective_font_size).abs()
+        < 0.01
+    );
+
+    // Every step carries its collision-free progress badge (`01 / 03`, `02 / 03`, `03 / 03`).
+    assert_eq!(
+      sb.steps[0]
+        .layout
+        .progress_badge
+        .as_ref()
+        .map(|b| b.text.as_str()),
+      Some("01 / 03")
+    );
+    assert_eq!(
+      sb.steps[1]
+        .layout
+        .progress_badge
+        .as_ref()
+        .map(|b| b.text.as_str()),
+      Some("02 / 03")
+    );
+    assert_eq!(
+      sb.steps[2]
+        .layout
+        .progress_badge
+        .as_ref()
+        .map(|b| b.text.as_str()),
+      Some("03 / 03")
+    );
+
+    // 1. All-steps PNGs share identical pixel dimensions (1080x1440 at 1x).
+    let pngs = sb
+      .render_all_steps_png(engine.usvg_fontdb(), 1.0)
+      .expect("render all steps png");
+    assert_eq!(pngs.len(), 3);
+    for png in &pngs {
+      assert!(png.starts_with(&[0x89, b'P', b'N', b'G']));
+      assert_eq!(&png[16..24], &pngs[0][16..24]);
+    }
+
+    // 2. Multi-page pure-vector PDF has 0 raster XObjects and 3 pages.
+    let pdf = crate::render::render_document_all_steps_pdf(&doc, &mut engine).expect("pdf");
+    let pdf_str = String::from_utf8_lossy(&pdf);
+    assert!(pdf.starts_with(b"%PDF-"));
+    assert!(
+      !pdf_str.contains("/Subtype /Image"),
+      "social carousel PDF must contain 0 raster XObjects"
+    );
+
+    // 3. PPTX exports 3 slides cleanly.
+    let pptx = crate::export::pptx::export_document_pptx(&doc, &mut engine, 1.5).expect("pptx");
+    assert!(pptx.starts_with(b"PK\x03\x04"));
+
+    // 4. Compiled animation transitions cleanly from cover -> code (via fade) and code -> code (magic-move).
+    let compiled = crate::animate::CompiledStoryboard::compile(sb);
+    let mid_cover_to_code =
+      compiled.render_svg_at(2_500 + 300, TextRenderMode::BrowserClean, SvgTarget::Web);
+    assert!(mid_cover_to_code.contains("id=\"fade-in\""));
+    assert!(!mid_cover_to_code.contains("<foreignObject"));
+
+    let mid_code_to_code = compiled.render_svg_at(
+      2_500 + 3_000 + 300,
+      TextRenderMode::BrowserClean,
+      SvgTarget::Web,
+    );
+    assert!(mid_code_to_code.contains("id=\"magic-move-tokens\""));
+    assert!(mid_code_to_code.contains("id=\"progress-badge\""));
   }
 }

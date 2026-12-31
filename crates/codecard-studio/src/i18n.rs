@@ -202,6 +202,7 @@ impl UiLocale {
       (Self::En, CanvasPreset::PptHalf) => "PPT Half (640×720)",
       (Self::En, CanvasPreset::Video16x9) => "Video 16:9 (1920×1080)",
       (Self::En, CanvasPreset::Video9x16) => "Video 9:16 (1080×1920)",
+      (Self::En, CanvasPreset::Social3x4) => "Social 3:4 (1080×1440)",
       (Self::En, CanvasPreset::Square) => "Square (1080×1080)",
       (Self::En, CanvasPreset::A4Print) => "A4 Print (794w)",
       (Self::Zh, CanvasPreset::Auto) => "自适应尺寸",
@@ -209,6 +210,7 @@ impl UiLocale {
       (Self::Zh, CanvasPreset::PptHalf) => "PPT 半屏 (640×720)",
       (Self::Zh, CanvasPreset::Video16x9) => "横屏视频 (1920×1080)",
       (Self::Zh, CanvasPreset::Video9x16) => "竖屏短视频 (1080×1920)",
+      (Self::Zh, CanvasPreset::Social3x4) => "社媒 3:4 竖图 (1080×1440)",
       (Self::Zh, CanvasPreset::Square) => "方图 (1080×1080)",
       (Self::Zh, CanvasPreset::A4Print) => "A4 印刷 (794px 宽)",
     }

@@ -2408,6 +2408,7 @@ impl StudioWorkspace {
             transition: TransitionKind::MagicMove,
             transition_ms: 650,
             camera: None,
+            cover: None,
             code: None,
             filename: None,
             focus: None,
@@ -3410,6 +3411,7 @@ fn build_new_starter_document(
         language: "rust".to_owned(),
         line_start: 1,
         fps: 30,
+        progress_badge: false,
         steps: vec![
           SequenceStep {
             id: "step-1".to_owned(),
@@ -3419,6 +3421,7 @@ fn build_new_starter_document(
             transition: TransitionKind::Cut,
             transition_ms: 0,
             camera: None,
+            cover: None,
             code: Some(
               "pub fn parse_port(raw: &str) -> u16 {\n  raw.parse().unwrap_or(8080)\n}\n".to_owned(),
             ),
@@ -3437,6 +3440,7 @@ fn build_new_starter_document(
             transition: TransitionKind::MagicMove,
             transition_ms: 650,
             camera: None,
+            cover: None,
             code: Some(
               "pub fn parse_port(raw: &str) -> Result<u16, ParseIntError> {\n  raw.trim().parse()\n}\n"
                 .to_owned(),

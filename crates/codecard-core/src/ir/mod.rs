@@ -291,6 +291,8 @@ pub enum CanvasPreset {
   Video16x9,
   #[serde(rename = "video-9x16")]
   Video9x16,
+  #[serde(rename = "social-3x4")]
+  Social3x4,
   #[serde(rename = "square")]
   Square,
   #[serde(rename = "a4-print")]
@@ -307,6 +309,7 @@ impl CanvasPreset {
       Self::PptHalf => (Some(640), Some(720)),
       Self::Video16x9 => (Some(1920), Some(1080)),
       Self::Video9x16 => (Some(1080), Some(1920)),
+      Self::Social3x4 => (Some(1080), Some(1440)),
       Self::Square => (Some(1080), Some(1080)),
       Self::A4Print => (Some(794), None),
     }
@@ -321,6 +324,7 @@ impl CanvasPreset {
       Self::PptHalf => 15.0,
       Self::Video16x9 => 20.0,
       Self::Video9x16 => 22.0,
+      Self::Social3x4 => 20.0,
       Self::Square => 18.0,
       Self::A4Print => 11.5,
     }
@@ -333,6 +337,7 @@ impl CanvasPreset {
       Self::Ppt16x9 | Self::PptHalf => Some(22),
       Self::Video16x9 => Some(20),
       Self::Video9x16 => Some(18),
+      Self::Social3x4 => Some(20),
       Self::Square => Some(24),
       Self::Auto | Self::A4Print => None,
     }
@@ -1155,6 +1160,29 @@ pub struct CameraSpec {
   pub zoom: Option<f32>,
 }
 
+/// Optional typographic cover slide for a [`SequenceStep`] (e.g., social carousel slide 1
+/// or video chapter title card), sharing the deck's canvas, gradient backdrop, theme, and
+/// creator watermark.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CoverSpec {
+  /// Optional short series kicker / category pill above the hero headline.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub eyebrow: Option<String>,
+  /// Hero headline rendered in bold wrapped display typography.
+  pub title: String,
+  /// Optional supporting deck / summary below the hero headline.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub subtitle: Option<String>,
+  /// Optional topic pills rendered below the subtitle (auto-wrapped into rows).
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub tags: Vec<String>,
+  /// Accent tone applied to the cover's top bar, eyebrow pill, and divider rule.
+  #[serde(default)]
+  pub tone: Tone,
+}
+
 /// One narrative step in a multi-step [`SequenceCard`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -1173,6 +1201,9 @@ pub struct SequenceStep {
   pub transition_ms: u32,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub camera: Option<CameraSpec>,
+  /// Optional typographic cover slide specification (replaces the code pane on this step).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub cover: Option<CoverSpec>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub code: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1189,7 +1220,8 @@ pub struct SequenceStep {
   pub terminal: Option<TerminalDock>,
 }
 
-/// Multi-step storyboard card powering progressive PPTX slides and transparent videos.
+/// Multi-step storyboard card powering progressive PPTX slides, social carousels, and
+/// transparent videos.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -1201,6 +1233,9 @@ pub struct SequenceCard {
   pub line_start: u32,
   #[serde(default = "default_fps")]
   pub fps: u16,
+  /// Render a collision-free slide/step progress capsule (e.g., `02 / 06`) on every step.
+  #[serde(default, skip_serializing_if = "is_false")]
+  pub progress_badge: bool,
   pub steps: Vec<SequenceStep>,
 }
 
@@ -1322,6 +1357,10 @@ const fn default_padding() -> u32 {
 
 const fn default_true() -> bool {
   true
+}
+
+const fn is_false(value: &bool) -> bool {
+  !*value
 }
 
 const fn default_tab_size() -> u8 {
@@ -1610,6 +1649,9 @@ card:
     assert!(parsed["properties"]["card"].is_object());
     assert!(schema_json.contains("ppt-16x9"));
     assert!(schema_json.contains("video-16x9"));
+    assert!(schema_json.contains("social-3x4"));
+    assert!(schema_json.contains("progress_badge"));
+    assert!(schema_json.contains("CoverSpec"));
     assert!(schema_json.contains("a4-print"));
     for &preset in ThemePreset::ALL {
       assert!(
@@ -1674,5 +1716,61 @@ card:
     let custom_rt =
       Document::from_yaml(&custom.to_yaml().expect("yaml")).expect("roundtrip custom");
     assert_eq!(custom, custom_rt);
+  }
+
+  #[test]
+  fn social_3x4_cover_step_and_progress_badge_roundtrip_yaml_and_json() {
+    let raw = r#"version: "0.1"
+meta:
+  slug: "rust-mutex-carousel"
+  title: "Avoid Holding Mutex Across .await"
+  watermark: "@hal · codecard.dev"
+canvas:
+  preset: "social-3x4"
+  backdrop: "aurora"
+  padding: 44
+card:
+  kind: "sequence"
+  language: "rust"
+  progress_badge: true
+  steps:
+    - id: "cover"
+      duration_ms: 2500
+      cover:
+        eyebrow: "RUST ASYNC · 避坑指南"
+        title: "为什么不要跨 .await 持有 Mutex？"
+        subtitle: "3 分钟看懂 Send 约束与最小作用域解法"
+        tags: ["Rust", "Tokio", "Async"]
+        tone: "info"
+    - id: "fix"
+      title: "Step 1 · 局部作用域立即释放锁"
+      filename: "src/worker.rs"
+      code: |
+        let value = {
+          let guard = state.lock()?;
+          guard.snapshot()
+        };
+        tx.send(value).await?;
+"#;
+    let doc = Document::from_yaml(raw).expect("parse social carousel yaml");
+    assert_eq!(doc.canvas.preset, CanvasPreset::Social3x4);
+    assert_eq!(
+      doc.canvas.preset.default_dimensions(),
+      (Some(1080), Some(1440))
+    );
+    assert!((doc.canvas.preset.recommended_min_font_size() - 20.0).abs() < 0.01);
+    let Card::Sequence(ref seq) = doc.card else {
+      panic!("expected sequence card");
+    };
+    assert!(seq.progress_badge);
+    let cover = seq.steps[0].cover.as_ref().expect("step 0 cover");
+    assert_eq!(cover.eyebrow.as_deref(), Some("RUST ASYNC · 避坑指南"));
+    assert_eq!(cover.tags, vec!["Rust", "Tokio", "Async"]);
+    assert_eq!(cover.tone, Tone::Info);
+
+    let json = doc.to_json_pretty().expect("serialize json");
+    let from_json = Document::from_json(&json).expect("reparse json");
+    let from_yaml = Document::from_yaml(&from_json.to_yaml().expect("yaml")).expect("reparse yaml");
+    assert_eq!(doc, from_yaml);
   }
 }

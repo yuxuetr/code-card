@@ -276,6 +276,7 @@ pub fn starter_document(
         language: "rust".to_string(),
         line_start: 1,
         fps: 30,
+        progress_badge: false,
         steps: vec![
           SequenceStep {
             id: "step_1".to_string(),
@@ -288,6 +289,7 @@ pub fn starter_document(
               mode: CameraMode::Fit,
               zoom: None,
             }),
+            cover: None,
             code: Some("pub fn verify(sig: &[u8], expected: &[u8]) -> bool {\n  sig == expected\n}\n".to_string()),
             filename: None,
             focus: Some(FocusSpec {
@@ -320,6 +322,7 @@ pub fn starter_document(
               mode: CameraMode::FocusZoom,
               zoom: Some(1.12),
             }),
+            cover: None,
             code: Some("use subtle::ConstantTimeEq;\n\npub fn verify(sig: &[u8], expected: &[u8]) -> bool {\n  bool::from(sig.ct_eq(expected))\n}\n".to_string()),
             filename: None,
             focus: Some(FocusSpec {
