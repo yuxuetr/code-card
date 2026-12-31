@@ -13,6 +13,7 @@ use crate::text::TextRenderMode;
 
 use super::effects::{compute_step_camera, extract_svg_body};
 use super::storyboard::Storyboard;
+use super::subtitles::{PreparedSubtitle, emit_subtitle_group, inject_subtitle_into_svg};
 
 /// Exports a [`Storyboard`] as a self-contained, zero-JS, zero-`<foreignObject>` animated SVG.
 ///
@@ -21,13 +22,29 @@ use super::storyboard::Storyboard;
 /// exact timeline pacing via pure CSS `@keyframes` (respecting `prefers-reduced-motion`).
 #[must_use]
 pub fn export_animated_svg(storyboard: &Storyboard) -> String {
+  export_animated_svg_with_subtitles(storyboard, &[])
+}
+
+/// Exports a [`Storyboard`] as a zero-JS animated SVG with optional CSS-keyframed bottom
+/// safe-zone subtitles (`--burn-subtitles`).
+#[must_use]
+pub fn export_animated_svg_with_subtitles(
+  storyboard: &Storyboard,
+  subtitles: &[PreparedSubtitle],
+) -> String {
   if storyboard.steps.is_empty() {
     return String::new();
   }
-  if storyboard.steps.len() == 1 {
+  if storyboard.steps.len() == 1 && subtitles.is_empty() {
     return storyboard
       .render_step_svg(0, TextRenderMode::BrowserClean, SvgTarget::Web)
       .unwrap_or_default();
+  }
+  if storyboard.steps.len() == 1 && subtitles.len() == 1 {
+    let base = storyboard
+      .render_step_svg(0, TextRenderMode::BrowserClean, SvgTarget::Web)
+      .unwrap_or_default();
+    return inject_subtitle_into_svg(&base, &subtitles[0], TextRenderMode::BrowserClean);
   }
 
   let w = storyboard.canvas_width;
@@ -58,9 +75,23 @@ pub fn export_animated_svg(storyboard: &Storyboard) -> String {
     );
   }
   emit_step_keyframes(&mut svg, storyboard, total_ms);
+  if !subtitles.is_empty() {
+    svg.push_str("    .cc-sub { opacity: 0; will-change: opacity; }\n");
+    for idx in 0..subtitles.len() {
+      let _ = writeln!(
+        svg,
+        "    .cc-sub-{idx} {{ animation: cc-sub-{idx} {total_sec:.3}s linear infinite; }}"
+      );
+    }
+    emit_subtitle_keyframes(&mut svg, subtitles, total_ms);
+  }
   svg.push_str("    @media (prefers-reduced-motion: reduce) {\n");
   svg.push_str("      .cc-step { animation: none !important; opacity: 0 !important; transform: none !important; }\n");
   svg.push_str("      .cc-step-0 { opacity: 1 !important; }\n");
+  if !subtitles.is_empty() {
+    svg.push_str("      .cc-sub { animation: none !important; opacity: 0 !important; }\n");
+    svg.push_str("      .cc-sub-0 { opacity: 1 !important; }\n");
+  }
   svg.push_str("    }\n");
   svg.push_str("  </style>\n");
 
@@ -99,8 +130,42 @@ pub fn export_animated_svg(storyboard: &Storyboard) -> String {
     svg.push_str("  </g>\n");
   }
 
+  for (idx, sub) in subtitles.iter().enumerate() {
+    let _ = writeln!(svg, r##"  <g class="cc-sub cc-sub-{idx}">"##);
+    emit_subtitle_group(&mut svg, sub, TextRenderMode::BrowserClean);
+    svg.push_str("  </g>\n");
+  }
+
   svg.push_str("</svg>\n");
   svg
+}
+
+fn emit_subtitle_keyframes(svg: &mut String, subtitles: &[PreparedSubtitle], total_ms: u64) {
+  let total_f = total_ms.max(1) as f64;
+  let pct = |ms: u64| -> f64 { ((ms as f64) / total_f * 100.0).clamp(0.0, 100.0) };
+
+  for (idx, sub) in subtitles.iter().enumerate() {
+    let s_p = pct(sub.start_ms);
+    let e_p = pct(sub.end_ms.min(total_ms));
+    let _ = writeln!(svg, "    @keyframes cc-sub-{idx} {{");
+    if s_p <= 0.01 {
+      svg.push_str("      0% { opacity: 1; }\n");
+    } else {
+      let pre = (s_p - 0.05).max(0.0);
+      svg.push_str("      0% { opacity: 0; }\n");
+      let _ = writeln!(svg, "      {pre:.3}% {{ opacity: 0; }}");
+      let _ = writeln!(svg, "      {s_p:.3}% {{ opacity: 1; }}");
+    }
+    if e_p >= 99.95 {
+      svg.push_str("      100% { opacity: 1; }\n");
+    } else {
+      let hold_end = (e_p - 0.05).max(s_p);
+      let _ = writeln!(svg, "      {hold_end:.3}% {{ opacity: 1; }}");
+      let _ = writeln!(svg, "      {e_p:.3}% {{ opacity: 0; }}");
+      svg.push_str("      100% { opacity: 0; }\n");
+    }
+    svg.push_str("    }\n");
+  }
 }
 
 fn emit_step_keyframes(svg: &mut String, storyboard: &Storyboard, total_ms: u64) {

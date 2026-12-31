@@ -336,6 +336,8 @@ fn tool_definitions() -> Value {
           "srt_path": { "type": "string", "description": "Optional `.srt` subtitle file to align `sequence` steps." },
           "tts_json_path": { "type": "string", "description": "Optional TTS/ASR word or segment timestamp JSON." },
           "write_timeline": { "type": "boolean", "description": "When true with `path` and `srt_path`/`tts_json_path`, write synced `at`/`duration_ms` timings back to `path`." },
+          "sfx": { "type": "string", "enum": ["none", "subtle", "mechanical"], "description": "Optional pure-Rust procedural royalty-free SFX track aligned to typewriter keystrokes and step switches." },
+          "burn_subtitles": { "type": "boolean", "description": "When true with `srt_path`/`tts_json_path`, burn pure-vector high-contrast subtitles into the bottom safe zone." },
           "theme": { "type": "string", "enum": theme_ids, "description": "Optional theme preset override." },
           "backdrop": { "type": "string", "enum": backdrop_ids, "description": "Optional built-in gradient backdrop override." },
           "strict": { "type": "boolean", "description": "Fail render if any lint warning exists." },
@@ -1123,9 +1125,19 @@ fn tool_video(engine: &mut TextEngine, args: &Value) -> Value {
         .unwrap_or("webm-alpha");
       let Some(format) = VideoFormat::parse_name(fmt_str) else {
         return tool_err(format!(
-          "unsupported video format '{fmt_str}'; expected prores-alpha|webm-alpha|mp4|gif|png-seq"
+          "unsupported video format '{fmt_str}'; expected prores-alpha|webm-alpha|mp4|gif|svg-anim|apng|png-seq"
         ));
       };
+      let sfx_str = args.get("sfx").and_then(Value::as_str).unwrap_or("none");
+      let Some(sfx) = codecard_core::animate::SfxPreset::parse_name(sfx_str) else {
+        return tool_err(format!(
+          "unsupported sfx preset '{sfx_str}'; expected none|subtle|mechanical"
+        ));
+      };
+      let burn_subtitles = args
+        .get("burn_subtitles")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
       let fps = args
         .get("fps")
         .and_then(Value::as_u64)
@@ -1179,6 +1191,8 @@ fn tool_video(engine: &mut TextEngine, args: &Value) -> Value {
         srt_path.as_deref(),
         tts_json_path.as_deref(),
         write_timeline_path,
+        sfx,
+        burn_subtitles,
         DEFAULT_FRAME_BATCH_SIZE,
         strict,
         theme_policy,
@@ -1199,6 +1213,7 @@ fn tool_video(engine: &mut TextEngine, args: &Value) -> Value {
           &source,
           srt_path.as_deref(),
           tts_json_path.as_deref(),
+          burn_subtitles,
           preview_ms_arg,
           theme_policy,
           backdrop,
@@ -1436,10 +1451,12 @@ fn tool_md(engine: &mut TextEngine, args: &Value) -> Value {
   }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_video_preview_png(
   source: &str,
   srt_path: Option<&Path>,
   tts_json_path: Option<&Path>,
+  burn_subtitles: bool,
   preview_ms: Option<u64>,
   theme_policy: crate::ThemePolicy,
   backdrop: Option<Backdrop>,
@@ -1452,10 +1469,21 @@ fn render_video_preview_png(
   }
   let mut sb =
     build_storyboard(&doc, engine, TextRenderMode::UsvgExact).map_err(|e| e.to_string())?;
+  let mut prepared_subs = Vec::new();
   if srt_path.is_some() || tts_json_path.is_some() {
+    let cues = crate::load_external_cues(srt_path, tts_json_path).map_err(|d| d.message)?;
     let sched =
-      load_and_bind_external_timeline(&doc, srt_path, tts_json_path).map_err(|d| d.message)?;
+      codecard_core::animate::bind_cues_to_document(&doc, &cues).map_err(|e| e.to_string())?;
     apply_schedule_to_storyboard(&mut sb, &sched).map_err(|e| e.to_string())?;
+    if burn_subtitles {
+      prepared_subs = codecard_core::animate::prepare_subtitles(
+        &cues,
+        sb.canvas_width,
+        sb.canvas_height,
+        TextRenderMode::UsvgExact,
+        engine,
+      );
+    }
   }
   let target_ms = preview_ms.unwrap_or_else(|| {
     sb.steps
@@ -1463,7 +1491,7 @@ fn render_video_preview_png(
       .find(|s| s.transition_ms > 0)
       .map_or(0, |s| s.start_ms + u64::from(s.transition_ms) / 2)
   });
-  let compiled = CompiledStoryboard::compile(sb);
+  let compiled = CompiledStoryboard::compile(sb).with_subtitles(prepared_subs);
   let svg = compiled.render_svg_at(target_ms, TextRenderMode::UsvgExact, SvgTarget::Raster);
   let pix = render_svg_to_pixmap_with_fontdb(&svg, engine.usvg_fontdb(), 0.75)
     .map_err(|e| e.to_string())?;

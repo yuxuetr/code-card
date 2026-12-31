@@ -16,7 +16,9 @@ use std::time::{Duration, Instant};
 
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use clap_complete::Shell;
-use codecard_core::animate::{bind_cues_to_document, build_storyboard, parse_srt, parse_tts_json};
+use codecard_core::animate::{
+  TimelineCue, bind_cues_to_document, build_storyboard, parse_srt, parse_tts_json,
+};
 use codecard_core::config::{UserConfig, apply_theme_policy};
 use codecard_core::diagnostics::{Diagnostic, DiagnosticCode, ValidationReport};
 use codecard_core::export::pdf::{
@@ -1645,11 +1647,10 @@ fn run_pdf(
   }
 }
 
-pub(crate) fn load_and_bind_external_timeline(
-  doc: &Document,
+pub(crate) fn load_external_cues(
   srt_path: Option<&Path>,
   tts_json_path: Option<&Path>,
-) -> Result<codecard_core::animate::TimelineSchedule, Diagnostic> {
+) -> Result<Vec<TimelineCue>, Diagnostic> {
   if srt_path.is_some() && tts_json_path.is_some() {
     return Err(Diagnostic::error(
       DiagnosticCode::InvalidTimeline,
@@ -1658,7 +1659,7 @@ pub(crate) fn load_and_bind_external_timeline(
       Some("Provide either `--srt <file.srt>` or `--tts-json <words.json>`."),
     ));
   }
-  let cues = if let Some(path) = srt_path {
+  if let Some(path) = srt_path {
     let raw = fs::read_to_string(path).map_err(|e| {
       Diagnostic::error(
         DiagnosticCode::InvalidTimeline,
@@ -1674,7 +1675,7 @@ pub(crate) fn load_and_bind_external_timeline(
         e.to_string(),
         Some("Ensure SRT cues use `HH:MM:SS,mmm --> HH:MM:SS,mmm` in ascending order."),
       )
-    })?
+    })
   } else if let Some(path) = tts_json_path {
     let raw = fs::read_to_string(path).map_err(|e| {
       Diagnostic::error(
@@ -1691,16 +1692,23 @@ pub(crate) fn load_and_bind_external_timeline(
         e.to_string(),
         Some("Provide `{ \"words\": [...] }`, `{ \"segments\": [...] }`, or a JSON cue array."),
       )
-    })?
+    })
   } else {
-    return Err(Diagnostic::error(
+    Err(Diagnostic::error(
       DiagnosticCode::InvalidTimeline,
       Some("timeline"),
       "No external timeline input provided",
       None::<String>,
-    ));
-  };
+    ))
+  }
+}
 
+pub(crate) fn load_and_bind_external_timeline(
+  doc: &Document,
+  srt_path: Option<&Path>,
+  tts_json_path: Option<&Path>,
+) -> Result<codecard_core::animate::TimelineSchedule, Diagnostic> {
+  let cues = load_external_cues(srt_path, tts_json_path)?;
   bind_cues_to_document(doc, &cues).map_err(|e| {
     Diagnostic::error(
       DiagnosticCode::InvalidTimeline,

@@ -8,7 +8,7 @@
 //!   frame (`delay_num = dwell_ms, delay_den = 1000`), slashing file size and encoding time
 //!   by ~6–10× while preserving buttery-smooth Magic Move / Typewriter / Fade transitions.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::sync::Arc;
 
@@ -137,15 +137,23 @@ pub fn export_apng(
   // keeping every transition frame at exact per-frame timing.
   let collapsed = collapse_frame_slots(&slots, total_dur_ms, fps);
 
-  // 1. Pre-render every unique referenced static Hold step once.
+  // 1. Pre-render every unique referenced static Hold (step, subtitle) pair once.
+  let mut hold_keys: Vec<(usize, Option<usize>)> = Vec::new();
   let needed_holds: Vec<(usize, u64)> = {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for item in &collapsed {
-      if let CollapsedSlot::Hold { step_idx, t_ms, .. } = *item
-        && seen.insert(step_idx)
+      if let CollapsedSlot::Hold {
+        step_idx,
+        sub_idx,
+        t_ms,
+        ..
+      } = *item
+        && seen.insert((step_idx, sub_idx))
       {
-        out.push((step_idx, t_ms));
+        let key_idx = hold_keys.len();
+        hold_keys.push((step_idx, sub_idx));
+        out.push((key_idx, t_ms));
       }
     }
     out
@@ -154,11 +162,11 @@ pub fn export_apng(
   let hold_pairs = render_jobs(&needed_holds, |t_ms| {
     render_frame_straight_rgba(compiled, t_ms, Arc::clone(&fontdb), scale, width, height)
   })?;
-  let mut hold_cache: Vec<Option<SharedBytes>> = vec![None; compiled.storyboard.steps.len().max(1)];
+  let mut hold_cache: BTreeMap<(usize, Option<usize>), SharedBytes> = BTreeMap::new();
   let mut unique_rendered = hold_pairs.len() as u32;
-  for (step_idx, buf) in hold_pairs {
-    if let Some(slot) = hold_cache.get_mut(step_idx) {
-      *slot = Some(buf);
+  for (key_idx, buf) in hold_pairs {
+    if let Some(&key) = hold_keys.get(key_idx) {
+      hold_cache.insert(key, buf);
     }
   }
 
@@ -191,9 +199,12 @@ pub fn export_apng(
     for (offset, item) in chunk.iter().enumerate() {
       match *item {
         CollapsedSlot::Hold {
-          step_idx, delay_ms, ..
+          step_idx,
+          sub_idx,
+          delay_ms,
+          ..
         } => {
-          if let Some(Some(buf)) = hold_cache.get(step_idx) {
+          if let Some(buf) = hold_cache.get(&(step_idx, sub_idx)) {
             push_split_delay(&mut apng_frames, Arc::clone(buf), delay_ms);
           }
         }
@@ -229,6 +240,7 @@ pub fn export_apng(
 enum CollapsedSlot {
   Hold {
     step_idx: usize,
+    sub_idx: Option<usize>,
     t_ms: u64,
     delay_ms: u64,
   },
@@ -253,9 +265,9 @@ fn collapse_frame_slots(
   while idx < slots.len() {
     let (start_t, kind) = slots[idx];
     match kind {
-      FrameSlot::Hold(step_idx) => {
+      FrameSlot::Hold(step_idx, sub_idx) => {
         let mut end_idx = idx + 1;
-        while end_idx < slots.len() && slots[end_idx].1 == FrameSlot::Hold(step_idx) {
+        while end_idx < slots.len() && slots[end_idx].1 == FrameSlot::Hold(step_idx, sub_idx) {
           end_idx += 1;
         }
         let end_t = if end_idx < slots.len() {
@@ -266,6 +278,7 @@ fn collapse_frame_slots(
         let delay_ms = end_t.saturating_sub(start_t).max(fallback_frame_ms);
         out.push(CollapsedSlot::Hold {
           step_idx,
+          sub_idx,
           t_ms: start_t,
           delay_ms,
         });

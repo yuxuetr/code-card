@@ -13,9 +13,11 @@ use std::time::Instant;
 
 use clap::{Subcommand, ValueEnum};
 use codecard_core::animate::{
-  CompiledStoryboard, DEFAULT_FRAME_BATCH_SIZE, VideoRenderStats, apply_schedule_to_document,
-  apply_schedule_to_storyboard, build_storyboard, export_animated_svg, export_apng,
-  export_png_sequence, format_timestamp_ms, stream_straight_rgba_frames, video_frame_dimensions,
+  CompiledStoryboard, DEFAULT_FRAME_BATCH_SIZE, PreparedSubtitle, SfxPreset, VideoRenderStats,
+  apply_schedule_to_document, apply_schedule_to_storyboard, bind_cues_to_document,
+  build_storyboard, export_animated_svg_with_subtitles, export_apng, export_png_sequence,
+  format_timestamp_ms, prepare_subtitles, stream_straight_rgba_frames, synthesize_storyboard_sfx,
+  video_frame_dimensions,
 };
 use codecard_core::ir::Document;
 use codecard_core::lint::validate_document;
@@ -25,7 +27,26 @@ use codecard_core::{IrFormat, detect_ir_format};
 use serde::Serialize;
 use serde_json::json;
 
-use crate::{format_report_human, load_and_bind_external_timeline, read_input};
+use crate::{format_report_human, load_external_cues, read_input};
+
+/// CLI wrapper for procedural audio SFX preset (`--sfx none|subtle|mechanical`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
+pub enum CliSfxPreset {
+  #[default]
+  None,
+  Subtle,
+  Mechanical,
+}
+
+impl From<CliSfxPreset> for SfxPreset {
+  fn from(value: CliSfxPreset) -> Self {
+    match value {
+      CliSfxPreset::None => Self::None,
+      CliSfxPreset::Subtle => Self::Subtle,
+      CliSfxPreset::Mechanical => Self::Mechanical,
+    }
+  }
+}
 
 /// Target video/animation output container format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Serialize)]
@@ -151,6 +172,12 @@ pub enum VideoCommand {
     /// Write synced `at` / `duration_ms` step timings from `--srt` / `--tts-json` back to the input IR file.
     #[arg(long)]
     write_timeline: bool,
+    /// Procedural royalty-free SFX track aligned to typewriter keystrokes & step switches (`none`, `subtle`, `mechanical`).
+    #[arg(long, value_enum, default_value_t = CliSfxPreset::None)]
+    sfx: CliSfxPreset,
+    /// Burn active `--srt` / `--tts-json` captions into the bottom safe zone as pure-vector high-contrast pills.
+    #[arg(long)]
+    burn_subtitles: bool,
     /// Parallel frame batch size (default 16; keeps peak RAM < 150 MB at 1080p).
     #[arg(long, default_value_t = DEFAULT_FRAME_BATCH_SIZE)]
     batch_size: usize,
@@ -209,31 +236,55 @@ pub fn detect_ffmpeg() -> Option<String> {
   text.lines().next().map(|l| l.trim().to_string())
 }
 
-/// Builds a copy-pasteable `ffmpeg` command converting a PNG frame directory into `format`.
+/// Builds a copy-pasteable `ffmpeg` command converting a PNG frame directory (and optional WAV SFX)
+/// into `format`.
 #[must_use]
 pub fn suggested_ffmpeg_command(
   frames_dir: &Path,
   fps: u16,
   format: VideoFormat,
   target_output: &Path,
+  sfx_wav: Option<&Path>,
 ) -> String {
   let pattern = frames_dir.join("%05d.png");
   let out = target_output.display();
+  let audio_in = sfx_wav
+    .map(|p| format!(" -i \"{}\"", p.display()))
+    .unwrap_or_default();
   match format {
-    VideoFormat::ProresAlpha => format!(
-      "ffmpeg -y -framerate {fps} -i \"{}\" -c:v prores_ks -profile:v 4444 -vendor apl0 -pix_fmt yuva444p10le \"{out}\"",
-      pattern.display()
-    ),
-    VideoFormat::WebmAlpha | VideoFormat::PngSeq | VideoFormat::SvgAnim | VideoFormat::Apng => {
+    VideoFormat::ProresAlpha => {
+      let audio_flags = if sfx_wav.is_some() {
+        " -map 0:v:0 -map 1:a:0 -c:a pcm_s16le -shortest"
+      } else {
+        ""
+      };
       format!(
-        "ffmpeg -y -framerate {fps} -i \"{}\" -c:v libvpx-vp9 -pix_fmt yuva420p -auto-alt-ref 0 -crf 24 -b:v 0 \"{out}\"",
+        "ffmpeg -y -framerate {fps} -i \"{}\"{audio_in} -c:v prores_ks -profile:v 4444 -vendor apl0 -pix_fmt yuva444p10le{audio_flags} \"{out}\"",
         pattern.display()
       )
     }
-    VideoFormat::Mp4 => format!(
-      "ffmpeg -y -framerate {fps} -i \"{}\" -vf format=yuv420p -c:v libx264 -crf 18 -preset fast -movflags +faststart \"{out}\"",
-      pattern.display()
-    ),
+    VideoFormat::WebmAlpha | VideoFormat::PngSeq | VideoFormat::SvgAnim | VideoFormat::Apng => {
+      let audio_flags = if sfx_wav.is_some() {
+        " -map 0:v:0 -map 1:a:0 -c:a libopus -b:a 128k -shortest"
+      } else {
+        ""
+      };
+      format!(
+        "ffmpeg -y -framerate {fps} -i \"{}\"{audio_in} -c:v libvpx-vp9 -pix_fmt yuva420p -auto-alt-ref 0 -crf 24 -b:v 0{audio_flags} \"{out}\"",
+        pattern.display()
+      )
+    }
+    VideoFormat::Mp4 => {
+      let audio_flags = if sfx_wav.is_some() {
+        " -map 0:v:0 -map 1:a:0 -c:a aac -b:a 160k -shortest"
+      } else {
+        ""
+      };
+      format!(
+        "ffmpeg -y -framerate {fps} -i \"{}\"{audio_in} -vf format=yuv420p -c:v libx264 -crf 18 -preset fast -movflags +faststart{audio_flags} \"{out}\"",
+        pattern.display()
+      )
+    }
     VideoFormat::Gif => format!(
       "ffmpeg -y -framerate {fps} -i \"{}\" -vf \"split[s0][s1];[s0]palettegen=reserve_transparent=1[p];[s1][p]paletteuse=alpha_threshold=128\" \"{out}\"",
       pattern.display()
@@ -257,6 +308,8 @@ pub fn run_video(
       srt,
       tts_json,
       write_timeline,
+      sfx,
+      burn_subtitles,
       batch_size,
       strict,
       json: as_json,
@@ -270,6 +323,8 @@ pub fn run_video(
         srt.as_deref(),
         tts_json.as_deref(),
         write_timeline,
+        sfx.into(),
+        burn_subtitles,
         batch_size,
         strict,
         theme_policy,
@@ -353,6 +408,8 @@ pub fn render_video_file(
   srt_path: Option<&Path>,
   tts_json_path: Option<&Path>,
   write_timeline: bool,
+  sfx: SfxPreset,
+  burn_subtitles: bool,
   batch_size: usize,
   strict: bool,
   theme_policy: crate::ThemePolicy,
@@ -374,12 +431,24 @@ pub fn render_video_file(
     srt_path,
     tts_json_path,
     write_back,
+    sfx,
+    burn_subtitles,
     batch_size,
     strict,
     theme_policy,
     backdrop_override,
     engine,
   )
+}
+
+fn companion_sfx_wav_path(output: &Path, slug: &str) -> PathBuf {
+  let stem = output
+    .file_stem()
+    .and_then(|s| s.to_str())
+    .filter(|s| !s.is_empty())
+    .unwrap_or(slug);
+  let parent = output.parent().unwrap_or_else(|| Path::new("."));
+  parent.join(format!("{stem}.sfx.wav"))
 }
 
 /// Renders a raw IR YAML/JSON string into a video file or transparent PNG sequence.
@@ -393,6 +462,8 @@ pub fn render_video_source(
   srt_path: Option<&Path>,
   tts_json_path: Option<&Path>,
   write_timeline_path: Option<&Path>,
+  sfx: SfxPreset,
+  burn_subtitles: bool,
   batch_size: usize,
   strict: bool,
   theme_policy: crate::ThemePolicy,
@@ -400,6 +471,11 @@ pub fn render_video_source(
   engine: &mut TextEngine,
 ) -> Result<serde_json::Value, String> {
   let started = Instant::now();
+  if burn_subtitles && srt_path.is_none() && tts_json_path.is_none() {
+    return Err(
+      "`--burn-subtitles` requires `--srt <file.srt>` or `--tts-json <words.json>`".to_string(),
+    );
+  }
   let mut doc = Document::parse_with_diagnostics(raw_ir).map_err(|r| format_report_human(&r))?;
   let mut persist_doc = if write_timeline_path.is_some() {
     Some(doc.clone())
@@ -430,10 +506,12 @@ pub fn render_video_source(
 
   let mut timeline_written = false;
   let mut bound_steps: Option<Vec<serde_json::Value>> = None;
+  let mut prepared_subtitles: Vec<PreparedSubtitle> = Vec::new();
 
   if srt_path.is_some() || tts_json_path.is_some() {
-    let schedule = load_and_bind_external_timeline(&doc, srt_path, tts_json_path)
+    let cues = load_external_cues(srt_path, tts_json_path)
       .map_err(|diag| format!("[{}] {}", diag.code, diag.message))?;
+    let schedule = bind_cues_to_document(&doc, &cues).map_err(|e| e.to_string())?;
     if strict && !schedule.diagnostics.is_empty() {
       let msg = schedule
         .diagnostics
@@ -459,6 +537,15 @@ pub fn render_video_source(
         })
         .collect(),
     );
+    if burn_subtitles {
+      prepared_subtitles = prepare_subtitles(
+        &cues,
+        storyboard.canvas_width,
+        storyboard.canvas_height,
+        text_mode,
+        engine,
+      );
+    }
     if let (Some(target_path), Some(mut target_doc)) = (write_timeline_path, persist_doc.take()) {
       apply_schedule_to_document(&mut target_doc, &schedule).map_err(|e| e.to_string())?;
       let serialized = match detect_ir_format(raw_ir) {
@@ -475,8 +562,12 @@ pub fn render_video_source(
     }
   }
 
+  let sfx_result = synthesize_storyboard_sfx(&storyboard, sfx);
+  let sfx_event_count = sfx_result.as_ref().map_or(0, |r| r.event_count);
+  let burned_subtitle_count = prepared_subtitles.len();
+
   if format == VideoFormat::SvgAnim {
-    let svg = export_animated_svg(&storyboard);
+    let svg = export_animated_svg_with_subtitles(&storyboard, &prepared_subtitles);
     if let Some(parent) = output.parent()
       && !parent.as_os_str().is_empty()
     {
@@ -484,6 +575,13 @@ pub fn render_video_source(
     }
     fs::write(output, svg.as_bytes())
       .map_err(|e| format!("failed to write animated SVG '{}': {e}", output.display()))?;
+    let mut sfx_wav_out: Option<String> = None;
+    if let Some(ref sfx_res) = sfx_result {
+      let wav_path = companion_sfx_wav_path(output, &doc.meta.slug);
+      fs::write(&wav_path, &sfx_res.wav_bytes)
+        .map_err(|e| format!("failed to write SFX WAV '{}': {e}", wav_path.display()))?;
+      sfx_wav_out = Some(wav_path.display().to_string());
+    }
     let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
     let step_count = storyboard.steps.len() as u32;
     return Ok(json!({
@@ -496,6 +594,10 @@ pub fn render_video_source(
       "fallback_png_seq": false,
       "timeline_written": timeline_written,
       "bound_steps": bound_steps,
+      "sfx": sfx.as_str(),
+      "sfx_events": sfx_event_count,
+      "sfx_wav": sfx_wav_out,
+      "burned_subtitles": burned_subtitle_count,
       "stats": VideoRenderStats {
         width: storyboard.canvas_width.round() as u32,
         height: storyboard.canvas_height.round() as u32,
@@ -509,7 +611,7 @@ pub fn render_video_source(
     }));
   }
 
-  let compiled = CompiledStoryboard::compile(storyboard);
+  let compiled = CompiledStoryboard::compile(storyboard).with_subtitles(prepared_subtitles);
   let fontdb = engine.usvg_fontdb();
   let effective_fps = fps_override.unwrap_or(compiled.storyboard.fps).max(1);
 
@@ -523,6 +625,13 @@ pub fn render_video_source(
     }
     fs::write(output, &res.bytes)
       .map_err(|e| format!("failed to write APNG '{}': {e}", output.display()))?;
+    let mut sfx_wav_out: Option<String> = None;
+    if let Some(ref sfx_res) = sfx_result {
+      let wav_path = companion_sfx_wav_path(output, &doc.meta.slug);
+      fs::write(&wav_path, &sfx_res.wav_bytes)
+        .map_err(|e| format!("failed to write SFX WAV '{}': {e}", wav_path.display()))?;
+      sfx_wav_out = Some(wav_path.display().to_string());
+    }
     let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
     return Ok(json!({
       "ok": true,
@@ -535,6 +644,10 @@ pub fn render_video_source(
       "fallback_png_seq": false,
       "timeline_written": timeline_written,
       "bound_steps": bound_steps,
+      "sfx": sfx.as_str(),
+      "sfx_events": sfx_event_count,
+      "sfx_wav": sfx_wav_out,
+      "burned_subtitles": burned_subtitle_count,
       "stats": res.stats,
       "elapsed_ms": (elapsed_ms * 100.0).round() / 100.0,
     }));
@@ -550,12 +663,20 @@ pub fn render_video_source(
       output,
     )
     .map_err(|e| e.to_string())?;
+    let mut sfx_wav_path: Option<PathBuf> = None;
+    if let Some(ref sfx_res) = sfx_result {
+      let wav_path = output.join("sfx.wav");
+      fs::write(&wav_path, &sfx_res.wav_bytes)
+        .map_err(|e| format!("failed to write SFX WAV '{}': {e}", wav_path.display()))?;
+      sfx_wav_path = Some(wav_path);
+    }
     let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
     let suggested = suggested_ffmpeg_command(
       output,
       effective_fps,
       VideoFormat::WebmAlpha,
       &output.with_extension(VideoFormat::WebmAlpha.extension()),
+      sfx_wav_path.as_deref(),
     );
     return Ok(json!({
       "ok": true,
@@ -567,6 +688,10 @@ pub fn render_video_source(
       "ffmpeg_command": suggested,
       "timeline_written": timeline_written,
       "bound_steps": bound_steps,
+      "sfx": sfx.as_str(),
+      "sfx_events": sfx_event_count,
+      "sfx_wav": sfx_wav_path.as_ref().map(|p| p.display().to_string()),
+      "burned_subtitles": burned_subtitle_count,
       "stats": stats,
       "elapsed_ms": (elapsed_ms * 100.0).round() / 100.0,
     }));
@@ -593,8 +718,21 @@ pub fn render_video_source(
       &fallback_dir,
     )
     .map_err(|e| e.to_string())?;
+    let mut sfx_wav_path: Option<PathBuf> = None;
+    if let Some(ref sfx_res) = sfx_result {
+      let wav_path = fallback_dir.join("sfx.wav");
+      fs::write(&wav_path, &sfx_res.wav_bytes)
+        .map_err(|e| format!("failed to write SFX WAV '{}': {e}", wav_path.display()))?;
+      sfx_wav_path = Some(wav_path);
+    }
     let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-    let cmd = suggested_ffmpeg_command(&fallback_dir, effective_fps, format, output);
+    let cmd = suggested_ffmpeg_command(
+      &fallback_dir,
+      effective_fps,
+      format,
+      output,
+      sfx_wav_path.as_deref(),
+    );
     return Ok(json!({
       "ok": true,
       "slug": doc.meta.slug,
@@ -606,6 +744,10 @@ pub fn render_video_source(
       "ffmpeg_command": cmd,
       "timeline_written": timeline_written,
       "bound_steps": bound_steps,
+      "sfx": sfx.as_str(),
+      "sfx_events": sfx_event_count,
+      "sfx_wav": sfx_wav_path.as_ref().map(|p| p.display().to_string()),
+      "burned_subtitles": burned_subtitle_count,
       "stats": stats,
       "elapsed_ms": (elapsed_ms * 100.0).round() / 100.0,
     }));
@@ -616,8 +758,28 @@ pub fn render_video_source(
       .map_err(|e| format!("failed to create directory '{}': {e}", parent.display()))?;
   }
 
+  let (temp_sfx_wav, companion_sfx_wav) = match (&sfx_result, format) {
+    (Some(sfx_res), VideoFormat::Gif) => {
+      let wav_path = companion_sfx_wav_path(output, &doc.meta.slug);
+      fs::write(&wav_path, &sfx_res.wav_bytes)
+        .map_err(|e| format!("failed to write SFX WAV '{}': {e}", wav_path.display()))?;
+      (None, Some(wav_path))
+    }
+    (Some(sfx_res), _) => {
+      let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+      let tmp_wav =
+        std::env::temp_dir().join(format!("codecard-sfx-{}-{unique}.wav", std::process::id()));
+      fs::write(&tmp_wav, &sfx_res.wav_bytes)
+        .map_err(|e| format!("failed to write temp SFX WAV '{}': {e}", tmp_wav.display()))?;
+      (Some(tmp_wav), None)
+    }
+    (None, _) => (None, None),
+  };
+
   let (width, height) = video_frame_dimensions(&compiled, scale, true);
-  let stats = encode_via_ffmpeg_stdin(
+  let encode_res = encode_via_ffmpeg_stdin(
     &compiled,
     engine,
     effective_fps,
@@ -626,8 +788,13 @@ pub fn render_video_source(
     width,
     height,
     format,
+    temp_sfx_wav.as_deref(),
     output,
-  )?;
+  );
+  if let Some(ref tmp_wav) = temp_sfx_wav {
+    let _ = fs::remove_file(tmp_wav);
+  }
+  let stats = encode_res?;
 
   let file_bytes = fs::metadata(output).map_or(0, |m| m.len());
   let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
@@ -637,12 +804,17 @@ pub fn render_video_source(
     "slug": doc.meta.slug,
     "format": format.as_str(),
     "has_alpha": format.has_alpha(),
+    "has_audio": temp_sfx_wav.is_some(),
     "output": output.display().to_string(),
     "bytes": file_bytes,
     "fallback_png_seq": false,
     "ffmpeg": ffmpeg_ver,
     "timeline_written": timeline_written,
     "bound_steps": bound_steps,
+    "sfx": sfx.as_str(),
+    "sfx_events": sfx_event_count,
+    "sfx_wav": companion_sfx_wav.as_ref().map(|p| p.display().to_string()),
+    "burned_subtitles": burned_subtitle_count,
     "stats": stats,
     "elapsed_ms": (elapsed_ms * 100.0).round() / 100.0,
   }))
@@ -670,6 +842,7 @@ fn encode_via_ffmpeg_stdin(
   width: u32,
   height: u32,
   format: VideoFormat,
+  sfx_wav: Option<&Path>,
   output: &Path,
 ) -> Result<VideoRenderStats, String> {
   let size_arg = format!("{width}x{height}");
@@ -697,6 +870,11 @@ fn encode_via_ffmpeg_stdin(
     .stdout(Stdio::null())
     .stderr(Stdio::piped());
 
+  let has_muxed_audio = sfx_wav.is_some() && !matches!(format, VideoFormat::Gif);
+  if let Some(wav_path) = sfx_wav.filter(|_| has_muxed_audio) {
+    cmd.arg("-i").arg(wav_path);
+  }
+
   match format {
     VideoFormat::ProresAlpha => {
       cmd.args([
@@ -712,8 +890,20 @@ fn encode_via_ffmpeg_stdin(
         "9",
         "-threads",
         "0",
-        "-an",
       ]);
+      if has_muxed_audio {
+        cmd.args([
+          "-map",
+          "0:v:0",
+          "-map",
+          "1:a:0",
+          "-c:a",
+          "pcm_s16le",
+          "-shortest",
+        ]);
+      } else {
+        cmd.arg("-an");
+      }
     }
     VideoFormat::WebmAlpha => {
       cmd.args([
@@ -737,8 +927,22 @@ fn encode_via_ffmpeg_stdin(
         "2",
         "-threads",
         "0",
-        "-an",
       ]);
+      if has_muxed_audio {
+        cmd.args([
+          "-map",
+          "0:v:0",
+          "-map",
+          "1:a:0",
+          "-c:a",
+          "libopus",
+          "-b:a",
+          "128k",
+          "-shortest",
+        ]);
+      } else {
+        cmd.arg("-an");
+      }
     }
     VideoFormat::Mp4 => {
       cmd.args([
@@ -752,8 +956,22 @@ fn encode_via_ffmpeg_stdin(
         "fast",
         "-movflags",
         "+faststart",
-        "-an",
       ]);
+      if has_muxed_audio {
+        cmd.args([
+          "-map",
+          "0:v:0",
+          "-map",
+          "1:a:0",
+          "-c:a",
+          "aac",
+          "-b:a",
+          "160k",
+          "-shortest",
+        ]);
+      } else {
+        cmd.arg("-an");
+      }
     }
     VideoFormat::Gif => {
       cmd.args([
@@ -940,6 +1158,7 @@ mod tests {
       30,
       VideoFormat::ProresAlpha,
       Path::new("/tmp/out.mov"),
+      None,
     );
     assert!(prores.contains("prores_ks") && prores.contains("yuva444p10le"));
 
@@ -948,8 +1167,9 @@ mod tests {
       30,
       VideoFormat::WebmAlpha,
       Path::new("/tmp/out.webm"),
+      Some(Path::new("/tmp/frames/sfx.wav")),
     );
-    assert!(webm.contains("libvpx-vp9") && webm.contains("yuva420p"));
+    assert!(webm.contains("libvpx-vp9") && webm.contains("yuva420p") && webm.contains("libopus"));
   }
 
   #[test]
@@ -971,6 +1191,8 @@ mod tests {
       0.25,
       None,
       None,
+      false,
+      SfxPreset::None,
       false,
       4,
       true,
@@ -1003,6 +1225,8 @@ mod tests {
       Some(&srt_path),
       None,
       true,
+      SfxPreset::None,
+      false,
       4,
       true,
       crate::ThemePolicy::default(),
@@ -1035,6 +1259,8 @@ mod tests {
         0.25,
         None,
         None,
+        false,
+        SfxPreset::None,
         false,
         8,
         true,
@@ -1071,6 +1297,8 @@ mod tests {
       None,
       None,
       false,
+      SfxPreset::None,
+      false,
       4,
       true,
       crate::ThemePolicy::default(),
@@ -1096,6 +1324,8 @@ mod tests {
       None,
       None,
       false,
+      SfxPreset::None,
+      false,
       8,
       true,
       crate::ThemePolicy::default(),
@@ -1112,6 +1342,134 @@ mod tests {
     assert!(apng_bytes.windows(4).any(|w| w == b"acTL"));
     assert!(apng_bytes.windows(4).any(|w| w == b"fcTL"));
     assert!(apng_bytes.windows(4).any(|w| w == b"fdAT"));
+
+    let _ = fs::remove_dir_all(&tmp);
+  }
+
+  #[test]
+  fn cli_video_render_sfx_and_burned_subtitles() {
+    let tmp = std::env::temp_dir().join(format!("codecard-sfx-sub-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("mkdir");
+
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+      .join("../../fixtures/video-auth-refactor.codecard.json");
+    let srt_path = tmp.join("narration.srt");
+    fs::write(
+      &srt_path,
+      "1\n00:00:00,000 --> 00:00:02,000\n第一幕：字节比较会泄露计时侧信道\n\n2\n00:00:02,000 --> 00:00:04,500\n第二幕：替换为 subtle::ConstantTimeEq 恒定时间校验\n\n3\n00:00:04,500 --> 00:00:06,500\n第三幕：运行 cargo test 全绿通过\n",
+    )
+    .expect("write srt");
+
+    let mut engine = TextEngine::with_default_fonts();
+
+    // Error guard: --burn-subtitles without --srt/--tts-json must fail clearly.
+    let err = render_video_file(
+      &fixture,
+      VideoFormat::PngSeq,
+      &tmp.join("bad"),
+      Some(2),
+      0.25,
+      None,
+      None,
+      false,
+      SfxPreset::None,
+      true,
+      4,
+      true,
+      crate::ThemePolicy::default(),
+      None,
+      &mut engine,
+    )
+    .expect_err("must reject burn-subtitles without timeline");
+    assert!(err.contains("--burn-subtitles"));
+
+    // PNG sequence + mechanical SFX + burned subtitles.
+    let seq_dir = tmp.join("seq_sfx");
+    let seq_res = render_video_file(
+      &fixture,
+      VideoFormat::PngSeq,
+      &seq_dir,
+      Some(2),
+      0.35,
+      Some(&srt_path),
+      None,
+      false,
+      SfxPreset::Mechanical,
+      true,
+      4,
+      true,
+      crate::ThemePolicy::default(),
+      None,
+      &mut engine,
+    )
+    .expect("render png-seq with sfx + subtitles");
+    assert_eq!(seq_res["ok"], true);
+    assert_eq!(seq_res["sfx"], "mechanical");
+    assert_eq!(seq_res["burned_subtitles"], 3);
+    let wav_path = seq_dir.join("sfx.wav");
+    assert!(wav_path.exists());
+    let wav_bytes = fs::read(&wav_path).expect("read wav");
+    assert!(wav_bytes.starts_with(b"RIFF") && &wav_bytes[8..12] == b"WAVE");
+    assert!(
+      seq_res["ffmpeg_command"]
+        .as_str()
+        .unwrap_or("")
+        .contains("sfx.wav")
+    );
+
+    // Animated SVG + burned subtitles + companion WAV.
+    let svg_out = tmp.join("sub_anim.svg");
+    let svg_res = render_video_file(
+      &fixture,
+      VideoFormat::SvgAnim,
+      &svg_out,
+      None,
+      1.0,
+      Some(&srt_path),
+      None,
+      false,
+      SfxPreset::Subtle,
+      true,
+      4,
+      true,
+      crate::ThemePolicy::default(),
+      None,
+      &mut engine,
+    )
+    .expect("render svg-anim with subtitles + sfx");
+    assert_eq!(svg_res["burned_subtitles"], 3);
+    let svg_text = fs::read_to_string(&svg_out).expect("read svg");
+    assert!(svg_text.contains("@keyframes cc-sub-0"));
+    assert!(svg_text.contains("ConstantTimeEq"));
+    assert!(tmp.join("sub_anim.sfx.wav").exists());
+
+    // When ffmpeg is available, verify muxed MP4 with SFX audio stream + burned subtitles!
+    if detect_ffmpeg().is_some() {
+      let mp4_out = tmp.join("muxed.mp4");
+      let mp4_res = render_video_file(
+        &fixture,
+        VideoFormat::Mp4,
+        &mp4_out,
+        Some(4),
+        0.35,
+        Some(&srt_path),
+        None,
+        false,
+        SfxPreset::Mechanical,
+        true,
+        8,
+        true,
+        crate::ThemePolicy::default(),
+        None,
+        &mut engine,
+      )
+      .expect("render muxed mp4");
+      assert_eq!(mp4_res["ok"], true);
+      assert_eq!(mp4_res["has_audio"], true);
+      assert_eq!(mp4_res["burned_subtitles"], 3);
+      assert!(mp4_out.exists() && fs::metadata(&mp4_out).expect("meta").len() > 2_000);
+    }
 
     let _ = fs::remove_dir_all(&tmp);
   }

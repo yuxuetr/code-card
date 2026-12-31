@@ -23,6 +23,7 @@ use super::effects::{
   emit_animated_value_lenses, evaluate_focus_bands, render_fade_svg, render_typewriter_svg,
 };
 use super::storyboard::Storyboard;
+use super::subtitles::{PreparedSubtitle, inject_subtitle_into_svg};
 
 /// Positioned, styled lexical token extracted from a [`CodeRowLayout`].
 #[derive(Debug, Clone, PartialEq)]
@@ -935,6 +936,8 @@ pub struct CompiledStoryboard {
   pub focus_bands: Vec<Vec<FocusBandTrajectory>>,
   /// Target vector camera framing for every step (`Fit` = identity, `FocusZoom` = tight zoom).
   pub cameras: Vec<CameraTransform>,
+  /// Optional pre-shaped pure-vector subtitles (`--burn-subtitles`) rendered in bottom safe zone.
+  pub subtitles: Vec<PreparedSubtitle>,
 }
 
 impl CompiledStoryboard {
@@ -975,7 +978,24 @@ impl CompiledStoryboard {
       transitions,
       focus_bands,
       cameras,
+      subtitles: Vec::new(),
     }
+  }
+
+  /// Attaches pre-shaped pure-vector subtitles for bottom safe-zone burn-in.
+  #[must_use]
+  pub fn with_subtitles(mut self, subtitles: Vec<PreparedSubtitle>) -> Self {
+    self.subtitles = subtitles;
+    self
+  }
+
+  /// Returns the index of the active burned-in subtitle at `t_ms`, if any.
+  #[must_use]
+  pub fn subtitle_index_at(&self, t_ms: u64) -> Option<usize> {
+    self
+      .subtitles
+      .iter()
+      .position(|sub| t_ms >= sub.start_ms && t_ms < sub.end_ms)
   }
 
   /// Resolves which step (or transition) is active at `t_ms` on the storyboard timeline.
@@ -1045,9 +1065,21 @@ impl CompiledStoryboard {
   }
 
   /// Evaluates a complete zero-`<foreignObject>` SVG frame at timestamp `t_ms`, including
-  /// vector camera framing, spotlight gliding, typewriter reveal, callout pop-in, and terminal slide.
+  /// vector camera framing, spotlight gliding, typewriter reveal, callout pop-in, terminal slide,
+  /// and optional pure-vector bottom safe-zone subtitles.
   #[must_use]
   pub fn render_svg_at(&self, t_ms: u64, text_mode: TextRenderMode, target: SvgTarget) -> String {
+    let frame_svg = self.render_base_svg_at(t_ms, text_mode, target);
+    if let Some(sub_idx) = self.subtitle_index_at(t_ms)
+      && let Some(sub) = self.subtitles.get(sub_idx)
+    {
+      inject_subtitle_into_svg(&frame_svg, sub, text_mode)
+    } else {
+      frame_svg
+    }
+  }
+
+  fn render_base_svg_at(&self, t_ms: u64, text_mode: TextRenderMode, target: SvgTarget) -> String {
     let camera = self.camera_at(t_ms);
     match self.sample_at(t_ms) {
       TimelineSample::Hold { step_index } => {

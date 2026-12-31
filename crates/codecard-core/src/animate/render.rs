@@ -8,7 +8,7 @@
 //! - Converts premultiplied `tiny_skia` pixels to straight RGBA8 (`unpremultiply_rgba`)
 //!   for zero-halo alpha compositing.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -87,9 +87,9 @@ pub fn video_frame_dimensions(
   (w, h)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum FrameSlot {
-  Hold(usize),
+  Hold(usize, Option<usize>),
   Transition(u32),
 }
 
@@ -102,7 +102,9 @@ pub(crate) fn build_frame_slots(
   for frame_idx in 0..total_frames {
     let t_ms = ((u64::from(frame_idx) * 1000) + u64::from(fps) / 2) / u64::from(fps.max(1));
     let slot = match compiled.sample_at(t_ms) {
-      TimelineSample::Hold { step_index } => FrameSlot::Hold(step_index),
+      TimelineSample::Hold { step_index } => {
+        FrameSlot::Hold(step_index, compiled.subtitle_index_at(t_ms))
+      }
       TimelineSample::Transition { .. } => FrameSlot::Transition(frame_idx),
     };
     slots.push((t_ms, slot));
@@ -181,15 +183,18 @@ where
   let (total_frames, slots) = build_frame_slots(compiled, fps);
   let batch_len = batch_size.max(1);
 
-  // 1. Pre-render every referenced static Hold step exactly once (in parallel when `animate` enabled).
+  // 1. Pre-render every referenced static Hold (step, subtitle) pair exactly once.
+  let mut hold_keys: Vec<(usize, Option<usize>)> = Vec::new();
   let needed_holds: Vec<(usize, u64)> = {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for &(t_ms, slot) in &slots {
-      if let FrameSlot::Hold(step_idx) = slot
-        && seen.insert(step_idx)
+      if let FrameSlot::Hold(step_idx, sub_idx) = slot
+        && seen.insert((step_idx, sub_idx))
       {
-        out.push((step_idx, t_ms));
+        let key_idx = hold_keys.len();
+        hold_keys.push((step_idx, sub_idx));
+        out.push((key_idx, t_ms));
       }
     }
     out
@@ -198,17 +203,17 @@ where
   let hold_pairs = render_jobs(&needed_holds, |t_ms| {
     render_frame_straight_rgba(compiled, t_ms, Arc::clone(&fontdb), scale, width, height)
   })?;
-  let mut hold_cache: Vec<Option<SharedBytes>> = vec![None; compiled.storyboard.steps.len().max(1)];
+  let mut hold_cache: BTreeMap<(usize, Option<usize>), SharedBytes> = BTreeMap::new();
   let mut unique_rendered = hold_pairs.len() as u32;
-  for (step_idx, buf) in hold_pairs {
-    if let Some(slot) = hold_cache.get_mut(step_idx) {
-      *slot = Some(buf);
+  for (key_idx, buf) in hold_pairs {
+    if let Some(&key) = hold_keys.get(key_idx) {
+      hold_cache.insert(key, buf);
     }
   }
 
   // 2. Render transition frames in bounded batches and stream every frame in order.
   let mut reused_holds = 0u32;
-  let mut hold_seen_once = vec![false; hold_cache.len()];
+  let mut hold_seen_once: BTreeSet<(usize, Option<usize>)> = BTreeSet::new();
 
   for chunk_start in (0..slots.len()).step_by(batch_len) {
     let chunk_end = (chunk_start + batch_len).min(slots.len());
@@ -219,7 +224,7 @@ where
       .enumerate()
       .filter_map(|(offset, &(t_ms, slot))| match slot {
         FrameSlot::Transition(_) => Some((offset, t_ms)),
-        FrameSlot::Hold(_) => None,
+        FrameSlot::Hold(_, _) => None,
       })
       .collect();
 
@@ -236,15 +241,12 @@ where
     for (offset, &(_, slot)) in chunk.iter().enumerate() {
       let frame_idx = (chunk_start + offset) as u32;
       match slot {
-        FrameSlot::Hold(step_idx) => {
-          if let Some(seen) = hold_seen_once.get_mut(step_idx) {
-            if *seen {
-              reused_holds += 1;
-            } else {
-              *seen = true;
-            }
+        FrameSlot::Hold(step_idx, sub_idx) => {
+          let key = (step_idx, sub_idx);
+          if !hold_seen_once.insert(key) {
+            reused_holds += 1;
           }
-          if let Some(Some(buf)) = hold_cache.get(step_idx) {
+          if let Some(buf) = hold_cache.get(&key) {
             on_frame(frame_idx, buf.as_slice())?;
           }
         }
@@ -286,14 +288,17 @@ pub fn export_png_sequence(
   let (total_frames, slots) = build_frame_slots(compiled, fps);
   let batch_len = batch_size.max(1);
 
+  let mut hold_keys: Vec<(usize, Option<usize>)> = Vec::new();
   let needed_holds: Vec<(usize, u64)> = {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for &(t_ms, slot) in &slots {
-      if let FrameSlot::Hold(step_idx) = slot
-        && seen.insert(step_idx)
+      if let FrameSlot::Hold(step_idx, sub_idx) = slot
+        && seen.insert((step_idx, sub_idx))
       {
-        out.push((step_idx, t_ms));
+        let key_idx = hold_keys.len();
+        hold_keys.push((step_idx, sub_idx));
+        out.push((key_idx, t_ms));
       }
     }
     out
@@ -302,16 +307,16 @@ pub fn export_png_sequence(
   let hold_pairs = render_jobs(&needed_holds, |t_ms| {
     render_frame_png(compiled, t_ms, Arc::clone(&fontdb), scale, width, height)
   })?;
-  let mut hold_cache: Vec<Option<SharedBytes>> = vec![None; compiled.storyboard.steps.len().max(1)];
+  let mut hold_cache: BTreeMap<(usize, Option<usize>), SharedBytes> = BTreeMap::new();
   let mut unique_rendered = hold_pairs.len() as u32;
-  for (step_idx, png) in hold_pairs {
-    if let Some(slot) = hold_cache.get_mut(step_idx) {
-      *slot = Some(png);
+  for (key_idx, png) in hold_pairs {
+    if let Some(&key) = hold_keys.get(key_idx) {
+      hold_cache.insert(key, png);
     }
   }
 
   let mut reused_holds = 0u32;
-  let mut hold_seen_once = vec![false; hold_cache.len()];
+  let mut hold_seen_once: BTreeSet<(usize, Option<usize>)> = BTreeSet::new();
 
   for chunk_start in (0..slots.len()).step_by(batch_len) {
     let chunk_end = (chunk_start + batch_len).min(slots.len());
@@ -322,7 +327,7 @@ pub fn export_png_sequence(
       .enumerate()
       .filter_map(|(offset, &(t_ms, slot))| match slot {
         FrameSlot::Transition(_) => Some((offset, t_ms)),
-        FrameSlot::Hold(_) => None,
+        FrameSlot::Hold(_, _) => None,
       })
       .collect();
 
@@ -340,15 +345,12 @@ pub fn export_png_sequence(
       let frame_num = chunk_start + offset + 1;
       let path = out_dir.join(format!("{frame_num:05}.png"));
       match slot {
-        FrameSlot::Hold(step_idx) => {
-          if let Some(seen) = hold_seen_once.get_mut(step_idx) {
-            if *seen {
-              reused_holds += 1;
-            } else {
-              *seen = true;
-            }
+        FrameSlot::Hold(step_idx, sub_idx) => {
+          let key = (step_idx, sub_idx);
+          if !hold_seen_once.insert(key) {
+            reused_holds += 1;
           }
-          if let Some(Some(png)) = hold_cache.get(step_idx) {
+          if let Some(png) = hold_cache.get(&key) {
             std::fs::write(&path, png.as_slice())?;
           }
         }

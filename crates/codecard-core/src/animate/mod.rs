@@ -18,7 +18,9 @@ pub mod effects;
 pub mod magic_move;
 #[cfg(feature = "export-raster")]
 pub mod render;
+pub mod sfx;
 pub mod storyboard;
+pub mod subtitles;
 pub mod svg_anim;
 pub mod timeline;
 
@@ -40,8 +42,13 @@ pub use render::{
   DEFAULT_FRAME_BATCH_SIZE, PngSequenceError, VideoRenderStats, export_png_sequence,
   stream_straight_rgba_frames, video_frame_dimensions,
 };
+pub use sfx::{
+  SFX_SAMPLE_RATE, SfxEvent, SfxEventKind, SfxPreset, SfxSynthResult, encode_pcm16_mono_wav,
+  schedule_storyboard_sfx, synthesize_storyboard_sfx,
+};
 pub use storyboard::{DEFAULT_STEP_DURATION_MS, Storyboard, StoryboardStep, build_storyboard};
-pub use svg_anim::export_animated_svg;
+pub use subtitles::{PreparedSubtitle, inject_subtitle_into_svg, prepare_subtitles};
+pub use svg_anim::{export_animated_svg, export_animated_svg_with_subtitles};
 pub use timeline::{
   MIN_READABLE_STEP_MS, StepTiming, TimelineCue, TimelineError, TimelineSchedule,
   apply_schedule_to_document, apply_schedule_to_storyboard, bind_cues_to_document,
