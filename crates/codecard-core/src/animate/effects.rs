@@ -1186,7 +1186,7 @@ pub fn render_fade_svg(
 
 /// Extracts inner SVG markup (stripping stationary canvas backdrop rects and rewriting
 /// clip/filter/gradient IDs with `prefix` so two composited steps never collide).
-fn extract_svg_body(svg: &str, prefix: &str) -> String {
+pub(crate) fn extract_svg_body(svg: &str, prefix: &str) -> String {
   let start = svg.find("<defs>").unwrap_or(0);
   let end = svg.rfind("</svg>").unwrap_or(svg.len());
   if start >= end {

@@ -14,8 +14,8 @@ use std::time::Instant;
 use clap::{Subcommand, ValueEnum};
 use codecard_core::animate::{
   CompiledStoryboard, DEFAULT_FRAME_BATCH_SIZE, VideoRenderStats, apply_schedule_to_document,
-  apply_schedule_to_storyboard, build_storyboard, export_png_sequence, format_timestamp_ms,
-  stream_straight_rgba_frames, video_frame_dimensions,
+  apply_schedule_to_storyboard, build_storyboard, export_animated_svg, export_apng,
+  export_png_sequence, format_timestamp_ms, stream_straight_rgba_frames, video_frame_dimensions,
 };
 use codecard_core::ir::Document;
 use codecard_core::lint::validate_document;
@@ -39,6 +39,10 @@ pub enum VideoFormat {
   Mp4,
   /// Transparent animated `.gif` (two-pass palettegen/paletteuse via `ffmpeg`).
   Gif,
+  /// Pure-Rust, zero-`ffmpeg` self-contained animated `.svg` (CSS `@keyframes`, zero JS, zero `<foreignObject>`).
+  SvgAnim,
+  /// Pure-Rust, zero-`ffmpeg` 32-bit transparent `.apng` animation with hold collapsing.
+  Apng,
   /// Zero-dependency pure-Rust transparent PNG sequence (`00001.png`, ...).
   PngSeq,
 }
@@ -51,6 +55,8 @@ impl VideoFormat {
       Self::WebmAlpha => "webm",
       Self::Mp4 => "mp4",
       Self::Gif => "gif",
+      Self::SvgAnim => "svg",
+      Self::Apng => "apng",
       Self::PngSeq => "png-seq",
     }
   }
@@ -62,6 +68,8 @@ impl VideoFormat {
       Self::WebmAlpha => "webm-alpha",
       Self::Mp4 => "mp4",
       Self::Gif => "gif",
+      Self::SvgAnim => "svg-anim",
+      Self::Apng => "apng",
       Self::PngSeq => "png-seq",
     }
   }
@@ -70,7 +78,7 @@ impl VideoFormat {
   pub const fn has_alpha(self) -> bool {
     matches!(
       self,
-      Self::ProresAlpha | Self::WebmAlpha | Self::Gif | Self::PngSeq
+      Self::ProresAlpha | Self::WebmAlpha | Self::Gif | Self::SvgAnim | Self::Apng | Self::PngSeq
     )
   }
 
@@ -82,6 +90,8 @@ impl VideoFormat {
       "webm-alpha" | "webm" | "vp9-alpha" => Some(Self::WebmAlpha),
       "mp4" | "h264" => Some(Self::Mp4),
       "gif" => Some(Self::Gif),
+      "svg-anim" | "animated-svg" | "svg" => Some(Self::SvgAnim),
+      "apng" => Some(Self::Apng),
       "png-seq" | "png" | "frames" => Some(Self::PngSeq),
       _ => None,
     }
@@ -120,7 +130,7 @@ pub enum VideoCommand {
   Render {
     /// Input `.codecard.yaml` / `.codecard.json` file (or `-` for stdin).
     input: PathBuf,
-    /// Target format (`prores-alpha`, `webm-alpha`, `mp4`, `gif`, `png-seq`).
+    /// Target format (`prores-alpha`, `webm-alpha`, `mp4`, `gif`, `svg-anim`, `apng`, `png-seq`).
     #[arg(long, value_enum, default_value_t = VideoFormat::WebmAlpha)]
     format: VideoFormat,
     /// Output video file path (or output directory for `png-seq`).
@@ -214,10 +224,12 @@ pub fn suggested_ffmpeg_command(
       "ffmpeg -y -framerate {fps} -i \"{}\" -c:v prores_ks -profile:v 4444 -vendor apl0 -pix_fmt yuva444p10le \"{out}\"",
       pattern.display()
     ),
-    VideoFormat::WebmAlpha | VideoFormat::PngSeq => format!(
-      "ffmpeg -y -framerate {fps} -i \"{}\" -c:v libvpx-vp9 -pix_fmt yuva420p -auto-alt-ref 0 -crf 24 -b:v 0 \"{out}\"",
-      pattern.display()
-    ),
+    VideoFormat::WebmAlpha | VideoFormat::PngSeq | VideoFormat::SvgAnim | VideoFormat::Apng => {
+      format!(
+        "ffmpeg -y -framerate {fps} -i \"{}\" -c:v libvpx-vp9 -pix_fmt yuva420p -auto-alt-ref 0 -crf 24 -b:v 0 \"{out}\"",
+        pattern.display()
+      )
+    }
     VideoFormat::Mp4 => format!(
       "ffmpeg -y -framerate {fps} -i \"{}\" -vf format=yuv420p -c:v libx264 -crf 18 -preset fast -movflags +faststart \"{out}\"",
       pattern.display()
@@ -409,8 +421,12 @@ pub fn render_video_source(
     return Err(format_report_human(&report));
   }
 
-  let mut storyboard =
-    build_storyboard(&doc, engine, TextRenderMode::UsvgExact).map_err(|e| e.to_string())?;
+  let text_mode = if format == VideoFormat::SvgAnim {
+    TextRenderMode::BrowserClean
+  } else {
+    TextRenderMode::UsvgExact
+  };
+  let mut storyboard = build_storyboard(&doc, engine, text_mode).map_err(|e| e.to_string())?;
 
   let mut timeline_written = false;
   let mut bound_steps: Option<Vec<serde_json::Value>> = None;
@@ -459,9 +475,70 @@ pub fn render_video_source(
     }
   }
 
+  if format == VideoFormat::SvgAnim {
+    let svg = export_animated_svg(&storyboard);
+    if let Some(parent) = output.parent()
+      && !parent.as_os_str().is_empty()
+    {
+      fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    fs::write(output, svg.as_bytes())
+      .map_err(|e| format!("failed to write animated SVG '{}': {e}", output.display()))?;
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let step_count = storyboard.steps.len() as u32;
+    return Ok(json!({
+      "ok": true,
+      "slug": doc.meta.slug,
+      "format": format.as_str(),
+      "has_alpha": true,
+      "output": output.display().to_string(),
+      "size_bytes": svg.len(),
+      "fallback_png_seq": false,
+      "timeline_written": timeline_written,
+      "bound_steps": bound_steps,
+      "stats": VideoRenderStats {
+        width: storyboard.canvas_width.round() as u32,
+        height: storyboard.canvas_height.round() as u32,
+        fps: storyboard.fps,
+        duration_ms: storyboard.total_duration_ms,
+        total_frames: step_count,
+        unique_frames_rendered: step_count,
+        reused_hold_frames: 0,
+      },
+      "elapsed_ms": (elapsed_ms * 100.0).round() / 100.0,
+    }));
+  }
+
   let compiled = CompiledStoryboard::compile(storyboard);
   let fontdb = engine.usvg_fontdb();
   let effective_fps = fps_override.unwrap_or(compiled.storyboard.fps).max(1);
+
+  if format == VideoFormat::Apng {
+    let res = export_apng(&compiled, fontdb, Some(effective_fps), scale, batch_size, 0)
+      .map_err(|e| e.to_string())?;
+    if let Some(parent) = output.parent()
+      && !parent.as_os_str().is_empty()
+    {
+      fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    fs::write(output, &res.bytes)
+      .map_err(|e| format!("failed to write APNG '{}': {e}", output.display()))?;
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    return Ok(json!({
+      "ok": true,
+      "slug": doc.meta.slug,
+      "format": format.as_str(),
+      "has_alpha": true,
+      "output": output.display().to_string(),
+      "size_bytes": res.bytes.len(),
+      "encoded_frames": res.encoded_frames,
+      "fallback_png_seq": false,
+      "timeline_written": timeline_written,
+      "bound_steps": bound_steps,
+      "stats": res.stats,
+      "elapsed_ms": (elapsed_ms * 100.0).round() / 100.0,
+    }));
+  }
 
   if format == VideoFormat::PngSeq {
     let stats = export_png_sequence(
@@ -684,8 +761,11 @@ fn encode_via_ffmpeg_stdin(
         "split[s0][s1];[s0]palettegen=reserve_transparent=1[p];[s1][p]paletteuse=alpha_threshold=128",
       ]);
     }
-    VideoFormat::PngSeq => {
-      return Err("internal error: png-seq must not call ffmpeg stdin pipe".to_string());
+    VideoFormat::PngSeq | VideoFormat::SvgAnim | VideoFormat::Apng => {
+      return Err(
+        "internal error: pure-Rust formats (png-seq/svg-anim/apng) must not call ffmpeg stdin pipe"
+          .to_string(),
+      );
     }
   }
   cmd.arg(output);
@@ -967,6 +1047,71 @@ mod tests {
       assert_eq!(wres["has_alpha"], true);
       assert!(webm.exists() && fs::metadata(&webm).expect("meta").len() > 1000);
     }
+
+    let _ = fs::remove_dir_all(&tmp);
+  }
+
+  #[test]
+  fn cli_video_render_zero_ffmpeg_animated_svg_and_transparent_apng() {
+    let tmp = std::env::temp_dir().join(format!("codecard-apng-svg-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("mkdir");
+
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+      .join("../../fixtures/video-auth-refactor.codecard.json");
+    let mut engine = TextEngine::with_default_fonts();
+
+    let svg_out = tmp.join("anim.svg");
+    let svg_res = render_video_file(
+      &fixture,
+      VideoFormat::SvgAnim,
+      &svg_out,
+      None,
+      1.0,
+      None,
+      None,
+      false,
+      4,
+      true,
+      crate::ThemePolicy::default(),
+      None,
+      &mut engine,
+    )
+    .expect("render svg-anim");
+    assert_eq!(svg_res["ok"], true);
+    assert_eq!(svg_res["format"], "svg-anim");
+    assert_eq!(svg_res["fallback_png_seq"], false);
+    let svg_content = fs::read_to_string(&svg_out).expect("read svg-anim");
+    assert!(svg_content.contains("@keyframes cc-step-0"));
+    assert!(!svg_content.contains("<script"));
+    assert!(!svg_content.contains("<foreignObject"));
+
+    let apng_out = tmp.join("anim.apng");
+    let apng_res = render_video_file(
+      &fixture,
+      VideoFormat::Apng,
+      &apng_out,
+      Some(8),
+      0.3,
+      None,
+      None,
+      false,
+      8,
+      true,
+      crate::ThemePolicy::default(),
+      None,
+      &mut engine,
+    )
+    .expect("render apng");
+    assert_eq!(apng_res["ok"], true);
+    assert_eq!(apng_res["format"], "apng");
+    assert_eq!(apng_res["fallback_png_seq"], false);
+    assert!(apng_res["encoded_frames"].as_u64().unwrap_or(0) >= 5);
+    let apng_bytes = fs::read(&apng_out).expect("read apng");
+    assert!(apng_bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+    assert!(apng_bytes.windows(4).any(|w| w == b"acTL"));
+    assert!(apng_bytes.windows(4).any(|w| w == b"fcTL"));
+    assert!(apng_bytes.windows(4).any(|w| w == b"fdAT"));
 
     let _ = fs::remove_dir_all(&tmp);
   }

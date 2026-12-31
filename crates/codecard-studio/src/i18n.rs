@@ -333,6 +333,8 @@ impl UiLocale {
       (Self::Zh, StudioExportFormat::Png3x) => "3× 300 DPI 透明 PNG",
       (Self::Zh, StudioExportFormat::VectorPdf) => "纯矢量 PDF（0 光栅）",
       (Self::Zh, StudioExportFormat::Pptx) => "PowerPoint 幻灯片 (.pptx)",
+      (Self::Zh, StudioExportFormat::AnimatedSvg) => "纯矢量动画 SVG（零依赖）",
+      (Self::Zh, StudioExportFormat::VideoApng) => "透明动图 APNG（零依赖）",
       (Self::Zh, StudioExportFormat::VideoPngSeq) => "导出透明 PNG 序列帧（零依赖）",
       (Self::Zh, StudioExportFormat::VideoWebmAlpha) => "导出 WebM VP9 Alpha (.webm)",
       (Self::Zh, StudioExportFormat::VideoProresAlpha) => "导出 ProRes 4444 Alpha (.mov)",

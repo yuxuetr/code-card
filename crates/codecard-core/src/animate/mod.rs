@@ -12,13 +12,18 @@
 //! - [`render`]: Batched `rayon`-accelerated straight-RGBA streaming and zero-dependency
 //!   transparent PNG sequence export (when `export-raster` is enabled).
 
+#[cfg(feature = "export-raster")]
+pub mod apng;
 pub mod effects;
 pub mod magic_move;
 #[cfg(feature = "export-raster")]
 pub mod render;
 pub mod storyboard;
+pub mod svg_anim;
 pub mod timeline;
 
+#[cfg(feature = "export-raster")]
+pub use apng::{ApngExportResult, ApngFrame, encode_apng_frames, export_apng};
 pub use effects::{
   CameraTransform, FocusBandState, FocusBandTrajectory, apply_camera_to_svg,
   build_focus_band_trajectories, compute_step_camera, evaluate_focus_bands, render_fade_svg,
@@ -36,6 +41,7 @@ pub use render::{
   stream_straight_rgba_frames, video_frame_dimensions,
 };
 pub use storyboard::{DEFAULT_STEP_DURATION_MS, Storyboard, StoryboardStep, build_storyboard};
+pub use svg_anim::export_animated_svg;
 pub use timeline::{
   MIN_READABLE_STEP_MS, StepTiming, TimelineCue, TimelineError, TimelineSchedule,
   apply_schedule_to_document, apply_schedule_to_storyboard, bind_cues_to_document,

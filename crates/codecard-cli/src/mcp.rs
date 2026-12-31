@@ -322,14 +322,14 @@ fn tool_definitions() -> Value {
     },
     {
       "name": "codecard_video",
-      "description": "Renders a `sequence` CodeCard IR (`path` or `source`) into transparent alpha animations (`prores-alpha`, `webm-alpha`, `mp4`, `gif`, or zero-dependency `png-seq`) with optional SRT/TTS sync, or composites a transparent animation onto a base video (`action: \"composite\"`).",
+      "description": "Renders a `sequence` CodeCard IR (`path` or `source`) into transparent alpha animations (`prores-alpha`, `webm-alpha`, `mp4`, `gif`, or zero-ffmpeg pure-Rust `svg-anim`, `apng`, `png-seq`) with optional SRT/TTS sync, or composites a transparent animation onto a base video (`action: \"composite\"`).",
       "inputSchema": {
         "type": "object",
         "properties": {
           "action": { "type": "string", "enum": ["render", "composite"], "description": "Action to perform (default `render`)." },
           "source": { "type": "string", "description": "Inline YAML or JSON IR text (for `render`)." },
           "path": { "type": "string", "description": "Local .codecard.yaml/.json file path (for `render`)." },
-          "format": { "type": "string", "enum": ["prores-alpha", "webm-alpha", "mp4", "gif", "png-seq"], "description": "Target format (default `webm-alpha`)." },
+          "format": { "type": "string", "enum": ["prores-alpha", "webm-alpha", "mp4", "gif", "svg-anim", "apng", "png-seq"], "description": "Target format (default `webm-alpha`; `svg-anim`/`apng`/`png-seq` require zero ffmpeg)." },
           "out_path": { "type": "string", "description": "Output file path (or output directory for `png-seq`)." },
           "fps": { "type": "integer", "description": "Optional FPS override (default from `card.fps`, typically 30)." },
           "scale": { "type": "number", "description": "Scale multiplier (default 1.0)." },

@@ -3015,14 +3015,50 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                           }
                         }
                         {
+                          let slug_asvg = doc_slug.clone();
+                          let slug_apng = doc_slug.clone();
                           let slug_seq = doc_slug.clone();
                           let slug_webm = doc_slug.clone();
                           let slug_mov = doc_slug.clone();
                           let active_exp = exporting_format();
+                          let asvg_loading = active_exp == Some(StudioExportFormat::AnimatedSvg);
+                          let apng_loading = active_exp == Some(StudioExportFormat::VideoApng);
                           let seq_loading = active_exp == Some(StudioExportFormat::VideoPngSeq);
                           let webm_loading = active_exp == Some(StudioExportFormat::VideoWebmAlpha);
                           let mov_loading = active_exp == Some(StudioExportFormat::VideoProresAlpha);
                           rsx! {
+                            Button {
+                              variant: ButtonVariant::Outline,
+                              size: ButtonSize::Sm,
+                              loading: asvg_loading,
+                              disabled: active_exp.is_some() && !asvg_loading,
+                              onclick: move |_| {
+                                if let Some(target) = rfd::FileDialog::new()
+                                  .set_file_name(StudioExportFormat::AnimatedSvg.default_filename(&slug_asvg))
+                                  .add_filter("Animated SVG", &["svg"])
+                                  .save_file()
+                                {
+                                  start_async_export(StudioExportFormat::AnimatedSvg, target);
+                                }
+                              },
+                              "{loc.export_format_label(StudioExportFormat::AnimatedSvg)}"
+                            }
+                            Button {
+                              variant: ButtonVariant::Outline,
+                              size: ButtonSize::Sm,
+                              loading: apng_loading,
+                              disabled: active_exp.is_some() && !apng_loading,
+                              onclick: move |_| {
+                                if let Some(target) = rfd::FileDialog::new()
+                                  .set_file_name(StudioExportFormat::VideoApng.default_filename(&slug_apng))
+                                  .add_filter("Transparent APNG", &["apng", "png"])
+                                  .save_file()
+                                {
+                                  start_async_export(StudioExportFormat::VideoApng, target);
+                                }
+                              },
+                              "{loc.export_format_label(StudioExportFormat::VideoApng)}"
+                            }
                             Button {
                               variant: ButtonVariant::Outline,
                               size: ButtonSize::Sm,

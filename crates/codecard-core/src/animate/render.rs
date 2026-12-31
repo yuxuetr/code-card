@@ -28,10 +28,10 @@ use super::timeline::compute_total_frames;
 /// Default batch size balancing multicore throughput and `< 150 MB` RAM ceiling at 1080p.
 pub const DEFAULT_FRAME_BATCH_SIZE: usize = 16;
 
-type SharedBytes = Arc<Vec<u8>>;
+pub(crate) type SharedBytes = Arc<Vec<u8>>;
 type BatchRenderResult = Result<Vec<(usize, SharedBytes)>, RenderError>;
 
-fn render_jobs<F>(jobs: &[(usize, u64)], render_one: F) -> BatchRenderResult
+pub(crate) fn render_jobs<F>(jobs: &[(usize, u64)], render_one: F) -> BatchRenderResult
 where
   F: Fn(u64) -> Result<SharedBytes, RenderError> + Sync,
 {
@@ -88,12 +88,15 @@ pub fn video_frame_dimensions(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FrameSlot {
+pub(crate) enum FrameSlot {
   Hold(usize),
   Transition(u32),
 }
 
-fn build_frame_slots(compiled: &CompiledStoryboard, fps: u16) -> (u32, Vec<(u64, FrameSlot)>) {
+pub(crate) fn build_frame_slots(
+  compiled: &CompiledStoryboard,
+  fps: u16,
+) -> (u32, Vec<(u64, FrameSlot)>) {
   let total_frames = compute_total_frames(compiled.storyboard.total_duration_ms, fps).max(1);
   let mut slots = Vec::with_capacity(total_frames as usize);
   for frame_idx in 0..total_frames {
@@ -127,7 +130,7 @@ fn render_frame_pixmap(
   Ok(pixmap)
 }
 
-fn render_frame_straight_rgba(
+pub(crate) fn render_frame_straight_rgba(
   compiled: &CompiledStoryboard,
   t_ms: u64,
   fontdb: Arc<usvg::fontdb::Database>,

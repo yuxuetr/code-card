@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use codecard_core::animate::{
-  CompiledStoryboard, DEFAULT_FRAME_BATCH_SIZE, build_storyboard, export_png_sequence,
-  stream_straight_rgba_frames, video_frame_dimensions,
+  CompiledStoryboard, DEFAULT_FRAME_BATCH_SIZE, build_storyboard, export_animated_svg, export_apng,
+  export_png_sequence, stream_straight_rgba_frames, video_frame_dimensions,
 };
 use codecard_core::export::pptx::export_document_pptx;
 use codecard_core::ir::Document;
@@ -51,6 +51,8 @@ pub enum StudioExportFormat {
   Png3x,
   VectorPdf,
   Pptx,
+  AnimatedSvg,
+  VideoApng,
   VideoPngSeq,
   VideoWebmAlpha,
   VideoProresAlpha,
@@ -65,6 +67,8 @@ impl StudioExportFormat {
       Self::Png3x => "300 DPI PNG (3×)",
       Self::VectorPdf => "Vector PDF (0 Raster)",
       Self::Pptx => "PowerPoint Deck (.pptx)",
+      Self::AnimatedSvg => "Animated SVG (Zero-Dep)",
+      Self::VideoApng => "Transparent APNG (Zero-Dep)",
       Self::VideoPngSeq => "Video PNG Sequence (Zero-Dep)",
       Self::VideoWebmAlpha => "WebM VP9 Alpha (.webm)",
       Self::VideoProresAlpha => "ProRes 4444 Alpha (.mov)",
@@ -74,10 +78,11 @@ impl StudioExportFormat {
   #[must_use]
   pub const fn extension(self) -> &'static str {
     match self {
-      Self::Svg => "svg",
+      Self::Svg | Self::AnimatedSvg => "svg",
       Self::Png2x | Self::Png3x => "png",
       Self::VectorPdf => "pdf",
       Self::Pptx => "pptx",
+      Self::VideoApng => "apng",
       Self::VideoPngSeq => "frames",
       Self::VideoWebmAlpha => "webm",
       Self::VideoProresAlpha => "mov",
@@ -87,6 +92,7 @@ impl StudioExportFormat {
   #[must_use]
   pub fn default_filename(self, slug: &str) -> String {
     match self {
+      Self::AnimatedSvg => format!("{slug}-animated.svg"),
       Self::VideoPngSeq => format!("{slug}-frames"),
       _ => format!("{slug}.{}", self.extension()),
     }
@@ -213,6 +219,32 @@ fn export_with_engine(
       Ok(format!(
         "Exported 16:9 PPTX deck ({} KB) to {}",
         bytes.len() / 1024,
+        target.display()
+      ))
+    }
+    StudioExportFormat::AnimatedSvg => {
+      let sb =
+        build_storyboard(doc, engine, TextRenderMode::BrowserClean).map_err(|e| e.to_string())?;
+      let anim_svg = export_animated_svg(&sb);
+      std::fs::write(target, anim_svg.as_bytes())
+        .map_err(|e| format!("failed to write animated SVG {}: {e}", target.display()))?;
+      Ok(format!(
+        "Exported pure-vector Animated SVG ({} KB) to {}",
+        anim_svg.len() / 1024,
+        target.display()
+      ))
+    }
+    StudioExportFormat::VideoApng => {
+      let compiled = compile_doc_for_raster(doc, engine)?;
+      let fontdb = engine.usvg_fontdb();
+      let res = export_apng(&compiled, fontdb, None, 1.0, DEFAULT_FRAME_BATCH_SIZE, 0)
+        .map_err(|e| e.to_string())?;
+      std::fs::write(target, &res.bytes)
+        .map_err(|e| format!("failed to write APNG {}: {e}", target.display()))?;
+      Ok(format!(
+        "Exported transparent APNG ({} frames, {} KB) to {}",
+        res.encoded_frames,
+        res.bytes.len() / 1024,
         target.display()
       ))
     }
@@ -444,6 +476,23 @@ card:
     export_workspace_to_path(&mut ws_seq, StudioExportFormat::VideoPngSeq, &frames_dir)
       .expect("export png seq");
     assert!(frames_dir.join("00001.png").exists());
+
+    let anim_svg_path = dir.path().join("short-seq-animated.svg");
+    export_workspace_to_path(&mut ws_seq, StudioExportFormat::AnimatedSvg, &anim_svg_path)
+      .expect("export animated svg");
+    let anim_svg_str = std::fs::read_to_string(&anim_svg_path).expect("read animated svg");
+    assert!(anim_svg_str.contains("@keyframes cc-step-0"));
+    assert!(!anim_svg_str.contains("<script"));
+    assert!(!anim_svg_str.contains("<foreignObject"));
+
+    let apng_path = dir.path().join("short-seq.apng");
+    export_workspace_to_path(&mut ws_seq, StudioExportFormat::VideoApng, &apng_path)
+      .expect("export transparent apng");
+    let apng_bytes = std::fs::read(&apng_path).expect("read apng");
+    assert!(apng_bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+    assert!(apng_bytes.windows(4).any(|w| w == b"acTL"));
+    assert!(apng_bytes.windows(4).any(|w| w == b"fcTL"));
+    assert!(apng_bytes.windows(4).any(|w| w == b"fdAT"));
 
     let seq_pdf_path = dir.path().join("short-seq.pdf");
     export_workspace_to_path(&mut ws_seq, StudioExportFormat::VectorPdf, &seq_pdf_path)
