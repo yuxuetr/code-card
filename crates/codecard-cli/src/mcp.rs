@@ -12,7 +12,6 @@
 //! - `codecard_md`: incrementally render (`write`) or CI-verify (`check`) fenced ` ```codecard ` blocks in Markdown/Slidev/Marp docs
 //! - `codecard_video`: render parallel transparent code animations (`prores-alpha`, `webm-alpha`, `mp4`, `gif`, `png-seq`) with optional SRT/TTS sync or composite onto a base video
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -28,7 +27,7 @@ use codecard_core::export::pdf::{
 };
 use codecard_core::export::pptx::{
   export_document_pptx, export_pptx_slides, inject_pptx_placeholders, render_document_slides,
-  render_document_step_payload, scan_pptx_placeholders,
+  scan_pptx_placeholders,
 };
 use codecard_core::ir::{Backdrop, BackdropPreset, CanvasPreset, Card, Document, ThemePreset};
 use codecard_core::lint::{fix_document, validate_document};
@@ -303,7 +302,7 @@ fn tool_definitions() -> Value {
     },
     {
       "name": "codecard_pptx",
-      "description": "Scans an existing `.pptx` template for `{{code:<slug>}}` / `descr=\"codecard:<slug>\"` placeholders, exports multi-card 16:9 PPTX decks, or injects rendered 300 DPI cards in-place.",
+      "description": "Scans an existing `.pptx` template for `{{code:<slug>}}`, `{{diagram:<slug>}}`, `{{asset:<slug>}}`, `descr=\"codecard:<slug>\"`, or `descr=\"specdraw:<slug>\"` placeholders, exports multi-card 16:9 PPTX decks, or injects rendered 300 DPI CodeCard + SpecDraw + PNG assets in-place.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -313,6 +312,20 @@ fn tool_definitions() -> Value {
             "type": "array",
             "items": { "type": "string" },
             "description": "Local .codecard.yaml/.json file paths (for `export` / `inject`)."
+          },
+          "specdraw_paths": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Optional `.specdraw.yaml`/`.json` paths (`<path>` or `<slug>=<path>`) rendered via local `specdraw` CLI (for `inject`)."
+          },
+          "specdraw_theme": {
+            "type": "string",
+            "description": "SpecDraw theme preset (`light`, `dark`, `doc`, `blueprint`, `academic`, `sketch`; default `light`)."
+          },
+          "assets": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Optional pre-rendered PNG assets (`<slug>=<path.png>` or `<path.png>`) for `{{diagram:...}}` / `{{asset:...}}` slots (for `inject`)."
           },
           "out_path": { "type": "string", "description": "Output .pptx file path (for `export` / `inject`)." },
           "scale": { "type": "number", "description": "Render scale (default 3.0 for 300 DPI)." }
@@ -1053,8 +1066,18 @@ fn tool_pptx(engine: &mut TextEngine, args: &Value) -> Value {
         Ok(b) => b,
         Err(e) => return tool_err(format!("failed to read '{tpl}': {e}")),
       };
-      let paths: Vec<String> = args
+      let card_paths: Vec<PathBuf> = args
         .get("card_paths")
+        .and_then(Value::as_array)
+        .map(|a| {
+          a.iter()
+            .filter_map(Value::as_str)
+            .map(PathBuf::from)
+            .collect()
+        })
+        .unwrap_or_default();
+      let specdraw_paths: Vec<String> = args
+        .get("specdraw_paths")
         .and_then(Value::as_array)
         .map(|a| {
           a.iter()
@@ -1063,23 +1086,37 @@ fn tool_pptx(engine: &mut TextEngine, args: &Value) -> Value {
             .collect()
         })
         .unwrap_or_default();
-
-      let mut cards = BTreeMap::new();
-      for p in &paths {
-        let raw = match fs::read_to_string(p) {
-          Ok(s) => s,
-          Err(e) => return tool_err(format!("failed to read '{p}': {e}")),
-        };
-        let doc = match Document::parse(&raw) {
-          Ok(d) => d,
-          Err(e) => return tool_err(format!("invalid IR '{p}': {e}")),
-        };
-        let payload = match render_document_step_payload(&doc, 0, engine, scale) {
-          Ok(img) => img,
-          Err(e) => return tool_err(e.to_string()),
-        };
-        cards.insert(doc.meta.slug, payload);
+      let assets: Vec<String> = args
+        .get("assets")
+        .and_then(Value::as_array)
+        .map(|a| {
+          a.iter()
+            .filter_map(Value::as_str)
+            .map(String::from)
+            .collect()
+        })
+        .unwrap_or_default();
+      let specdraw_theme = args
+        .get("specdraw_theme")
+        .and_then(Value::as_str)
+        .unwrap_or("light");
+      if card_paths.is_empty() && specdraw_paths.is_empty() && assets.is_empty() {
+        return tool_err(
+          "provide at least one entry in `card_paths`, `specdraw_paths`, or `assets`",
+        );
       }
+      let (cards, specdraw_version) = match crate::load_pptx_inject_payloads(
+        &card_paths,
+        &specdraw_paths,
+        specdraw_theme,
+        &assets,
+        scale,
+        crate::ThemePolicy::default(),
+        engine,
+      ) {
+        Ok(v) => v,
+        Err(e) => return tool_err(e),
+      };
 
       match inject_pptx_placeholders(&tpl_bytes, &cards) {
         Ok(res) => {
@@ -1089,6 +1126,7 @@ fn tool_pptx(engine: &mut TextEngine, args: &Value) -> Value {
           tool_ok(json!({
             "ok": true,
             "out_path": out_path,
+            "specdraw": specdraw_version,
             "injected": res.injected,
             "unmatched_placeholders": res.unmatched_placeholders,
             "unused_cards": res.unused_cards

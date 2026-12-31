@@ -3,6 +3,7 @@
 mod from_file;
 mod markdown;
 mod mcp;
+mod specdraw_bridge;
 mod templates;
 mod video;
 
@@ -25,8 +26,8 @@ use codecard_core::export::pdf::{
   PdfCoordOrigin, PdfOverlayPlacement, inspect_pdf_pages, overlay_document_on_pdf,
 };
 use codecard_core::export::pptx::{
-  export_document_pptx, export_pptx_slides, inject_pptx_placeholders, render_document_slides,
-  render_document_step_payload, scan_pptx_placeholders,
+  PptxImagePayload, export_document_pptx, export_pptx_slides, inject_pptx_placeholders,
+  render_document_slides, render_document_step_payload, scan_pptx_placeholders,
 };
 use codecard_core::ir::{Card, Document, ThemePreset};
 use codecard_core::lint::{fix_document, validate_document};
@@ -282,7 +283,7 @@ enum PptxCommand {
     #[arg(long)]
     json: bool,
   },
-  /// Scans an existing `.pptx` template for `{{code:<slug>}}` and `descr="codecard:<slug>"` slots.
+  /// Scans an existing `.pptx` template for `{{code:<slug>}}`, `{{diagram:<slug>}}`, `{{asset:<slug>}}`, and `descr="..."` slots.
   Scan {
     /// Existing `.pptx` template file path.
     template: PathBuf,
@@ -290,13 +291,21 @@ enum PptxCommand {
     #[arg(long)]
     json: bool,
   },
-  /// Renders `.codecard` files and injects them in-place into matching `.pptx` template placeholders.
+  /// Renders `.codecard` files (and optional `--specdraw` diagrams / `--asset` PNGs) and injects them in-place into matching `.pptx` placeholders.
   Inject {
     /// Existing `.pptx` template file path.
     template: PathBuf,
-    /// One or more `.codecard.yaml` / `.codecard.json` files matched by `meta.slug`.
-    #[arg(required = true)]
+    /// Zero or more `.codecard.yaml` / `.codecard.json` files matched by `meta.slug`.
     cards: Vec<PathBuf>,
+    /// Optional SpecDraw `.specdraw.yaml`/`.json` files (`<path>` or `<slug>=<path>`) rendered via optional `specdraw` CLI.
+    #[arg(long = "specdraw")]
+    specdraw: Vec<String>,
+    /// Theme passed to optional `specdraw render` (`light`, `dark`, `doc`, `blueprint`, `academic`, `sketch`).
+    #[arg(long = "specdraw-theme", default_value = "light")]
+    specdraw_theme: String,
+    /// Optional pre-rendered PNG assets (`<slug>=<path.png>` or `<path.png>`) for `{{diagram:...}}` / `{{asset:...}}` slots.
+    #[arg(long = "asset")]
+    assets: Vec<String>,
     /// Output `.pptx` file path.
     #[arg(short, long)]
     output: PathBuf,
@@ -1504,8 +1513,13 @@ fn run_pptx(
         )];
         for s in slots {
           lines.push(format!(
-            "  slide {} · slug='{}' ({:?}) · {}x{} px @300dpi",
-            s.slide_index, s.slug, s.match_kind, s.target_width_300dpi, s.target_height_300dpi
+            "  slide {} · {}:{} ({:?}) · {}x{} px @300dpi",
+            s.slide_index,
+            s.namespace.as_str(),
+            s.slug,
+            s.match_kind,
+            s.target_width_300dpi,
+            s.target_height_300dpi
           ));
         }
         Ok(Some(lines.join("\n")))
@@ -1514,22 +1528,30 @@ fn run_pptx(
     PptxCommand::Inject {
       template,
       cards,
+      specdraw,
+      specdraw_theme,
+      assets,
       output,
       scale,
       json: as_json,
     } => {
+      if cards.is_empty() && specdraw.is_empty() && assets.is_empty() {
+        return Err(
+          "provide at least one `.codecard` file, `--specdraw <file>`, or `--asset <slug>=<png>`"
+            .to_string(),
+        );
+      }
       let tpl_bytes =
         fs::read(&template).map_err(|e| format!("failed to read '{}': {e}", template.display()))?;
-      let mut payloads = BTreeMap::new();
-      for path in &cards {
-        let raw = read_input(path)?;
-        let mut doc =
-          Document::parse_with_diagnostics(&raw).map_err(|r| format_report_human(&r))?;
-        theme_policy.apply(&mut doc, &raw);
-        let payload =
-          render_document_step_payload(&doc, 0, engine, scale).map_err(|e| e.to_string())?;
-        payloads.insert(doc.meta.slug, payload);
-      }
+      let (payloads, specdraw_version) = load_pptx_inject_payloads(
+        &cards,
+        &specdraw,
+        &specdraw_theme,
+        &assets,
+        scale,
+        theme_policy,
+        engine,
+      )?;
       let res = inject_pptx_placeholders(&tpl_bytes, &payloads).map_err(|e| e.to_string())?;
       write_file_creating_parents(&output, &res.pptx_bytes)?;
       if as_json {
@@ -1537,6 +1559,7 @@ fn run_pptx(
           serde_json::to_string_pretty(&json!({
             "ok": true,
             "output": output.display().to_string(),
+            "specdraw": specdraw_version,
             "injected": res.injected,
             "unmatched_placeholders": res.unmatched_placeholders,
             "unused_cards": res.unused_cards
@@ -1545,7 +1568,7 @@ fn run_pptx(
         ))
       } else {
         Ok(Some(format!(
-          "injected {} card(s) into {} (unmatched placeholders: {}, unused cards: {})",
+          "injected {} slot(s) into {} (unmatched placeholders: {}, unused inputs: {})",
           res.injected.len(),
           output.display(),
           res.unmatched_placeholders.len(),
@@ -1554,6 +1577,67 @@ fn run_pptx(
       }
     }
   }
+}
+
+/// Shared loader for `codecard pptx inject` and MCP `codecard_pptx` (`action: "inject"`).
+///
+/// Renders `.codecard` files via `codecard-core`, optional `--specdraw` diagrams via local
+/// `specdraw` CLI, and loads pre-rendered `--asset` PNGs into one unified payload map.
+pub(crate) fn load_pptx_inject_payloads(
+  cards: &[PathBuf],
+  specdraw_specs: &[String],
+  specdraw_theme: &str,
+  asset_specs: &[String],
+  scale: f32,
+  theme_policy: ThemePolicy,
+  engine: &mut TextEngine,
+) -> Result<(BTreeMap<String, PptxImagePayload>, Option<String>), String> {
+  let mut payloads: BTreeMap<String, PptxImagePayload> = BTreeMap::new();
+  let mut specdraw_version: Option<String> = None;
+
+  for path in cards {
+    if specdraw_bridge::is_specdraw_ir_path(path) {
+      let slug = specdraw_bridge::infer_specdraw_slug(path);
+      let (png_bytes, ver) =
+        specdraw_bridge::render_specdraw_to_png_bytes(path, specdraw_theme, scale)?;
+      specdraw_version = Some(ver);
+      let payload = PptxImagePayload::from_png_bytes(png_bytes, format!("SpecDraw {slug}"))
+        .map_err(|e| e.to_string())?;
+      payloads.insert(format!("diagram:{slug}"), payload);
+      continue;
+    }
+    let raw = read_input(path)?;
+    let mut doc = Document::parse_with_diagnostics(&raw).map_err(|r| format_report_human(&r))?;
+    theme_policy.apply(&mut doc, &raw);
+    let payload =
+      render_document_step_payload(&doc, 0, engine, scale).map_err(|e| e.to_string())?;
+    payloads.insert(format!("code:{}", doc.meta.slug), payload);
+  }
+
+  for spec in specdraw_specs {
+    let (slug, path) =
+      specdraw_bridge::parse_slug_path_spec(spec, specdraw_bridge::infer_specdraw_slug);
+    let (png_bytes, ver) =
+      specdraw_bridge::render_specdraw_to_png_bytes(&path, specdraw_theme, scale)?;
+    specdraw_version = Some(ver);
+    let payload = PptxImagePayload::from_png_bytes(png_bytes, format!("SpecDraw {slug}"))
+      .map_err(|e| e.to_string())?;
+    payloads.insert(format!("diagram:{slug}"), payload);
+  }
+
+  for spec in asset_specs {
+    let (slug, path) =
+      specdraw_bridge::parse_slug_path_spec(spec, specdraw_bridge::infer_asset_slug);
+    let png_bytes =
+      fs::read(&path).map_err(|e| format!("failed to read PNG asset '{}': {e}", path.display()))?;
+    let payload = PptxImagePayload::from_png_bytes(png_bytes, format!("Asset {slug}"))
+      .map_err(|e| e.to_string())?;
+    // Bare slug allows `--asset` to satisfy either `{{asset:<slug>}}` or `{{diagram:<slug>}}`
+    // fallback slots when `specdraw` CLI is absent.
+    payloads.insert(slug, payload);
+  }
+
+  Ok((payloads, specdraw_version))
 }
 
 fn run_pdf(
@@ -2138,6 +2222,151 @@ mod tests {
       rx.recv_timeout(Duration::from_secs(3)).is_ok(),
       "event-driven notify watcher must detect atomic rename without polling"
     );
+    let _ = fs::remove_dir_all(&tmp);
+  }
+
+  #[test]
+  fn cli_pptx_dual_engine_inject_codecard_specdraw_and_asset() {
+    let tmp = std::env::temp_dir().join(format!("codecard-cli-pptx-dual-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("mkdir");
+
+    // 1. Export a baseline 1-slide PPTX via `codecard`, then inject a second synthetic template slide
+    //    or build a minimal template with python/zip? Even cleaner: export a valid 1-slide PPTX from
+    //    codecard and rewrite slide1.xml inside it to hold `{{code:...}}`, `{{diagram:...}}`, and `{{asset:...}}`!
+    //    Actually `codecard_core::export::pptx::export_pptx_slides` creates a real OOXML PPTX; let's
+    //    use `specdraw` or a helper PNG + minimal ZIP via `std::process::Command("zip")`? No external
+    //    zip needed — `codecard_core` already exposes `scan_pptx_placeholders`, and we can craft a
+    //    real `.pptx` template via a tiny uncompressed PKZIP builder or reuse python3? Even simpler:
+    //    check if `specdraw` is installed to also verify live dual-engine injection!
+    let fixture_card =
+      Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ppt-tokio-mutex.codecard.yaml");
+    let asset_png = tmp.join("badge.png");
+    let render_png_cli = Cli::try_parse_from([
+      "codecard",
+      "render",
+      fixture_card.to_str().expect("str"),
+      "--format",
+      "png",
+      "--scale",
+      "1.0",
+      "-o",
+      asset_png.to_str().expect("str"),
+    ])
+    .expect("parse render png");
+    run(render_png_cli).expect("render asset png");
+
+    // Build a valid minimal OOXML `.pptx` template containing 3 slots on slide 1 using python3 zipfile
+    // (or skip if python3 is unavailable; on macOS/Linux python3 is standard).
+    let tpl_pptx = tmp.join("template.pptx");
+    let build_tpl = std::process::Command::new("python3")
+      .args([
+        "-c",
+        r#"
+import sys, zipfile
+out = sys.argv[1]
+slide1 = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:cSld><p:spTree>
+    <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+    <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>
+    <p:sp><p:nvSpPr><p:cNvPr id="10" name="Diagram"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="304800" y="685800"/><a:ext cx="5486400" cy="5486400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>{{diagram:system-arch}}</a:t></a:r></a:p></p:txBody></p:sp>
+    <p:sp><p:nvSpPr><p:cNvPr id="11" name="Code"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="6248400" y="685800"/><a:ext cx="5486400" cy="5486400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>{{code:tokio-mutex-guard}}</a:t></a:r></a:p></p:txBody></p:sp>
+    <p:sp><p:nvSpPr><p:cNvPr id="12" name="Badge"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="10300000" y="120000"/><a:ext cx="1400000" cy="400000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>{{asset:brand-badge}}</a:t></a:r></a:p></p:txBody></p:sp>
+  </p:spTree></p:cSld>
+</p:sld>'''
+ct = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/><Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/></Types>'''
+pres = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/></p:presentation>'''
+pres_rels = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>'''
+root_rels = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/></Relationships>'''
+sld_rels = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>'''
+with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+  z.writestr('[Content_Types].xml', ct)
+  z.writestr('_rels/.rels', root_rels)
+  z.writestr('ppt/presentation.xml', pres)
+  z.writestr('ppt/_rels/presentation.xml.rels', pres_rels)
+  z.writestr('ppt/slides/slide1.xml', slide1)
+  z.writestr('ppt/slides/_rels/slide1.xml.rels', sld_rels)
+"#,
+        tpl_pptx.to_str().expect("str"),
+      ])
+      .output();
+
+    let Ok(py_out) = build_tpl else {
+      let _ = fs::remove_dir_all(&tmp);
+      return;
+    };
+    if !py_out.status.success() {
+      let _ = fs::remove_dir_all(&tmp);
+      return;
+    }
+
+    // Verify `pptx scan --json` finds all 3 namespaces (diagram, code, asset).
+    let scan_cli = Cli::try_parse_from([
+      "codecard",
+      "pptx",
+      "scan",
+      tpl_pptx.to_str().expect("str"),
+      "--json",
+    ])
+    .expect("parse scan");
+    let scan_str = run(scan_cli).expect("run scan").expect("scan out");
+    let scan_json: serde_json::Value = serde_json::from_str(&scan_str).expect("scan json");
+    assert_eq!(scan_json["placeholder_count"], 3);
+
+    // Inject CodeCard + Asset (+ live SpecDraw when installed on PATH).
+    let out_pptx = tmp.join("injected.pptx");
+    let mut inject_args = vec![
+      "codecard".to_string(),
+      "pptx".to_string(),
+      "inject".to_string(),
+      tpl_pptx.to_str().expect("str").to_string(),
+      fixture_card.to_str().expect("str").to_string(),
+      "--asset".to_string(),
+      format!("brand-badge={}", asset_png.display()),
+      "-o".to_string(),
+      out_pptx.to_str().expect("str").to_string(),
+      "--scale".to_string(),
+      "1.5".to_string(),
+      "--json".to_string(),
+    ];
+
+    let specdraw_ir = tmp.join("system-arch.specdraw.yaml");
+    let expected_injected = if specdraw_bridge::detect_specdraw().is_some() {
+      let init_out = std::process::Command::new("specdraw")
+        .args(["init", "--kind", "arch"])
+        .output()
+        .expect("specdraw init");
+      assert!(init_out.status.success());
+      let yaml = String::from_utf8(init_out.stdout)
+        .expect("utf8")
+        .replace("slug: \"diagram\"", "slug: \"system-arch\"");
+      fs::write(&specdraw_ir, yaml).expect("write specdraw");
+      inject_args.push("--specdraw".to_string());
+      inject_args.push(specdraw_ir.to_str().expect("str").to_string());
+      3usize
+    } else {
+      // Fallback: supply diagram via `--asset system-arch=...` when `specdraw` CLI isn't installed.
+      inject_args.push("--asset".to_string());
+      inject_args.push(format!("system-arch={}", asset_png.display()));
+      3usize
+    };
+
+    let inject_cli = Cli::try_parse_from(&inject_args).expect("parse inject");
+    let inject_str = run(inject_cli).expect("run inject").expect("inject out");
+    let inject_json: serde_json::Value = serde_json::from_str(&inject_str).expect("inject json");
+    assert_eq!(inject_json["ok"], true);
+    assert_eq!(
+      inject_json["injected"].as_array().map(Vec::len),
+      Some(expected_injected)
+    );
+    assert!(
+      inject_json["unmatched_placeholders"]
+        .as_array()
+        .is_some_and(Vec::is_empty)
+    );
+    assert!(out_pptx.exists());
+
     let _ = fs::remove_dir_all(&tmp);
   }
 }

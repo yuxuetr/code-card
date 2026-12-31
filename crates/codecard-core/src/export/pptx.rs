@@ -1,5 +1,6 @@
 //! Pure-Rust OOXML `.pptx` generator and existing `.pptx` template placeholder
-//! scanner / in-place injector (`{{code:<slug>}}` & `descr="codecard:<slug>"`).
+//! scanner / in-place injector (`{{code:<slug>}}`, `{{diagram:<slug>}}`, `{{asset:<slug>}}`,
+//! `descr="codecard:<slug>"`, `descr="specdraw:<slug>"`, `descr="asset:<slug>"`).
 //!
 //! Zero external tools or C dependencies: uses pure-Rust PKZIP 2.0 (`crc32fast` + `flate2`)
 //! and `roxmltree` XML parsing.
@@ -41,26 +42,71 @@ pub enum PptxError {
     #[source]
     source: std::string::FromUtf8Error,
   },
+  #[error("invalid PNG image payload: {0}")]
+  InvalidPng(String),
   #[error("render error while building PPTX media: {0}")]
   Render(#[from] RenderError),
   #[error("cannot export an empty slide list to PPTX")]
   EmptySlides,
 }
 
+/// Semantic source namespace of a PPTX placeholder slot.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaceholderNamespace {
+  /// CodeCard slot (`{{code:<slug>}}` / `descr="codecard:<slug>"`).
+  #[default]
+  Code,
+  /// Diagram / SpecDraw slot (`{{diagram:<slug>}}` / `{{specdraw:<slug>}}` / `descr="specdraw:<slug>"` / `descr="diagram:<slug>"`).
+  Diagram,
+  /// Generic image asset slot (`{{asset:<slug>}}` / `descr="asset:<slug>"`).
+  Asset,
+}
+
+impl PlaceholderNamespace {
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::Code => "code",
+      Self::Diagram => "diagram",
+      Self::Asset => "asset",
+    }
+  }
+
+  #[must_use]
+  pub const fn alt_prefix(self) -> &'static str {
+    match self {
+      Self::Code => "codecard",
+      Self::Diagram => "specdraw",
+      Self::Asset => "asset",
+    }
+  }
+
+  #[must_use]
+  pub const fn display_prefix(self) -> &'static str {
+    match self {
+      Self::Code => "CodeCard",
+      Self::Diagram => "SpecDraw",
+      Self::Asset => "Asset",
+    }
+  }
+}
+
 /// How a template placeholder shape was identified in an existing `.pptx` slide.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlaceholderMatchKind {
-  /// Matched `{{code:<slug>}}` inside a text shape.
+  /// Matched `{{code:<slug>}}`, `{{diagram:<slug>}}`, `{{specdraw:<slug>}}`, or `{{asset:<slug>}}`.
   TextToken,
-  /// Matched `descr="codecard:<slug>"` alt-text on `<p:cNvPr>`.
+  /// Matched `descr="codecard:<slug>"`, `descr="specdraw:<slug>"`, `descr="diagram:<slug>"`, or `descr="asset:<slug>"`.
   AltText,
 }
 
-/// One discovered code-card placeholder slot inside an existing `.pptx` template.
+/// One discovered placeholder slot inside an existing `.pptx` template.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PptxPlaceholder {
   pub slug: String,
+  pub namespace: PlaceholderNamespace,
   pub slide_index: usize,
   pub slide_path: String,
   pub shape_id: u32,
@@ -84,6 +130,41 @@ pub struct PptxImagePayload {
   pub alt_text: String,
 }
 
+impl PptxImagePayload {
+  /// Constructs a [`PptxImagePayload`] from raw PNG bytes by validating the PNG signature
+  /// and extracting exact `(width_px, height_px)` directly from the `IHDR` chunk.
+  pub fn from_png_bytes(
+    png_bytes: Vec<u8>,
+    alt_text: impl Into<String>,
+  ) -> Result<Self, PptxError> {
+    const PNG_SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+    if png_bytes.len() < 24 || &png_bytes[0..8] != PNG_SIG {
+      return Err(PptxError::InvalidPng(
+        "missing standard 8-byte PNG signature".to_string(),
+      ));
+    }
+    if &png_bytes[12..16] != b"IHDR" {
+      return Err(PptxError::InvalidPng(
+        "first PNG chunk is not IHDR".to_string(),
+      ));
+    }
+    let width_px = u32::from_be_bytes([png_bytes[16], png_bytes[17], png_bytes[18], png_bytes[19]]);
+    let height_px =
+      u32::from_be_bytes([png_bytes[20], png_bytes[21], png_bytes[22], png_bytes[23]]);
+    if width_px == 0 || height_px == 0 {
+      return Err(PptxError::InvalidPng(format!(
+        "invalid zero PNG dimensions ({width_px}x{height_px})"
+      )));
+    }
+    Ok(Self {
+      png_bytes,
+      width_px,
+      height_px,
+      alt_text: alt_text.into(),
+    })
+  }
+}
+
 /// Input specification for one generated 16:9 slide in [`export_pptx_slides`].
 #[derive(Debug, Clone)]
 pub struct PptxSlideInput {
@@ -94,10 +175,11 @@ pub struct PptxSlideInput {
   pub title: String,
 }
 
-/// Summary record for one placeholder successfully replaced with a rendered code card.
+/// Summary record for one placeholder successfully replaced with a rendered image asset.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct InjectedSlot {
   pub slug: String,
+  pub namespace: PlaceholderNamespace,
   pub slide_index: usize,
   pub media_path: String,
   pub x_emu: i64,
@@ -427,11 +509,15 @@ pub fn inject_pptx_placeholders(
       continue;
     }
 
-    // Collect matched slots for this slide.
-    let mut matched: Vec<PptxPlaceholder> = Vec::new();
+    // Collect matched slots for this slide (prefer explicit `<namespace>:<slug>` key over bare `<slug>`).
+    let mut matched: Vec<(PptxPlaceholder, String)> = Vec::new();
     for slot in slots.drain(..) {
-      if cards.contains_key(&slot.slug) {
-        matched.push(slot);
+      let namespaced_key = format!("{}:{}", slot.namespace.as_str(), slot.slug);
+      if cards.contains_key(&namespaced_key) {
+        matched.push((slot, namespaced_key));
+      } else if cards.contains_key(&slot.slug) {
+        let key = slot.slug.clone();
+        matched.push((slot, key));
       } else {
         unmatched_placeholders.push(slot.slug);
       }
@@ -457,11 +543,11 @@ pub fn inject_pptx_placeholders(
 
     let mut next_rid = find_next_rid(&rels_xml);
     // Replace matched <p:sp> elements in reverse byte order so earlier byte offsets stay valid!
-    matched.sort_by_key(|a| std::cmp::Reverse(a.byte_range.start));
+    matched.sort_by_key(|(a, _)| std::cmp::Reverse(a.byte_range.start));
 
     let mut slide_injected = Vec::new();
-    for slot in matched {
-      let Some(payload) = cards.get(&slot.slug) else {
+    for (slot, matched_key) in matched {
+      let Some(payload) = cards.get(&matched_key) else {
         continue;
       };
       let rid = format!("rId{next_rid}");
@@ -481,10 +567,10 @@ pub fn inject_pptx_placeholders(
         payload.height_px,
       );
 
-      let descr = format!("codecard:{}", slot.slug);
+      let descr = format!("{}:{}", slot.namespace.alt_prefix(), slot.slug);
       let pic_xml = build_pic_xml(
         slot.shape_id,
-        &format!("CodeCard {}", slot.slug),
+        &format!("{} {}", slot.namespace.display_prefix(), slot.slug),
         &descr,
         &rid,
         x,
@@ -507,10 +593,11 @@ pub fn inject_pptx_placeholders(
         ZipEntry::stored(media_zip_path.clone(), payload.png_bytes.clone()),
       );
       added_any_png = true;
-      used_slugs.insert(slot.slug.clone());
+      used_slugs.insert(matched_key);
 
       slide_injected.push(InjectedSlot {
         slug: slot.slug,
+        namespace: slot.namespace,
         slide_index,
         media_path: media_zip_path,
         x_emu: x,
@@ -615,7 +702,7 @@ fn parse_slide_placeholders(
     }
 
     let mut shape_id = 100u32;
-    let mut alt_slug: Option<String> = None;
+    let mut alt_slot: Option<(String, PlaceholderNamespace)> = None;
     let mut text_buf = String::new();
     let mut xfrm: Option<(i64, i64, i64, i64)> = None;
 
@@ -631,9 +718,9 @@ fn parse_slide_placeholders(
             shape_id = id;
           }
           if let Some(descr) = desc.attribute("descr")
-            && let Some(slug) = extract_alt_slug(descr)
+            && let Some(found) = extract_alt_slot(descr)
           {
-            alt_slug = Some(slug);
+            alt_slot = Some(found);
           }
         }
         "xfrm" => {
@@ -673,17 +760,20 @@ fn parse_slide_placeholders(
       }
     }
 
-    let found = if let Some(slug) = extract_text_token_slug(&text_buf) {
-      Some((slug, PlaceholderMatchKind::TextToken))
+    let found = if let Some((slug, namespace)) = extract_text_token_slot(&text_buf) {
+      Some((slug, namespace, PlaceholderMatchKind::TextToken))
     } else {
-      alt_slug.map(|slug| (slug, PlaceholderMatchKind::AltText))
+      alt_slot.map(|(slug, namespace)| (slug, namespace, PlaceholderMatchKind::AltText))
     };
 
-    if let (Some((slug, match_kind)), Some((x_emu, y_emu, cx_emu, cy_emu))) = (found, xfrm) {
+    if let (Some((slug, namespace, match_kind)), Some((x_emu, y_emu, cx_emu, cy_emu))) =
+      (found, xfrm)
+    {
       let target_w = ((cx_emu as f64 / EMU_PER_INCH) * 300.0).round().max(1.0) as u32;
       let target_h = ((cy_emu as f64 / EMU_PER_INCH) * 300.0).round().max(1.0) as u32;
       out.push(PptxPlaceholder {
         slug,
+        namespace,
         slide_index,
         slide_path: slide_path.to_string(),
         shape_id,
@@ -702,25 +792,43 @@ fn parse_slide_placeholders(
   Ok(out)
 }
 
-fn extract_text_token_slug(text: &str) -> Option<String> {
-  let (_, after) = text.split_once("{{code:")?;
-  let (slug, _) = after.split_once("}}")?;
-  let trimmed = slug.trim();
-  if trimmed.is_empty() {
-    None
-  } else {
-    Some(trimmed.to_string())
+fn extract_text_token_slot(text: &str) -> Option<(String, PlaceholderNamespace)> {
+  const TOKENS: &[(&str, PlaceholderNamespace)] = &[
+    ("{{code:", PlaceholderNamespace::Code),
+    ("{{diagram:", PlaceholderNamespace::Diagram),
+    ("{{specdraw:", PlaceholderNamespace::Diagram),
+    ("{{asset:", PlaceholderNamespace::Asset),
+  ];
+  for &(prefix, namespace) in TOKENS {
+    if let Some((_, after)) = text.split_once(prefix)
+      && let Some((slug, _)) = after.split_once("}}")
+    {
+      let trimmed = slug.trim();
+      if !trimmed.is_empty() {
+        return Some((trimmed.to_string(), namespace));
+      }
+    }
   }
+  None
 }
 
-fn extract_alt_slug(descr: &str) -> Option<String> {
-  let rest = descr.trim().strip_prefix("codecard:")?;
-  let slug = rest.trim();
-  if slug.is_empty() {
-    None
-  } else {
-    Some(slug.to_string())
+fn extract_alt_slot(descr: &str) -> Option<(String, PlaceholderNamespace)> {
+  const PREFIXES: &[(&str, PlaceholderNamespace)] = &[
+    ("codecard:", PlaceholderNamespace::Code),
+    ("specdraw:", PlaceholderNamespace::Diagram),
+    ("diagram:", PlaceholderNamespace::Diagram),
+    ("asset:", PlaceholderNamespace::Asset),
+  ];
+  let trimmed = descr.trim();
+  for &(prefix, namespace) in PREFIXES {
+    if let Some(rest) = trimmed.strip_prefix(prefix) {
+      let slug = rest.trim();
+      if !slug.is_empty() {
+        return Some((slug.to_string(), namespace));
+      }
+    }
   }
+  None
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1256,5 +1364,140 @@ mod tests {
       let _ = std::fs::create_dir_all(&dump_dir);
       let _ = std::fs::write(format!("{dump_dir}/injected.pptx"), &res.pptx_bytes);
     }
+  }
+
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn scans_and_injects_mixed_code_diagram_specdraw_and_asset_slots() {
+    let slide1 = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:cSld><p:spTree>
+    <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+    <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>
+    <p:sp>
+      <p:nvSpPr><p:cNvPr id="20" name="Arch Left"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+      <p:spPr><a:xfrm><a:off x="300000" y="900000"/><a:ext cx="5500000" cy="5200000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+      <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>{{diagram:system-arch}}</a:t></a:r></a:p></p:txBody>
+    </p:sp>
+    <p:sp>
+      <p:nvSpPr><p:cNvPr id="21" name="Code Right"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+      <p:spPr><a:xfrm><a:off x="6200000" y="900000"/><a:ext cx="5500000" cy="5200000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+      <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>{{code:tokio-mutex-guard}}</a:t></a:r></a:p></p:txBody>
+    </p:sp>
+    <p:sp>
+      <p:nvSpPr><p:cNvPr id="22" name="SpecDraw Alt" descr="specdraw:flow-overview"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+      <p:spPr><a:xfrm><a:off x="300000" y="200000"/><a:ext cx="2000000" cy="600000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+      <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Diagram placeholder</a:t></a:r></a:p></p:txBody>
+    </p:sp>
+    <p:sp>
+      <p:nvSpPr><p:cNvPr id="23" name="Logo Slot"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+      <p:spPr><a:xfrm><a:off x="9800000" y="200000"/><a:ext cx="1800000" cy="500000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+      <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>{{asset:brand-badge}}</a:t></a:r></a:p></p:txBody>
+    </p:sp>
+  </p:spTree></p:cSld>
+</p:sld>"#;
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>
+  <Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>
+</Types>"#;
+    let pres = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>
+  <p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst>
+  <p:sldSz cx="12192000" cy="6858000"/>
+</p:presentation>"#;
+    let pres_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="slideMasters/slideMaster1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>
+</Relationships>"#;
+    let root_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/>
+</Relationships>"#;
+    let sld_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>
+</Relationships>"#;
+
+    let template = write_zip(&[
+      ZipEntry::deflated("[Content_Types].xml", ct.as_bytes().to_vec()),
+      ZipEntry::deflated("_rels/.rels", root_rels.as_bytes().to_vec()),
+      ZipEntry::deflated("ppt/presentation.xml", pres.as_bytes().to_vec()),
+      ZipEntry::deflated(
+        "ppt/_rels/presentation.xml.rels",
+        pres_rels.as_bytes().to_vec(),
+      ),
+      ZipEntry::deflated(
+        "ppt/slideMasters/slideMaster1.xml",
+        SLIDE_MASTER_XML.as_bytes().to_vec(),
+      ),
+      ZipEntry::deflated(
+        "ppt/slideMasters/_rels/slideMaster1.xml.rels",
+        SLIDE_MASTER_RELS_XML.as_bytes().to_vec(),
+      ),
+      ZipEntry::deflated(
+        "ppt/slideLayouts/slideLayout1.xml",
+        SLIDE_LAYOUT_XML.as_bytes().to_vec(),
+      ),
+      ZipEntry::deflated(
+        "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
+        SLIDE_LAYOUT_RELS_XML.as_bytes().to_vec(),
+      ),
+      ZipEntry::deflated("ppt/theme/theme1.xml", THEME_XML.as_bytes().to_vec()),
+      ZipEntry::deflated("ppt/slides/slide1.xml", slide1.as_bytes().to_vec()),
+      ZipEntry::deflated(
+        "ppt/slides/_rels/slide1.xml.rels",
+        sld_rels.as_bytes().to_vec(),
+      ),
+    ])
+    .expect("write mixed template");
+
+    let scanned = scan_pptx_placeholders(&template).expect("scan mixed");
+    assert_eq!(scanned.len(), 4);
+    assert_eq!(scanned[0].slug, "system-arch");
+    assert_eq!(scanned[0].namespace, PlaceholderNamespace::Diagram);
+    assert_eq!(scanned[1].slug, "tokio-mutex-guard");
+    assert_eq!(scanned[1].namespace, PlaceholderNamespace::Code);
+    assert_eq!(scanned[2].slug, "flow-overview");
+    assert_eq!(scanned[2].namespace, PlaceholderNamespace::Diagram);
+    assert_eq!(scanned[2].match_kind, PlaceholderMatchKind::AltText);
+    assert_eq!(scanned[3].slug, "brand-badge");
+    assert_eq!(scanned[3].namespace, PlaceholderNamespace::Asset);
+
+    // Invalid PNG bytes must be rejected by from_png_bytes.
+    assert!(PptxImagePayload::from_png_bytes(b"not a png".to_vec(), "bad").is_err());
+
+    let mut engine = TextEngine::with_default_fonts();
+    let doc = Document::parse(FIXTURE_PPT).expect("parse ppt");
+    let code_payload = render_document_step_payload(&doc, 0, &mut engine, 1.5).expect("render");
+    let png_copy = PptxImagePayload::from_png_bytes(code_payload.png_bytes.clone(), "diagram")
+      .expect("from png");
+    assert_eq!(png_copy.width_px, code_payload.width_px);
+    assert_eq!(png_copy.height_px, code_payload.height_px);
+
+    let mut map = BTreeMap::new();
+    map.insert(doc.meta.slug, code_payload);
+    map.insert("diagram:system-arch".to_string(), png_copy.clone());
+    map.insert("flow-overview".to_string(), png_copy.clone());
+    map.insert("asset:brand-badge".to_string(), png_copy);
+
+    let injected = inject_pptx_placeholders(&template, &map).expect("inject mixed");
+    assert_eq!(injected.injected.len(), 4);
+    assert!(injected.unmatched_placeholders.is_empty());
+    assert!(injected.unused_cards.is_empty());
+
+    let out = read_zip(&injected.pptx_bytes).expect("re-read");
+    let xml = String::from_utf8(out["ppt/slides/slide1.xml"].data.clone()).expect("utf8");
+    assert!(xml.contains("descr=\"specdraw:system-arch\""));
+    assert!(xml.contains("descr=\"codecard:tokio-mutex-guard\""));
+    assert!(xml.contains("descr=\"specdraw:flow-overview\""));
+    assert!(xml.contains("descr=\"asset:brand-badge\""));
+    assert!(!xml.contains("{{diagram:"));
+    assert!(!xml.contains("{{code:"));
+    assert!(!xml.contains("{{asset:"));
   }
 }
