@@ -1,4 +1,4 @@
-# CodeCard (`v0.5.4`)
+# CodeCard (`v0.5.5`)
 
 **AI-Native Declarative Code Card & Code Animation Engine (Pure Rust)**
 
@@ -149,7 +149,7 @@ codecard-studio fixtures/ppt-tokio-mutex.codecard.yaml
 - **Stage 6 `v0.5.0`–`v0.5.1`**（创作者署名角标 `meta.watermark` 全管线、桌面端实时播放控制 + macOS Finder 双击/拖放打开 + 新建与任意源码导入 + 自定义渐变/版式滑块/行内 Token 与代码折叠可视化、视频 `--write-timeline` 字幕回写、macOS Developer ID 签名与 Apple Notarization 公证流水线）✅
 - **Stage 7 `v0.5.2`**（`CodeCard.app` 全量 `dioxus-shadcn` 样式类补齐与 SSR 覆盖率回归门禁、透明画布边界与悬浮 HUD 收口、核心 Callout 间距与 20 主题自动 ≥5.2:1 对比度提亮、`sequence` 单步与多页 0 光栅纯矢量 PDF 导出、后台异步导出 + `Cmd+O`/`Cmd+E`/Recent Files/非阻塞未保存保护条 + Visual `card.diff` 增删改标记、`codecard watch` `notify` 零轮询事件监听与 MCP 10 工具闭环）✅
 - **Stage 8 `v0.5.3`**（`CodeCard.app` 纯 Rust `syntect` 语法高亮代码编辑器与粘性同步行号、重点行显式起止行号双向联动控制、顶栏防折行与右侧检视面板排版密度精修、零依赖中英文双语界面自动系统语言检测与 `UserConfig.locale` 持久化）✅
-- **Stage 9 `v0.5.4`**（`CodeCard.app` 偏好设置弹窗与 `⌘,` 快捷键、可视化代码编辑器与 IR 源码区自定义等宽字体/自定义 `.ttf`/`.otf`/`.ttc` 与 10–24px 字号持久化、实时高亮对齐预览与 `<pre>`/`<textarea>` 行高像素级零漂移锁定）✅
+- **Stage 9 `v0.5.4`–`v0.5.5`**（`CodeCard.app` 偏好设置弹窗与 `⌘,` 快捷键、可视化代码编辑器与 IR 源码区自定义等宽字体/自定义 `.ttf`/`.otf`/`.ttc` 与 10–24px 字号持久化、实时高亮对齐预览、`<code>` 元素字体继承修复与 `<pre>`/`<textarea>` 行高像素级零漂移锁定）✅
 
 ## 文档与资源索引
 
