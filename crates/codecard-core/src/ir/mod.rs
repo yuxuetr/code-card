@@ -905,6 +905,21 @@ pub struct Annotation {
   pub placement: AnnotationPlacement,
 }
 
+/// Declarative execution-trace value bubble (`Live Value Lens`) anchored to a code line,
+/// rendered as a high-contrast pill at line end (or folded neatly below long lines).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ValueLens {
+  pub target: Anchor,
+  pub text: String,
+  #[serde(default = "default_value_tone")]
+  pub tone: Tone,
+  /// Highlights freshly mutated runtime state with an indicator dot and animation pulse ring.
+  #[serde(default, skip_serializing_if = "is_false")]
+  pub changed: bool,
+}
+
 /// Optional bottom terminal output dock attached to a card or sequence step.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -1038,6 +1053,8 @@ pub struct SingleCard {
   pub fold: Vec<FoldRange>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub annotations: Vec<Annotation>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub values: Vec<ValueLens>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub terminal: Option<TerminalDock>,
 }
@@ -1074,6 +1091,8 @@ pub struct CodePane {
   pub fold: Vec<FoldRange>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub annotations: Vec<Annotation>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub values: Vec<ValueLens>,
 }
 
 /// Two-pane comparison card (`kind: "split"`).
@@ -1216,6 +1235,8 @@ pub struct SequenceStep {
   pub fold: Vec<FoldRange>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub annotations: Vec<Annotation>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub values: Vec<ValueLens>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub terminal: Option<TerminalDock>,
 }
@@ -1361,6 +1382,10 @@ const fn default_true() -> bool {
 
 const fn is_false(value: &bool) -> bool {
   !*value
+}
+
+const fn default_value_tone() -> Tone {
+  Tone::Info
 }
 
 const fn default_tab_size() -> u8 {
@@ -1652,6 +1677,7 @@ card:
     assert!(schema_json.contains("social-3x4"));
     assert!(schema_json.contains("progress_badge"));
     assert!(schema_json.contains("CoverSpec"));
+    assert!(schema_json.contains("ValueLens"));
     assert!(schema_json.contains("a4-print"));
     for &preset in ThemePreset::ALL {
       assert!(

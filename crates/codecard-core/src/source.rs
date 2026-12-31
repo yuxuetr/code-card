@@ -273,6 +273,7 @@ pub fn build_single_card_from_source(
       diff: Vec::new(),
       fold: Vec::new(),
       annotations: Vec::new(),
+      values: Vec::new(),
       terminal: None,
     }),
     overrides: Overrides::default(),

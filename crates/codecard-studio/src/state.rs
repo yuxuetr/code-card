@@ -2415,6 +2415,7 @@ impl StudioWorkspace {
             diff: Vec::new(),
             fold: Vec::new(),
             annotations: Vec::new(),
+            values: Vec::new(),
             terminal: None,
           },
         );
@@ -3301,6 +3302,7 @@ fn build_new_starter_document(
         diff: Vec::new(),
         fold: Vec::new(),
         annotations: Vec::new(),
+        values: Vec::new(),
         terminal: None,
       }),
       overrides: Overrides::default(),
@@ -3337,6 +3339,7 @@ fn build_new_starter_document(
           diff: Vec::new(),
           fold: Vec::new(),
           annotations: Vec::new(),
+          values: Vec::new(),
         },
         right: CodePane {
           label: "After".to_owned(),
@@ -3349,6 +3352,7 @@ fn build_new_starter_document(
           diff: Vec::new(),
           fold: Vec::new(),
           annotations: Vec::new(),
+          values: Vec::new(),
         },
         terminal: None,
       })),
@@ -3430,6 +3434,7 @@ fn build_new_starter_document(
             diff: Vec::new(),
             fold: Vec::new(),
             annotations: Vec::new(),
+            values: Vec::new(),
             terminal: None,
           },
           SequenceStep {
@@ -3463,6 +3468,7 @@ fn build_new_starter_document(
             diff: Vec::new(),
             fold: Vec::new(),
             annotations: Vec::new(),
+            values: Vec::new(),
             terminal: None,
           },
         ],

@@ -11,7 +11,7 @@ use crate::highlight::{FontStyle, HighlightedLine, StyledSpan, highlight_ansi, h
 use crate::ir::{
   Annotation, AnnotationPlacement, CanvasPreset, Card, ChromeStyle, CodePane, CoverSpec, DiffCard,
   DiffMark, DiffMarkKind, DiffView, Document, FocusMode, FocusSpec, FoldRange, Overrides,
-  SingleCard, SplitCard, SplitLayout, TerminalDock, ThemeConfig, Tone, WrapMode,
+  SingleCard, SplitCard, SplitLayout, TerminalDock, ThemeConfig, Tone, ValueLens, WrapMode,
 };
 use crate::text::{FontRole, MissingGlyphHit, ShapedLine, ShapedRun, TextEngine, TextRenderMode};
 use crate::theme::{BackdropError, ResolvedBackdrop, ResolvedTheme, ThemeError};
@@ -271,6 +271,23 @@ pub struct PaneHeaderLayout {
   pub filename_x: f32,
 }
 
+/// Laid-out execution-trace value capsule (`Live Value Lens`) placed at line end or
+/// cleanly below a long code line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ValueLensLayout {
+  pub source_line_idx: usize,
+  pub text: String,
+  pub tone: Tone,
+  pub changed: bool,
+  pub inline: bool,
+  pub rect: Rect,
+  pub text_x: f32,
+  pub text_y: f32,
+  pub runs: Vec<ShapedRun>,
+  /// Optional subtle horizontal connector tick `(x1, y, x2)` for inline line-end lenses.
+  pub connector: Option<(f32, f32, f32)>,
+}
+
 /// One laid-out code pane (1 for `single`/`diff`/`sequence`, 2 for `split`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PaneLayout {
@@ -288,6 +305,7 @@ pub struct PaneLayout {
   pub rows: Vec<PaneRow>,
   pub focus_groups: Vec<FocusGroupLayout>,
   pub side_callouts: Vec<SideCalloutLayout>,
+  pub value_lenses: Vec<ValueLensLayout>,
 }
 
 /// Laid-out bottom terminal output dock.
@@ -556,6 +574,7 @@ struct PaneInput<'a> {
   diff_marks: &'a [DiffMark],
   folds: &'a [FoldRange],
   annotations: &'a [Annotation],
+  values: &'a [ValueLens],
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -989,6 +1008,7 @@ fn extract_card_inputs<'a>(
           diff_marks: &c.diff,
           folds: &c.fold,
           annotations: &c.annotations,
+          values: &c.values,
         }],
         None,
         1.0,
@@ -1041,6 +1061,7 @@ fn extract_card_inputs<'a>(
           diff_marks: &[],
           folds: &[],
           annotations: &d.annotations,
+          values: &[],
         }],
         None,
         1.0,
@@ -1075,6 +1096,7 @@ fn extract_card_inputs<'a>(
           diff_marks: &step.diff,
           folds: &step.fold,
           annotations: &step.annotations,
+          values: &step.values,
         }],
         None,
         1.0,
@@ -1106,6 +1128,7 @@ fn pane_input_from_code_pane<'a>(
     diff_marks: &pane.diff,
     folds: &pane.fold,
     annotations: &pane.annotations,
+    values: &pane.values,
   }
 }
 
@@ -1131,7 +1154,11 @@ fn estimate_auto_canvas_width(
   text_engine: &mut TextEngine,
 ) -> f32 {
   let mut max_line_w = 0.0f32;
+  let mut has_values = false;
   for pane in panes {
+    if !pane.values.is_empty() {
+      has_values = true;
+    }
     for line in &pane.lines {
       let w = text_engine.measure_text(
         &line.text,
@@ -1144,11 +1171,12 @@ fn estimate_auto_canvas_width(
     }
   }
   let gutter = if doc.theme.line_numbers { 56.0 } else { 20.0 };
+  let value_allowance = if has_values { 220.0 } else { 0.0 };
   let multiplier = match &doc.card {
     Card::Split(s) if s.layout == SplitLayout::Horizontal => 2.0,
     _ => 1.0,
   };
-  let desired = (max_line_w + gutter + 56.0) * multiplier + pad * 2.0;
+  let desired = (max_line_w + gutter + 56.0 + value_allowance) * multiplier + pad * 2.0;
   desired.clamp(540.0, 1280.0).ceil()
 }
 
@@ -1884,6 +1912,13 @@ struct ResolvedAnnotation<'a> {
   token_span: Option<(usize, usize)>,
 }
 
+/// Resolved execution-trace value lens anchored to a specific source line.
+struct ResolvedValueLens<'a> {
+  index: usize,
+  lens: &'a ValueLens,
+  line_idx: usize,
+}
+
 /// Resolved focus item targeting `[start_line..=end_line]`.
 struct ResolvedFocusItem<'a> {
   item_idx: usize,
@@ -2112,6 +2147,28 @@ fn layout_pane(
     }
   }
 
+  // Resolve execution-trace value lenses (`values`).
+  let mut resolved_values: Vec<ResolvedValueLens<'_>> = Vec::new();
+  for (idx, lens) in input.values.iter().enumerate() {
+    metrics.focus_tones.push(lens.tone);
+    match resolve_anchor(&lens.target, &plain_lines, input.line_start) {
+      Ok(res) => {
+        resolved_values.push(ResolvedValueLens {
+          index: idx,
+          lens,
+          line_idx: res.start_line,
+        });
+      }
+      Err(err) => {
+        metrics.anchor_errors.push(AnchorDiagnostic {
+          path: format!("{}.values[{idx}].target", input.path_prefix),
+          message: err.message,
+          suggestion: err.suggestion,
+        });
+      }
+    }
+  }
+
   // Compute gutter width & usable code area.
   let max_line_no = input.line_start.saturating_add(line_count as u32);
   let digits = max_line_no
@@ -2158,6 +2215,7 @@ fn layout_pane(
   cursor_y += top_pad;
   let mut rows: Vec<PaneRow> = Vec::new();
   let mut side_callouts: Vec<SideCalloutLayout> = Vec::new();
+  let mut value_lenses: Vec<ValueLensLayout> = Vec::new();
   let mut focus_group_bounds: BTreeMap<usize, (f32, f32)> = BTreeMap::new(); // group_idx -> (top, bottom)
 
   let mut line_idx = 0usize;
@@ -2254,6 +2312,8 @@ fn layout_pane(
 
     let mut first_row_y = cursor_y;
     let mut first_row_w = 0.0f32;
+    let mut last_row_y = cursor_y;
+    let mut last_row_w = 0.0f32;
     let mut last_row_bottom = cursor_y;
 
     for (chunk_idx, chunk_spans) in wrapped_chunks.iter().enumerate() {
@@ -2311,6 +2371,8 @@ fn layout_pane(
         first_row_y = row_y;
         first_row_w = shaped.width;
       }
+      last_row_y = row_y;
+      last_row_w = shaped.width;
       last_row_bottom = row_y + line_height;
 
       if let Some(g_idx) = focus_group_idx {
@@ -2349,6 +2411,101 @@ fn layout_pane(
       cursor_y += line_height;
     }
 
+    // Place execution-trace value lenses (`values`) at line end, or cleanly below long lines.
+    let mut line_occupied_right = code_x + first_row_w;
+    let has_focus_badge_here = focus_group_idx
+      .and_then(|gi| focus_items.get(gi))
+      .is_some_and(|fi| fi.badge.is_some());
+    let inline_right_limit = if has_focus_badge_here {
+      x + w - 48.0
+    } else {
+      x + w - 16.0
+    };
+    let mut inline_cursor_x = code_x + last_row_w + 18.0;
+    let mut inline_connector_start = code_x + last_row_w + 6.0;
+
+    for rv in resolved_values.iter().filter(|v| v.line_idx == line_idx) {
+      let lens_text = rv.lens.text.trim();
+      if lens_text.is_empty() {
+        continue;
+      }
+      let val_sz = (font_size * 0.74).clamp(11.0, 15.5);
+      let ink = theme.callout_label_fg(rv.lens.tone);
+      let span = StyledSpan {
+        text: lens_text.to_string(),
+        color: ink,
+        bg: None,
+        style: FontStyle {
+          bold: rv.lens.changed,
+          italic: false,
+          underline: false,
+        },
+        byte_start: 0,
+        byte_end: lens_text.len(),
+      };
+      let shaped =
+        text_engine.shape_spans(&[span], FontRole::Code, val_sz, custom_font, false, mode);
+      for hit in shaped.missing_glyphs {
+        metrics.missing_glyphs.push(LineMissingGlyph {
+          path: format!("{}.values[{}].text", input.path_prefix, rv.index),
+          display_line: Some(display_no),
+          hit,
+        });
+      }
+      let dot_slot = if rv.lens.changed { 13.0 } else { 0.0 };
+      let pad_x = 9.0;
+      let pill_w = shaped.width + pad_x * 2.0 + dot_slot;
+      let pill_h = (val_sz + 8.0).clamp(20.0, (line_height - 2.0).max(20.0));
+
+      if inline_cursor_x + pill_w <= inline_right_limit {
+        let px = inline_cursor_x;
+        let py = last_row_y + (line_height - pill_h) * 0.5;
+        let conn = if px > inline_connector_start + 3.0 {
+          Some((inline_connector_start, py + pill_h * 0.5, px - 3.0))
+        } else {
+          None
+        };
+        value_lenses.push(ValueLensLayout {
+          source_line_idx: line_idx,
+          text: lens_text.to_string(),
+          tone: rv.lens.tone,
+          changed: rv.lens.changed,
+          inline: true,
+          rect: Rect::new(px, py, pill_w, pill_h),
+          text_x: px + pad_x + dot_slot,
+          text_y: py + pill_h * 0.5 + val_sz * 0.34,
+          runs: shaped.runs,
+          connector: conn,
+        });
+        inline_cursor_x = px + pill_w + 8.0;
+        inline_connector_start = px + pill_w + 2.0;
+        line_occupied_right = line_occupied_right.max(px + pill_w);
+      } else {
+        // Long code line or narrow canvas: fold cleanly below the line with zero collision.
+        let px = code_x + 12.0;
+        let py = cursor_y + 4.0;
+        let clamped_w = pill_w.min((code_max_width - 12.0).max(80.0));
+        value_lenses.push(ValueLensLayout {
+          source_line_idx: line_idx,
+          text: lens_text.to_string(),
+          tone: rv.lens.tone,
+          changed: rv.lens.changed,
+          inline: false,
+          rect: Rect::new(px, py, clamped_w, pill_h),
+          text_x: px + pad_x + dot_slot,
+          text_y: py + pill_h * 0.5 + val_sz * 0.34,
+          runs: shaped.runs,
+          connector: None,
+        });
+        cursor_y = py + pill_h + 6.0;
+        if let Some(g_idx) = focus_group_idx
+          && let Some(entry) = focus_group_bounds.get_mut(&g_idx)
+        {
+          entry.1 = entry.1.max(py + pill_h + 2.0);
+        }
+      }
+    }
+
     // Place any inline token annotations targeting this line.
     for resolved in resolved_annotations
       .iter()
@@ -2373,7 +2530,7 @@ fn layout_pane(
         (code_x, first_row_w.clamp(24.0, code_max_width))
       };
 
-      let right_space = (x + w - 16.0) - (code_x + first_row_w + 24.0);
+      let right_space = (x + w - 16.0) - (line_occupied_right + 24.0);
       let use_right = match effective_placement {
         AnnotationPlacement::Right => true,
         AnnotationPlacement::Below => false,
@@ -2390,9 +2547,9 @@ fn layout_pane(
           tok_x,
           first_row_y,
           tok_w,
-          code_x + first_row_w,
-          (code_x + first_row_w + 26.0).min(x + w - 180.0),
-          (x + w - 16.0) - (code_x + first_row_w + 26.0).min(x + w - 180.0),
+          line_occupied_right,
+          (line_occupied_right + 26.0).min(x + w - 180.0),
+          (x + w - 16.0) - (line_occupied_right + 26.0).min(x + w - 180.0),
           dx,
           dy,
           font_size,
@@ -2538,8 +2695,15 @@ fn layout_pane(
     });
   }
 
-  // Audit geometric collisions among callouts and between callouts and code text.
-  detect_pane_collisions(&input.path_prefix, code_x, &rows, &side_callouts, metrics);
+  // Audit geometric collisions among callouts, value lenses, and code text.
+  detect_pane_collisions(
+    &input.path_prefix,
+    code_x,
+    &rows,
+    &side_callouts,
+    &value_lenses,
+    metrics,
+  );
 
   // Ensure pane height covers all rows AND any vertically stacked side callouts.
   let max_side_bottom = side_callouts
@@ -2563,6 +2727,7 @@ fn layout_pane(
     rows,
     focus_groups,
     side_callouts,
+    value_lenses,
   }
 }
 
@@ -2781,6 +2946,7 @@ fn detect_pane_collisions(
   code_x: f32,
   rows: &[PaneRow],
   side_callouts: &[SideCalloutLayout],
+  value_lenses: &[ValueLensLayout],
   metrics: &mut LayoutMetrics,
 ) {
   let mut code_boxes: Vec<(String, Rect)> = Vec::new();
@@ -2803,6 +2969,9 @@ fn detect_pane_collisions(
   }
   for sc in side_callouts {
     callout_boxes.push((sc.key.clone(), sc.box_rect));
+  }
+  for (idx, vl) in value_lenses.iter().enumerate() {
+    callout_boxes.push((format!("value[{idx}]"), vl.rect));
   }
 
   // Pairwise callout-callout collision check.
@@ -3069,6 +3238,13 @@ pub fn shift_layout_y(layout: &mut CardLayout, dy: f32) {
       }
       sc.badge_y += dy;
     }
+    for vl in &mut pane.value_lenses {
+      vl.rect.y += dy;
+      vl.text_y += dy;
+      if let Some((_, ref mut cy, _)) = vl.connector {
+        *cy += dy;
+      }
+    }
   }
   if let Some(ref mut term) = layout.terminal {
     term.rect.y += dy;
@@ -3286,5 +3462,51 @@ mod tests {
     assert!(step2.metrics.anchor_errors.is_empty());
     assert_eq!(step2.panes[0].focus_groups.len(), 2);
     assert!(step2.terminal.is_some());
+  }
+
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn value_lenses_place_inline_on_short_lines_and_fold_below_long_lines_without_collision() {
+    let yaml = r#"version: "0.1"
+meta:
+  slug: "value-lens-layout"
+  title: "Value Lens Auto-Placement"
+canvas:
+  preset: "ppt-half"
+card:
+  kind: "single"
+  filename: "src/trace.rs"
+  language: "rust"
+  code: |
+    let x = 1;
+    let total_accumulated_sum = compute_running_window(left, right);
+  values:
+    - target: { match: "let x = 1;" }
+      text: "x = 1"
+      tone: "info"
+    - target: { match: "let total_accumulated_sum" }
+      text: "left = 2, right = 5 · total_accumulated_sum = 42"
+      tone: "success"
+      changed: true
+"#;
+    let mut engine = TextEngine::with_default_fonts();
+    let doc = Document::from_yaml(yaml).expect("parse value lens yaml");
+    let layout = layout_document(&doc, &mut engine, TextRenderMode::UsvgExact).expect("layout");
+    let pane = &layout.panes[0];
+
+    assert_eq!(pane.value_lenses.len(), 2);
+    assert!(
+      pane.value_lenses[0].inline,
+      "short line value lens should sit inline at line end"
+    );
+    assert!(
+      !pane.value_lenses[1].inline,
+      "long line value lens on narrow ppt-half canvas should fold cleanly below line"
+    );
+    assert!(
+      layout.metrics.annotation_collisions.is_empty(),
+      "expected 0 collisions, got: {:?}",
+      layout.metrics.annotation_collisions
+    );
   }
 }

@@ -309,6 +309,7 @@ fn extract_single_file(
     diff: Vec::new(),
     fold: Vec::new(),
     annotations: Vec::new(),
+    values: Vec::new(),
     terminal: None,
   });
 
@@ -460,6 +461,7 @@ fn extract_git_sequence(
       diff: Vec::new(),
       fold: Vec::new(),
       annotations: Vec::new(),
+      values: Vec::new(),
       terminal: None,
     });
   }

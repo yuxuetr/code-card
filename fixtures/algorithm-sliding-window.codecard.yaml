@@ -1,0 +1,130 @@
+version: "0.1"
+meta:
+  slug: "sliding-window-trace"
+  title: "滑动窗口最小子数组：单步执行追踪"
+  subtitle: "nums = [2, 3, 1, 2, 4, 3], target = 7"
+  caption: "执行追踪气泡（Live Value Lens）直观呈现指针与窗口和的逐步变化"
+  watermark: "@codecard · algorithm-trace"
+canvas:
+  preset: "ppt-16x9"
+  backdrop: "midnight"
+  padding: 36
+theme:
+  preset: "catppuccin-mocha"
+  chrome: "macos"
+  shadow: "layered"
+  line_numbers: true
+card:
+  kind: "sequence"
+  filename: "src/sliding_window.rs"
+  language: "rust"
+  line_start: 1
+  fps: 30
+  progress_badge: true
+  steps:
+    - id: "expand_1"
+      title: "Step 1 · 右指针扩张窗口直至 sum >= 7"
+      duration_ms: 2600
+      transition: "cut"
+      transition_ms: 0
+      code: |
+        pub fn min_subarray_len(target: i32, nums: &[i32]) -> usize {
+          let (mut left, mut sum, mut best) = (0, 0, usize::MAX);
+          for right in 0..nums.len() {
+            sum += nums[right];
+            while sum >= target {
+              best = best.min(right - left + 1);
+              sum -= nums[left];
+              left += 1;
+            }
+          }
+          if best == usize::MAX { 0 } else { best }
+        }
+      focus:
+        mode: "spotlight"
+        items:
+          - target: { match: "sum += nums[right];" }
+            tone: "info"
+            badge: "1"
+            label: "窗口 [2, 3, 1, 2] 首次达到目标和 8 >= 7"
+      values:
+        - target: { match: "let (mut left, mut sum, mut best)" }
+          text: "left = 0"
+          tone: "info"
+        - target: { match: "sum += nums[right];" }
+          text: "right = 3 · sum = 8"
+          tone: "accent"
+          changed: true
+    - id: "shrink_1"
+      title: "Step 2 · 记录窗口长度 4 并收缩左边界"
+      duration_ms: 2800
+      transition: "magic-move"
+      transition_ms: 650
+      focus:
+        mode: "spotlight"
+        items:
+          - target:
+              range:
+                start_match: "best = best.min(right - left + 1);"
+                end_match: "left += 1;"
+            tone: "warning"
+            badge: "2"
+            label: "弹出 nums[0]=2 后 sum=6 < 7，退出收缩循环"
+      values:
+        - target: { match: "best = best.min(right - left + 1);" }
+          text: "best = 4  ([2, 3, 1, 2])"
+          tone: "success"
+          changed: true
+        - target: { match: "sum -= nums[left];" }
+          text: "sum = 8 -> 6"
+          tone: "warning"
+          changed: true
+        - target: { match: "left += 1;" }
+          text: "left = 0 -> 1"
+          tone: "info"
+          changed: true
+    - id: "expand_2"
+      title: "Step 3 · 右指针移至 4，窗口 [3, 1, 2, 4] 和为 10"
+      duration_ms: 2800
+      transition: "magic-move"
+      transition_ms: 650
+      focus:
+        mode: "spotlight"
+        items:
+          - target: { match: "sum += nums[right];" }
+            tone: "accent"
+            badge: "3"
+            label: "纳入 nums[4]=4，触发连续收缩寻找更短窗口"
+      values:
+        - target: { match: "sum += nums[right];" }
+          text: "right = 4 · sum = 10"
+          tone: "accent"
+          changed: true
+        - target: { match: "best = best.min(right - left + 1);" }
+          text: "best = 3  ([1, 2, 4])"
+          tone: "success"
+          changed: true
+    - id: "optimal"
+      title: "Step 4 · 右指针到达末尾，收敛至最优窗口 [4, 3]"
+      duration_ms: 3200
+      transition: "magic-move"
+      transition_ms: 650
+      focus:
+        mode: "spotlight"
+        items:
+          - target: { match: "if best == usize::MAX { 0 } else { best }" }
+            tone: "success"
+            badge: "4"
+            label: "单次线性扫描 O(n)，返回最短长度 2"
+      values:
+        - target: { match: "best = best.min(right - left + 1);" }
+          text: "left = 4, right = 5 · sum = 7"
+          tone: "info"
+        - target: { match: "if best == usize::MAX { 0 } else { best }" }
+          text: "return 2  ([4, 3])"
+          tone: "success"
+          changed: true
+      terminal:
+        command: "cargo test sliding_window::min_subarray_len"
+        output: "✓ min_subarray_len(7, &[2,3,1,2,4,3]) == 2  (O(n) time, O(1) space)"
+        exit_code: 0

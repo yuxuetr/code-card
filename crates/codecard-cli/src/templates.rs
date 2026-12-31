@@ -103,6 +103,7 @@ pub fn starter_document(
           label: "Copy lightweight snapshot".to_string(),
           placement: AnnotationPlacement::Below,
         }],
+        values: Vec::new(),
         terminal: Some(TerminalDock {
           command: Some("cargo check --lib".to_string()),
           output: "✓ Compiled cleanly: Future implements Send".to_string(),
@@ -163,6 +164,7 @@ pub fn starter_document(
           diff: Vec::new(),
           fold: Vec::new(),
           annotations: Vec::new(),
+          values: Vec::new(),
         },
         right: CodePane {
           label: "After · Scoped Drop".to_string(),
@@ -193,6 +195,7 @@ pub fn starter_document(
           diff: Vec::new(),
           fold: Vec::new(),
           annotations: Vec::new(),
+          values: Vec::new(),
         },
         terminal: None,
       })),
@@ -309,6 +312,7 @@ pub fn starter_document(
             diff: Vec::new(),
             fold: Vec::new(),
             annotations: Vec::new(),
+            values: Vec::new(),
             terminal: None,
           },
           SequenceStep {
@@ -348,6 +352,7 @@ pub fn starter_document(
             }],
             fold: Vec::new(),
             annotations: Vec::new(),
+            values: Vec::new(),
             terminal: Some(TerminalDock {
               command: Some("cargo test auth::verify".to_string()),
               output: "✓ test auth::verify ... ok".to_string(),

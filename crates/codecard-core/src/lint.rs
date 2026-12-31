@@ -406,10 +406,24 @@ fn check_schema_ranges(doc: &Document, out: &mut Vec<Diagnostic>) {
     }
   };
 
+  let check_values = |values: &[crate::ir::ValueLens], path: &str, out: &mut Vec<Diagnostic>| {
+    for (idx, val) in values.iter().enumerate() {
+      if val.text.trim().is_empty() {
+        out.push(Diagnostic::error(
+          DiagnosticCode::IrSchemaError,
+          Some(format!("{path}[{idx}].text")),
+          "Value lens `text` cannot be empty",
+          Some("Provide a concise runtime value summary such as `left=2, sum=9`."),
+        ));
+      }
+    }
+  };
+
   match &doc.card {
     Card::Single(c) => {
       check_focus(c.focus.as_ref(), "card.focus", out);
       check_dup_anns(&c.annotations, "card.annotations", out);
+      check_values(&c.values, "card.values", out);
     }
     Card::Split(s) => {
       if !(0.25..=0.75).contains(&s.ratio) {
@@ -424,6 +438,8 @@ fn check_schema_ranges(doc: &Document, out: &mut Vec<Diagnostic>) {
       check_focus(s.right.focus.as_ref(), "card.right.focus", out);
       check_dup_anns(&s.left.annotations, "card.left.annotations", out);
       check_dup_anns(&s.right.annotations, "card.right.annotations", out);
+      check_values(&s.left.values, "card.left.values", out);
+      check_values(&s.right.values, "card.right.values", out);
     }
     Card::Diff(d) => {
       check_focus(d.focus.as_ref(), "card.focus", out);
@@ -480,6 +496,7 @@ fn check_schema_ranges(doc: &Document, out: &mut Vec<Diagnostic>) {
           &format!("card.steps[{idx}].annotations"),
           out,
         );
+        check_values(&step.values, &format!("card.steps[{idx}].values"), out);
       }
     }
   }
@@ -670,12 +687,19 @@ fn check_forbidden_terms(doc: &Document, out: &mut Vec<Diagnostic>) {
         scan(&format!("{prefix}[{idx}].label"), &ann.label);
       }
     };
+  let scan_values =
+    |prefix: &str, values: &[crate::ir::ValueLens], scan: &mut dyn FnMut(&str, &str)| {
+      for (idx, val) in values.iter().enumerate() {
+        scan(&format!("{prefix}[{idx}].text"), &val.text);
+      }
+    };
 
   match &doc.card {
     Card::Single(c) => {
       scan("card.code", &c.code);
       scan_focus("card.focus", c.focus.as_ref(), &mut scan);
       scan_anns("card.annotations", &c.annotations, &mut scan);
+      scan_values("card.values", &c.values, &mut scan);
       scan_terminal("card.terminal", c.terminal.as_ref(), &mut scan);
     }
     Card::Split(s) => {
@@ -685,6 +709,8 @@ fn check_forbidden_terms(doc: &Document, out: &mut Vec<Diagnostic>) {
       scan_focus("card.right.focus", s.right.focus.as_ref(), &mut scan);
       scan_anns("card.left.annotations", &s.left.annotations, &mut scan);
       scan_anns("card.right.annotations", &s.right.annotations, &mut scan);
+      scan_values("card.left.values", &s.left.values, &mut scan);
+      scan_values("card.right.values", &s.right.values, &mut scan);
       scan_terminal("card.terminal", s.terminal.as_ref(), &mut scan);
     }
     Card::Diff(d) => {
@@ -729,6 +755,11 @@ fn check_forbidden_terms(doc: &Document, out: &mut Vec<Diagnostic>) {
         scan_anns(
           &format!("card.steps[{idx}].annotations"),
           &step.annotations,
+          &mut scan,
+        );
+        scan_values(
+          &format!("card.steps[{idx}].values"),
+          &step.values,
           &mut scan,
         );
         scan_terminal(
@@ -1641,6 +1672,106 @@ card:
 
     // Green: restoring clean token clears all warnings/errors
     low_contrast.theme.tokens.remove("title_fg");
+    assert!(validate_document(&low_contrast, &mut engine).is_strict_ok());
+  }
+
+  // Gate 17 (Red -> Green): Execution-trace value lenses (`values`: anchor, forbidden, contrast, empty text)
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn gate_value_lenses_red_then_green() {
+    let base = r#"version: "0.1"
+meta:
+  slug: "value-lens-test"
+  title: "Sliding Window Step"
+  forbidden:
+    - "LEAKED_VAL"
+canvas:
+  preset: "ppt-16x9"
+card:
+  kind: "single"
+  filename: "src/window.rs"
+  language: "rust"
+  code: |
+    let mut left = 0;
+    let mut sum = 0;
+    for right in 0..nums.len() {
+      sum += nums[right];
+    }
+  values:
+    - target: { match: "let mut left = 0;" }
+      text: "left = 0"
+      tone: "info"
+    - target: { match: "sum += nums[right];" }
+      text: "right = 2, sum = 9"
+      tone: "success"
+      changed: true
+"#;
+    let mut engine = TextEngine::with_default_fonts();
+    let clean = Document::from_yaml(base).expect("parse value lens yaml");
+    assert!(
+      validate_document(&clean, &mut engine).is_strict_ok(),
+      "clean value lens card should pass strictly: {:?}",
+      validate_document(&clean, &mut engine).diagnostics
+    );
+
+    // Red 1: broken anchor -> ANCHOR_NOT_FOUND
+    let mut bad_anchor = clean.clone();
+    if let Card::Single(ref mut c) = bad_anchor.card {
+      c.values[0].target = crate::ir::Anchor::Match {
+        pattern: "does_not_exist()".to_string(),
+        occurrence: 1,
+      };
+    }
+    assert!(
+      validate_document(&bad_anchor, &mut engine)
+        .diagnostics
+        .iter()
+        .any(|d| d.code == DiagnosticCode::AnchorNotFound
+          && d.path.as_deref() == Some("card.values[0].target"))
+    );
+
+    // Red 2: empty value text -> IR_SCHEMA_ERROR
+    let mut empty_text = clean.clone();
+    if let Card::Single(ref mut c) = empty_text.card {
+      c.values[0].text = "  ".to_string();
+    }
+    assert!(
+      validate_document(&empty_text, &mut engine)
+        .diagnostics
+        .iter()
+        .any(|d| d.code == DiagnosticCode::IrSchemaError
+          && d.path.as_deref() == Some("card.values[0].text"))
+    );
+
+    // Red 3: forbidden term inside value text -> FORBIDDEN_TERM
+    let mut leaked = clean.clone();
+    if let Card::Single(ref mut c) = leaked.card {
+      c.values[1].text = "token = LEAKED_VAL".to_string();
+    }
+    assert!(
+      validate_document(&leaked, &mut engine)
+        .diagnostics
+        .iter()
+        .any(|d| d.code == DiagnosticCode::ForbiddenTerm
+          && d.path.as_deref() == Some("card.values[1].text"))
+    );
+
+    // Red 4: low-contrast tone token -> CONTRAST_BELOW_AA
+    let mut low_contrast = clean;
+    low_contrast
+      .theme
+      .tokens
+      .insert("info".to_string(), "#1f2335".to_string());
+    assert!(
+      validate_document(&low_contrast, &mut engine)
+        .diagnostics
+        .iter()
+        .any(|d| d.code == DiagnosticCode::ContrastBelowAa
+          && d.path.as_deref() == Some("theme.tokens.info"))
+    );
+
+    // Green: restoring clean tone clears all warnings/errors
+    low_contrast.theme.tokens.remove("info");
     assert!(validate_document(&low_contrast, &mut engine).is_strict_ok());
   }
 }

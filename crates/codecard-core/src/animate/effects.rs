@@ -12,7 +12,7 @@ use crate::layout::{CardLayout, FocusGroupLayout, PaneLayout, PaneRow, Rect};
 use crate::render::{
   SvgTarget, emit_backdrop_defs, emit_canvas_background, emit_chrome, emit_inline_callout,
   emit_layered_shadow, emit_progress_badge, emit_side_callout, emit_terminal, emit_text_runs,
-  escape_xml, lerp_color,
+  emit_value_lens, escape_xml, lerp_color,
 };
 use crate::text::TextRenderMode;
 use crate::theme::{Color, ResolvedTheme};
@@ -195,6 +195,12 @@ fn compute_focus_content_bounds(layout: &CardLayout) -> Rect {
     max_x = max_x.max(sc.box_rect.right() + 12.0);
     min_y = min_y.min(sc.box_rect.y - 6.0);
     max_y = max_y.max(sc.box_rect.bottom() + 6.0);
+  }
+  for vl in &pane.value_lenses {
+    min_x = min_x.min(vl.rect.x - 8.0);
+    max_x = max_x.max(vl.rect.right() + 12.0);
+    min_y = min_y.min(vl.rect.y - 4.0);
+    max_y = max_y.max(vl.rect.bottom() + 4.0);
   }
 
   if !saw_focused_code || !min_x.is_finite() || !min_y.is_finite() {
@@ -500,6 +506,95 @@ pub(crate) fn emit_animated_focus_bands(svg: &mut String, bands: &[FocusBandStat
           (r.h + 2.0).max(10.0),
           band.opacity
         );
+      }
+    }
+  }
+}
+
+/// Emits animated execution-trace value lenses (`values`) across a step transition:
+/// unchanged lenses glide smoothly, updated/inserted lenses fade in with a subtle upward
+/// settle, and `changed: true` lenses fire a pure-vector expanding pulse ring.
+pub(crate) fn emit_animated_value_lenses(
+  svg: &mut String,
+  from_pane: Option<&PaneLayout>,
+  to_pane: Option<&PaneLayout>,
+  theme: &ResolvedTheme,
+  progress: f32,
+  text_mode: TextRenderMode,
+) {
+  let p = progress.clamp(0.0, 1.0);
+  let from_lenses = from_pane.map_or(&[][..], |fp| fp.value_lenses.as_slice());
+  let to_lenses = to_pane.map_or(&[][..], |tp| tp.value_lenses.as_slice());
+  if from_lenses.is_empty() && to_lenses.is_empty() {
+    return;
+  }
+
+  let mut matched_from = vec![false; from_lenses.len()];
+  let mut matched_to = vec![false; to_lenses.len()];
+  let move_t = ease_magic_move(p);
+
+  // 1. Persisting unchanged lenses (same source line & exact text & `!to.changed`): smooth glide.
+  for (ti, tl) in to_lenses.iter().enumerate() {
+    if tl.changed {
+      continue;
+    }
+    if let Some((fi, fl)) = from_lenses.iter().enumerate().find(|(fi, fl)| {
+      !matched_from[*fi] && fl.source_line_idx == tl.source_line_idx && fl.text == tl.text
+    }) {
+      matched_from[fi] = true;
+      matched_to[ti] = true;
+      let mut morphed = tl.clone();
+      let dx = lerp(fl.rect.x, tl.rect.x, move_t) - tl.rect.x;
+      let dy = lerp(fl.rect.y, tl.rect.y, move_t) - tl.rect.y;
+      morphed.rect.x += dx;
+      morphed.rect.y += dy;
+      morphed.text_x += dx;
+      morphed.text_y += dy;
+      if let Some((ref mut x1, ref mut cy, ref mut x2)) = morphed.connector {
+        *x1 += dx;
+        *cy += dy;
+        *x2 += dx;
+      }
+      emit_value_lens(svg, &morphed, theme, 1.0, None, text_mode);
+    }
+  }
+
+  // 2. Exiting / replaced lenses from `from_pane`: fade out smoothly in [0.0, 0.38].
+  if p < 0.40 {
+    let exit_u = (p / 0.40).clamp(0.0, 1.0);
+    let op = 1.0 - ease_in_out_cubic(exit_u);
+    let dy = -3.0 * ease_in_out_cubic(exit_u);
+    if op > 0.01 {
+      let has_exiting = matched_from.iter().any(|&m| !m);
+      if has_exiting {
+        let _ = writeln!(svg, r##"    <g transform="translate(0 {dy:.2})">"##);
+        for (fi, fl) in from_lenses.iter().enumerate() {
+          if !matched_from[fi] {
+            emit_value_lens(svg, fl, theme, op, None, text_mode);
+          }
+        }
+        svg.push_str("    </g>\n");
+      }
+    }
+  }
+
+  // 3. Entering / updated lenses from `to_pane`: settle in [0.34, 0.82] + pulse ring if `changed`.
+  if p > 0.34 {
+    let enter_u = ((p - 0.34) / 0.48).clamp(0.0, 1.0);
+    let op = ease_in_out_cubic(enter_u);
+    let dy = 4.0 * (1.0 - ease_magic_move(enter_u));
+    let pulse_u = ((p - 0.38) / 0.62).clamp(0.0, 1.0);
+    if op > 0.01 {
+      let has_entering = matched_to.iter().any(|&m| !m);
+      if has_entering {
+        let _ = writeln!(svg, r##"    <g transform="translate(0 {dy:.2})">"##);
+        for (ti, tl) in to_lenses.iter().enumerate() {
+          if !matched_to[ti] {
+            let pulse = tl.changed.then_some(pulse_u);
+            emit_value_lens(svg, tl, theme, op, pulse, text_mode);
+          }
+        }
+        svg.push_str("    </g>\n");
       }
     }
   }
@@ -926,9 +1021,10 @@ pub fn render_typewriter_svg(
       );
     }
 
-    // Pop callouts in smoothly during the final 25% of the typewriter transition.
+    // Pop callouts and value lenses in smoothly during the final 25% of the typewriter transition.
     if p > 0.75 {
       let pop_p = 0.42 + ((p - 0.75) / 0.25).clamp(0.0, 1.0) * 0.58;
+      emit_animated_value_lenses(&mut svg, None, Some(pane), theme, pop_p, text_mode);
       emit_animated_callouts(&mut svg, None, Some(pane), theme, pop_p, text_mode);
     }
   }
@@ -1328,5 +1424,38 @@ card:
       assert_eq!(pix.width, 960);
       assert_eq!(pix.height, 540);
     }
+  }
+
+  #[cfg(all(feature = "bundled-fonts", feature = "export-pdf"))]
+  #[test]
+  fn algorithm_trace_golden_fixture_passes_strict_lint_and_pulses_changed_values() {
+    const FIXTURE_ALGO: &str =
+      include_str!("../../../../fixtures/algorithm-sliding-window.codecard.yaml");
+    let mut engine = TextEngine::with_default_fonts();
+    let doc = Document::from_yaml(FIXTURE_ALGO).expect("parse algorithm trace fixture");
+    let report = crate::lint::validate_document(&doc, &mut engine);
+    assert!(
+      report.is_strict_ok(),
+      "algorithm trace golden fixture must pass strict lint: {:?}",
+      report.diagnostics
+    );
+
+    let sb = build_storyboard(&doc, &mut engine, TextRenderMode::UsvgExact).expect("storyboard");
+    assert_eq!(sb.len(), 4);
+    let compiled = CompiledStoryboard::compile(sb);
+
+    // Mid-transition from step 0 -> step 1 (start=2600, trans=650 -> t=2960 is ~55% progress).
+    let mid_svg = compiled.render_svg_at(2_960, TextRenderMode::BrowserClean, SvgTarget::Web);
+    assert!(mid_svg.contains(r#"class="value-lens""#));
+    assert!(
+      mid_svg.contains(r#"class="value-lens-pulse""#),
+      "expected changed: true value lens to emit pulse ring during Magic Move transition"
+    );
+    assert!(!mid_svg.contains("<foreignObject"));
+
+    // Multi-page PDF must stay strictly 0-raster pure vector.
+    let pdf = crate::render::render_document_all_steps_pdf(&doc, &mut engine).expect("pdf");
+    assert!(pdf.starts_with(b"%PDF-"));
+    assert!(!String::from_utf8_lossy(&pdf).contains("/Subtype /Image"));
   }
 }

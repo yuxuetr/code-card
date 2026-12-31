@@ -11,7 +11,7 @@ use crate::ir::{ChromeStyle, Document, FocusMode, ShadowStyle, SplitLayout, Tone
 use crate::layout::{
   CardLayout, CodeRowLayout, CoverLayout, FocusGroupLayout, FoldRowLayout, InlineCalloutRowLayout,
   PaneLayout, PaneRow, ProgressBadgeLayout, Rect, SideCalloutLayout, TerminalLayout,
-  layout_document_step,
+  ValueLensLayout, layout_document_step,
 };
 use crate::text::{ShapedRun, TextEngine, TextRenderMode};
 use crate::theme::{Color, ResolvedBackdrop, ResolvedTheme};
@@ -831,10 +831,109 @@ fn emit_pane(
     }
   }
 
+  // Pass 3b: Execution-trace value lenses (`values` / Live Value Lens).
+  for vl in &pane.value_lenses {
+    let is_popout = pane.rows.iter().any(|r| {
+      matches!(
+        r,
+        PaneRow::Code(c)
+          if c.source_line_idx == vl.source_line_idx
+            && c.focus_group_idx.is_some_and(|gi| {
+              pane
+                .focus_groups
+                .get(gi)
+                .is_some_and(|fg| fg.mode == FocusMode::Popout)
+            })
+      )
+    });
+    if !is_popout {
+      emit_value_lens(svg, vl, theme, 1.0, None, text_mode);
+    }
+  }
+
   // Pass 4: Right-margin side callouts with orthogonal connector lines.
   for sc in &pane.side_callouts {
     emit_side_callout(svg, sc, theme, text_mode);
   }
+}
+
+/// Emits one execution-trace value capsule (`Live Value Lens`), with optional pure-vector
+/// `pulse_ring` (`0.0..=1.0`) halo animation when `changed: true`.
+pub(crate) fn emit_value_lens(
+  svg: &mut String,
+  vl: &ValueLensLayout,
+  theme: &ResolvedTheme,
+  opacity: f32,
+  pulse_ring: Option<f32>,
+  text_mode: TextRenderMode,
+) {
+  if opacity <= 0.01 {
+    return;
+  }
+  let pal = theme.tone(vl.tone);
+  let r = vl.rect;
+  let fill_op = if vl.changed {
+    (pal.fill_opacity * 1.45).clamp(0.14, 0.28)
+  } else {
+    (pal.fill_opacity * 0.95).clamp(0.09, 0.20)
+  };
+  let stroke_op = if vl.changed { 0.92 } else { 0.45 };
+  let stroke_w = if vl.changed { 1.4 } else { 1.0 };
+
+  let _ = writeln!(
+    svg,
+    r##"    <g class="value-lens" opacity="{opacity:.3}">"##
+  );
+  if let Some((x1, cy, x2)) = vl.connector {
+    let _ = writeln!(
+      svg,
+      r##"      <line x1="{x1:.1}" y1="{cy:.1}" x2="{x2:.1}" y2="{cy:.1}" stroke="{}" stroke-opacity="0.38" stroke-width="1" stroke-dasharray="2,2"/>"##,
+      pal.stroke.to_hex()
+    );
+  }
+  if let Some(u) = pulse_ring
+    && vl.changed
+  {
+    let clamped = u.clamp(0.0, 1.0);
+    let expand = 1.5 + clamped * 6.5;
+    let ring_op = ((1.0 - clamped) * 0.82).max(0.0);
+    if ring_op > 0.01 {
+      let _ = writeln!(
+        svg,
+        r##"      <rect class="value-lens-pulse" x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="{:.1}" ry="{:.1}" fill="none" stroke="{}" stroke-opacity="{ring_op:.3}" stroke-width="1.6"/>"##,
+        r.x - expand,
+        r.y - expand * 0.65,
+        r.w + expand * 2.0,
+        r.h + expand * 1.3,
+        6.0 + expand * 0.4,
+        6.0 + expand * 0.4,
+        pal.stroke.to_hex()
+      );
+    }
+  }
+  let _ = writeln!(
+    svg,
+    r##"      <rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="6" ry="6" fill="{}" fill-opacity="{fill_op:.3}" stroke="{}" stroke-opacity="{stroke_op:.2}" stroke-width="{stroke_w:.1}"/>"##,
+    r.x,
+    r.y,
+    r.w,
+    r.h,
+    pal.fill.to_hex(),
+    pal.stroke.to_hex()
+  );
+  if vl.changed {
+    let cx = r.x + 11.0;
+    let cy = r.y + r.h * 0.5;
+    let _ = writeln!(
+      svg,
+      r##"      <circle cx="{cx:.1}" cy="{cy:.1}" r="3.2" fill="{}"/>"##,
+      pal.stroke.to_hex()
+    );
+  }
+  emit_text_runs(
+    svg, &vl.runs, vl.text_x, vl.text_y, 1.0, false, text_mode, "      ",
+  );
+  svg.push_str("    </g>\n");
 }
 
 fn emit_code_row_backgrounds(
@@ -1033,6 +1132,17 @@ fn emit_popout_overlay(
         text_mode,
         SvgTarget::Raster,
       );
+    }
+  }
+  for vl in &pane.value_lenses {
+    if pane.rows.iter().any(|r| {
+      matches!(
+        r,
+        PaneRow::Code(c)
+          if c.source_line_idx == vl.source_line_idx && c.focus_group_idx == Some(fg.item_index)
+      )
+    }) {
+      emit_value_lens(svg, vl, theme, 1.0, None, text_mode);
     }
   }
   emit_focus_badge(svg, fg, theme, text_mode);

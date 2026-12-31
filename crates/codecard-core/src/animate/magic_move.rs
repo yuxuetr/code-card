@@ -19,8 +19,8 @@ use crate::theme::Color;
 
 use super::effects::{
   CameraTransform, FocusBandTrajectory, apply_camera_to_svg, build_focus_band_trajectories,
-  compute_step_camera, emit_animated_callouts, emit_animated_focus_bands, evaluate_focus_bands,
-  render_fade_svg, render_typewriter_svg,
+  compute_step_camera, emit_animated_callouts, emit_animated_focus_bands,
+  emit_animated_value_lenses, evaluate_focus_bands, render_fade_svg, render_typewriter_svg,
 };
 use super::storyboard::Storyboard;
 
@@ -816,6 +816,16 @@ pub fn render_magic_move_svg_with_effects(
     );
   }
   svg.push_str("    </g>\n");
+
+  // Animated execution-trace value lenses (`values`) with `changed: true` pulse highlight.
+  emit_animated_value_lenses(
+    &mut svg,
+    from_layout.panes.first(),
+    to_layout.panes.first(),
+    theme,
+    p,
+    text_mode,
+  );
 
   // Animated inline & side callout pop-in / fade-out.
   emit_animated_callouts(
