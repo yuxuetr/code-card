@@ -147,7 +147,18 @@ pub struct CoverLayout {
   pub tags: Vec<CoverTagLayout>,
 }
 
-/// Window chrome bar layout (macOS traffic lights / minimal / terminal / none).
+/// One IDE file tab inside a multi-file `ChromeStyle::Tabs` (or multi-filename sequence) bar.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChromeTabLayout {
+  pub label: String,
+  pub active: bool,
+  pub rect: Rect,
+  pub text_x: f32,
+  pub text_y: f32,
+  pub runs: Vec<ShapedRun>,
+}
+
+/// Window chrome bar layout (macOS traffic lights / tabs / minimal / terminal / none).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChromeLayout {
   pub style: ChromeStyle,
@@ -156,6 +167,7 @@ pub struct ChromeLayout {
   pub filename_runs: Vec<ShapedRun>,
   pub filename_x: f32,
   pub filename_y: f32,
+  pub tabs: Vec<ChromeTabLayout>,
   pub language_badge: Option<String>,
   pub language_runs: Vec<ShapedRun>,
   pub language_rect: Option<Rect>,
@@ -709,11 +721,31 @@ fn build_layout_pass(
 
   let card_top = cursor_y;
 
+  // Collect IDE tabs when `chrome: "tabs"` OR automatically for multi-file `sequence` cards.
+  let sequence_tab_names: Vec<String> = match &doc.card {
+    Card::Sequence(seq) => {
+      let unique = seq.unique_filenames();
+      if doc.theme.chrome == ChromeStyle::Tabs || unique.len() >= 2 {
+        unique
+      } else {
+        Vec::new()
+      }
+    }
+    _ if doc.theme.chrome == ChromeStyle::Tabs => chrome_filename
+      .as_deref()
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+      .map(|s| vec![s.to_string()])
+      .unwrap_or_default(),
+    _ => Vec::new(),
+  };
+
   // 2. Card window chrome bar.
   let chrome = build_chrome_layout(
     doc.theme.chrome,
     chrome_filename.as_deref(),
     chrome_lang.as_deref(),
+    &sequence_tab_names,
     theme,
     card_x,
     card_top,
@@ -1081,7 +1113,8 @@ fn extract_card_inputs<'a>(
       let step = &seq.steps[step_index];
       let code = seq.resolved_code(step_index).unwrap_or("");
       let filename = seq.resolved_filename(step_index).map(String::from);
-      let lines = highlight_code(code, &seq.language, theme, tab_size);
+      let language = seq.resolved_language(step_index);
+      let lines = highlight_code(code, language, theme, tab_size);
       Ok((
         vec![PaneInput {
           path_prefix: format!("card.steps[{step_index}]"),
@@ -1101,7 +1134,7 @@ fn extract_card_inputs<'a>(
         None,
         1.0,
         filename,
-        Some(seq.language.clone()),
+        Some(language.to_string()),
         step.terminal.as_ref(),
         step.title.clone(),
       ))
@@ -1578,6 +1611,7 @@ fn build_cover_card_layout(
     filename_runs: Vec::new(),
     filename_x: card_x,
     filename_y: card_top,
+    tabs: Vec::new(),
     language_badge: None,
     language_runs: Vec::new(),
     language_rect: None,
@@ -1811,6 +1845,7 @@ fn build_chrome_layout(
   style: ChromeStyle,
   filename: Option<&str>,
   language: Option<&str>,
+  tab_names: &[String],
   theme: &ResolvedTheme,
   x: f32,
   y: f32,
@@ -1819,6 +1854,7 @@ fn build_chrome_layout(
   mode: TextRenderMode,
 ) -> ChromeLayout {
   let height = match style {
+    ChromeStyle::Tabs => 42.0,
     ChromeStyle::Macos | ChromeStyle::Terminal => 40.0,
     ChromeStyle::Minimal => 32.0,
     ChromeStyle::None => 0.0,
@@ -1832,40 +1868,13 @@ fn build_chrome_layout(
       filename_runs: Vec::new(),
       filename_x: x,
       filename_y: y,
+      tabs: Vec::new(),
       language_badge: None,
       language_runs: Vec::new(),
       language_rect: None,
       language_y: y,
     };
   }
-
-  let font_sz = 13.0f32;
-  let baseline_y = y + height * 0.5 + font_sz * 0.34;
-
-  let (filename_runs, filename_x) = if let Some(name) = filename.filter(|s| !s.is_empty()) {
-    let span = StyledSpan {
-      text: name.to_string(),
-      color: theme.title_fg,
-      bg: None,
-      style: FontStyle {
-        bold: true,
-        italic: false,
-        underline: false,
-      },
-      byte_start: 0,
-      byte_end: name.len(),
-    };
-    let shaped = text_engine.shape_spans(&[span], FontRole::Ui, font_sz, None, true, mode);
-    let fx = match style {
-      ChromeStyle::Macos => x + (w - shaped.width) * 0.5,
-      ChromeStyle::Terminal => x + 38.0,
-      ChromeStyle::Minimal => x + 16.0,
-      ChromeStyle::None => x,
-    };
-    (shaped.runs, fx.max(x + 78.0))
-  } else {
-    (Vec::new(), x + 16.0)
-  };
 
   let (language_runs, language_rect) = if let Some(lang) = language.filter(|s| !s.is_empty()) {
     let badge_sz = 11.5f32;
@@ -1891,6 +1900,122 @@ fn build_chrome_layout(
     (Vec::new(), None)
   };
 
+  // Multi-file IDE tab bar (when `ChromeStyle::Tabs` or multi-filename `sequence` on macos/minimal).
+  let allow_tabs = matches!(
+    style,
+    ChromeStyle::Tabs | ChromeStyle::Macos | ChromeStyle::Minimal
+  ) && !tab_names.is_empty();
+  let mut tabs = Vec::new();
+  if allow_tabs {
+    let tab_font_sz = 12.2f32;
+    let tabs_start_x = match style {
+      ChromeStyle::Minimal => x + 12.0,
+      _ => x + 76.0,
+    };
+    let tabs_end_x = language_rect.map_or(x + w - 14.0, |lr| lr.x - 10.0);
+    let avail_tabs_w = (tabs_end_x - tabs_start_x).max(80.0);
+    let tab_gap = 4.0f32;
+    let tab_pad_x = 12.0f32;
+
+    // Use full tab names if they fit; otherwise cleanly fall back to path basenames.
+    let full_total_w: f32 = tab_names
+      .iter()
+      .map(|name| {
+        text_engine.measure_text(
+          name,
+          FontRole::Ui,
+          tab_font_sz,
+          FontStyle {
+            bold: true,
+            italic: false,
+            underline: false,
+          },
+          None,
+        ) + tab_pad_x * 2.0
+      })
+      .sum::<f32>()
+      + tab_gap * (tab_names.len().saturating_sub(1) as f32);
+    let use_basenames = full_total_w > avail_tabs_w;
+
+    let tab_y = y + if height >= 40.0 { 7.0 } else { 4.0 };
+    let tab_h = (y + height - tab_y).max(24.0);
+    let mut cursor_x = tabs_start_x;
+
+    for raw_name in tab_names {
+      let active = filename.is_some_and(|f| f.trim() == raw_name.as_str());
+      let display_label = if use_basenames {
+        raw_name
+          .rsplit(['/', '\\'])
+          .next()
+          .filter(|s| !s.is_empty())
+          .unwrap_or(raw_name.as_str())
+      } else {
+        raw_name.as_str()
+      };
+      let span = StyledSpan {
+        text: display_label.to_string(),
+        color: if active {
+          theme.title_fg
+        } else {
+          theme.subtitle_fg
+        },
+        bg: None,
+        style: FontStyle {
+          bold: active,
+          italic: false,
+          underline: false,
+        },
+        byte_start: 0,
+        byte_end: display_label.len(),
+      };
+      let shaped = text_engine.shape_spans(&[span], FontRole::Ui, tab_font_sz, None, true, mode);
+      let tab_w = (shaped.width + tab_pad_x * 2.0).max(52.0);
+      if cursor_x + tab_w > tabs_end_x + 0.5 && !tabs.is_empty() {
+        break;
+      }
+      let clamped_w = tab_w.min((tabs_end_x - cursor_x).max(44.0));
+      tabs.push(ChromeTabLayout {
+        label: display_label.to_string(),
+        active,
+        rect: Rect::new(cursor_x, tab_y, clamped_w, tab_h),
+        text_x: cursor_x + tab_pad_x,
+        text_y: tab_y + tab_h * 0.5 + tab_font_sz * 0.34,
+        runs: shaped.runs,
+      });
+      cursor_x += clamped_w + tab_gap;
+    }
+  }
+
+  let font_sz = 13.0f32;
+  let baseline_y = y + height * 0.5 + font_sz * 0.34;
+
+  let (filename_runs, filename_x) = if tabs.is_empty()
+    && let Some(name) = filename.filter(|s| !s.is_empty())
+  {
+    let span = StyledSpan {
+      text: name.to_string(),
+      color: theme.title_fg,
+      bg: None,
+      style: FontStyle {
+        bold: true,
+        italic: false,
+        underline: false,
+      },
+      byte_start: 0,
+      byte_end: name.len(),
+    };
+    let shaped = text_engine.shape_spans(&[span], FontRole::Ui, font_sz, None, true, mode);
+    let fx = match style {
+      ChromeStyle::Macos | ChromeStyle::Tabs => x + (w - shaped.width) * 0.5,
+      ChromeStyle::Terminal => x + 38.0,
+      ChromeStyle::Minimal => x + 16.0,
+      ChromeStyle::None => x,
+    };
+    (shaped.runs, fx.max(x + 78.0))
+  } else {
+    (Vec::new(), x + 16.0)
+  };
+
   ChromeLayout {
     style,
     rect,
@@ -1898,6 +2023,7 @@ fn build_chrome_layout(
     filename_runs,
     filename_x,
     filename_y: baseline_y,
+    tabs,
     language_badge: language.map(String::from),
     language_runs,
     language_rect,
@@ -3191,6 +3317,10 @@ pub fn shift_layout_y(layout: &mut CardLayout, dy: f32) {
   layout.card_rect.y += dy;
   layout.chrome.rect.y += dy;
   layout.chrome.filename_y += dy;
+  for tab in &mut layout.chrome.tabs {
+    tab.rect.y += dy;
+    tab.text_y += dy;
+  }
   layout.chrome.language_y += dy;
   if let Some(ref mut lr) = layout.chrome.language_rect {
     lr.y += dy;

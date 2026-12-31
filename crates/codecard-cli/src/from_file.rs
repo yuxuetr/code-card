@@ -457,6 +457,7 @@ fn extract_git_sequence(
       cover: None,
       code: Some(sliced),
       filename: None,
+      language: None,
       focus,
       diff: Vec::new(),
       fold: Vec::new(),

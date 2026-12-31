@@ -8,11 +8,11 @@
 use std::fmt::Write as _;
 
 use crate::highlight::FontStyle;
-use crate::ir::{ShadowStyle, TransitionKind};
+use crate::ir::{ChromeStyle, ShadowStyle, Tone, TransitionKind};
 use crate::layout::{CardLayout, CodeRowLayout, PaneLayout, PaneRow, Rect};
 use crate::render::{
-  SvgTarget, emit_backdrop_defs, emit_canvas_background, emit_chrome, emit_layered_shadow,
-  emit_progress_badge, emit_terminal, emit_text_runs, escape_xml, lerp_color,
+  SvgTarget, emit_backdrop_defs, emit_canvas_background, emit_chrome, emit_chrome_tabs,
+  emit_layered_shadow, emit_progress_badge, emit_terminal, emit_text_runs, escape_xml, lerp_color,
 };
 use crate::text::{ShapedRun, TextRenderMode};
 use crate::theme::Color;
@@ -711,11 +711,13 @@ pub fn render_magic_move_svg_with_effects(
   svg.push_str("  <g clip-path=\"url(#card-clip)\">\n");
   let gutter_font_raw = to_layout.gutter_font_family(text_mode);
   let gutter_font = escape_xml(gutter_font_raw);
-  emit_chrome(
+  emit_transition_chrome(
     &mut svg,
+    &from_layout.chrome,
     &to_layout.chrome,
     theme,
     gutter_font_raw,
+    eval.eased_move,
     text_mode,
   );
 
@@ -1454,6 +1456,102 @@ fn lcs_match_tokens(from: &[TokenPose], to: &[TokenPose]) -> Vec<(usize, usize)>
     }
   }
   pairs
+}
+
+fn emit_transition_chrome(
+  svg: &mut String,
+  from_chrome: &crate::layout::ChromeLayout,
+  to_chrome: &crate::layout::ChromeLayout,
+  theme: &crate::theme::ResolvedTheme,
+  code_font: &str,
+  move_t: f32,
+  text_mode: TextRenderMode,
+) {
+  let from_active = from_chrome.tabs.iter().find(|t| t.active);
+  let to_active = to_chrome.tabs.iter().find(|t| t.active);
+  let Some((fa, ta)) = from_active.zip(to_active) else {
+    emit_chrome(svg, to_chrome, theme, code_font, text_mode);
+    return;
+  };
+  if (fa.rect.x - ta.rect.x).abs() < 0.5 && (fa.rect.w - ta.rect.w).abs() < 0.5 {
+    emit_chrome(svg, to_chrome, theme, code_font, text_mode);
+    return;
+  }
+
+  let r = to_chrome.rect;
+  if to_chrome.style == ChromeStyle::None || r.h <= 0.0 {
+    return;
+  }
+  let _ = writeln!(
+    svg,
+    r##"    <rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" fill="{}"/>"##,
+    r.x,
+    r.y,
+    r.w,
+    r.h,
+    theme.chrome_bg.to_hex()
+  );
+  let _ = writeln!(
+    svg,
+    r##"    <line x1="{:.1}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="{}" stroke-width="1"/>"##,
+    r.x,
+    r.bottom(),
+    r.right(),
+    r.bottom(),
+    theme.border.to_hex()
+  );
+  if matches!(to_chrome.style, ChromeStyle::Macos | ChromeStyle::Tabs) {
+    let cy = r.y + r.h * 0.5;
+    for (cx, fill) in [
+      (r.x + 20.0, "#ff5f56"),
+      (r.x + 38.0, "#ffbd2e"),
+      (r.x + 56.0, "#27c93f"),
+    ] {
+      let _ = writeln!(
+        svg,
+        r##"    <circle cx="{cx:.1}" cy="{cy:.1}" r="5.5" fill="{fill}"/>"##
+      );
+    }
+  } else if to_chrome.style == ChromeStyle::Terminal {
+    let cy = r.y + r.h * 0.5 + 4.5;
+    let _ = writeln!(
+      svg,
+      r##"    <text x="{:.1}" y="{cy:.1}" font-family="{}" font-size="13" font-weight="700" fill="{}">&gt;_</text>"##,
+      r.x + 14.0,
+      escape_xml(code_font),
+      theme.tone(Tone::Success).stroke.to_hex()
+    );
+  }
+
+  let sliding = lerp_rect(fa.rect, ta.rect, move_t);
+  emit_chrome_tabs(svg, &to_chrome.tabs, theme, Some(sliding), text_mode);
+
+  if let Some(lr) = to_chrome.language_rect {
+    let pill_fill = if theme.is_light {
+      theme.fold_bg.to_hex()
+    } else {
+      theme.card_bg.to_hex()
+    };
+    let _ = writeln!(
+      svg,
+      r##"    <rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="5" fill="{pill_fill}" stroke="{}" stroke-width="0.9"/>"##,
+      lr.x,
+      lr.y,
+      lr.w,
+      lr.h,
+      theme.border.to_hex()
+    );
+    emit_text_runs(
+      svg,
+      &to_chrome.language_runs,
+      lr.x + 8.0,
+      to_chrome.language_y,
+      1.0,
+      true,
+      text_mode,
+      "    ",
+    );
+  }
 }
 
 fn emit_crossfaded_progress_badge(

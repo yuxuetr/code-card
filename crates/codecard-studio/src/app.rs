@@ -3651,8 +3651,9 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
   }
 }
 
-const CHROME_STYLE_OPTIONS: [(&str, &str, ChromeStyle); 4] = [
+const CHROME_STYLE_OPTIONS: [(&str, &str, ChromeStyle); 5] = [
   ("macos", "macOS Dots", ChromeStyle::Macos),
+  ("tabs", "IDE File Tabs", ChromeStyle::Tabs),
   ("minimal", "Minimal Bar", ChromeStyle::Minimal),
   ("terminal", "Terminal >_", ChromeStyle::Terminal),
   ("none", "Frameless", ChromeStyle::None),

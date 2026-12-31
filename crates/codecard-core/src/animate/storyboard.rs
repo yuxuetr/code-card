@@ -35,6 +35,7 @@ pub struct StoryboardStep {
   pub id: String,
   pub title: Option<String>,
   pub filename: Option<String>,
+  pub language: String,
   pub code: String,
   pub transition: TransitionKind,
   pub transition_ms: u32,
@@ -201,16 +202,21 @@ pub fn build_storyboard(
         text_engine,
         mode,
       )?;
-      let (filename, code) = match &doc.card {
-        Card::Single(c) => (c.filename.clone(), c.code.clone()),
+      let (filename, language, code) = match &doc.card {
+        Card::Single(c) => (c.filename.clone(), c.language.clone(), c.code.clone()),
         Card::Diff(d) => (
           d.filename.clone(),
+          d.language.clone(),
           d.after
             .clone()
             .or_else(|| d.patch.clone())
             .unwrap_or_default(),
         ),
-        Card::Split(s) => (s.left.filename.clone(), s.left.code.clone()),
+        Card::Split(s) => (
+          s.left.filename.clone(),
+          s.left.language.clone(),
+          s.left.code.clone(),
+        ),
         Card::Sequence(_) => unreachable!("handled above"),
       };
       let width = layout.canvas_width;
@@ -230,6 +236,7 @@ pub fn build_storyboard(
           id: doc.meta.slug.clone(),
           title: None,
           filename,
+          language,
           code,
           transition: TransitionKind::Cut,
           transition_ms: 0,
@@ -386,6 +393,7 @@ fn build_sequence_storyboard(
       id: step.id.clone(),
       title: step.title.clone(),
       filename: seq.resolved_filename(idx).map(String::from),
+      language: seq.resolved_language(idx).to_string(),
       code: seq.resolved_code(idx).unwrap_or("").to_string(),
       transition: step.transition,
       transition_ms: effective_transition_ms,
@@ -784,5 +792,148 @@ card:
     );
     assert!(mid_code_to_code.contains("id=\"magic-move-tokens\""));
     assert!(mid_code_to_code.contains("id=\"progress-badge\""));
+  }
+
+  #[cfg(all(
+    feature = "bundled-fonts",
+    feature = "export-raster",
+    feature = "export-pdf",
+    feature = "export-pptx"
+  ))]
+  #[test]
+  fn multi_tab_cross_file_sequence_inherits_language_glides_active_tab_and_exports_cleanly() {
+    let yaml = r#"version: "0.1"
+meta:
+  slug: "fullstack-flow"
+  title: "端到端全栈数据流：Rust API → TypeScript Client → Terminal"
+canvas:
+  preset: "ppt-16x9"
+  backdrop: "ocean"
+  padding: 36
+theme:
+  preset: "tokyo-night"
+  chrome: "tabs"
+  shadow: "layered"
+card:
+  kind: "sequence"
+  language: "rust"
+  progress_badge: true
+  steps:
+    - id: "schema"
+      title: "1. 定义强类型契约 (schema.rs)"
+      filename: "schema.rs"
+      duration_ms: 2400
+      transition: "cut"
+      transition_ms: 0
+      code: |
+        #[derive(Serialize)]
+        pub struct HealthResp {
+          pub status: &'static str,
+          pub uptime_ms: u64,
+        }
+      focus:
+        items:
+          - target: { match: "pub struct HealthResp" }
+            tone: "accent"
+    - id: "handler"
+      title: "2. 路由处理器继承 rust 语言 (handler.rs)"
+      filename: "handler.rs"
+      duration_ms: 2600
+      transition: "magic-move"
+      transition_ms: 600
+      code: |
+        pub async fn health(state: State<App>) -> Json<HealthResp> {
+          Json(HealthResp {
+            status: "ok",
+            uptime_ms: state.started.elapsed().as_millis() as u64,
+          })
+        }
+      focus:
+        items:
+          - target: { match: "status: \"ok\"," }
+            tone: "success"
+    - id: "client"
+      title: "3. 前端覆盖语言为 typescript (client.ts)"
+      filename: "client.ts"
+      language: "typescript"
+      duration_ms: 2600
+      transition: "magic-move"
+      transition_ms: 600
+      code: |
+        export async function checkHealth(): Promise<HealthResp> {
+          const res = await fetch("/api/health");
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.json();
+        }
+      focus:
+        items:
+          - target: { match: "await fetch(\"/api/health\")" }
+            tone: "info"
+    - id: "verify"
+      title: "4. 终端覆盖语言为 bash 实测响应 (terminal)"
+      filename: "terminal"
+      language: "bash"
+      duration_ms: 2600
+      transition: "magic-move"
+      transition_ms: 600
+      code: |
+        $ curl -sS http://localhost:8080/api/health | jq
+        {
+          "status": "ok",
+          "uptime_ms": 4821
+        }
+"#;
+
+    let mut engine = TextEngine::with_default_fonts();
+    let doc = Document::from_yaml(yaml).expect("parse multi-tab flow");
+    let report = crate::lint::validate_document(&doc, &mut engine);
+    assert!(
+      report.is_strict_ok(),
+      "multi-tab sequence must pass strict lint: {:?}",
+      report.diagnostics
+    );
+
+    let sb = build_storyboard(&doc, &mut engine, TextRenderMode::UsvgExact).expect("storyboard");
+    assert_eq!(sb.len(), 4);
+    assert_eq!(sb.steps[0].language, "rust");
+    assert_eq!(sb.steps[1].language, "rust");
+    assert_eq!(sb.steps[2].language, "typescript");
+    assert_eq!(sb.steps[3].language, "bash");
+
+    // Every step shows all 4 tabs and highlights its own active filename.
+    for (idx, expected_name) in ["schema.rs", "handler.rs", "client.ts", "terminal"]
+      .iter()
+      .enumerate()
+    {
+      let tabs = &sb.steps[idx].layout.chrome.tabs;
+      assert_eq!(tabs.len(), 4, "step {idx} should render all 4 file tabs");
+      let active: Vec<&str> = tabs
+        .iter()
+        .filter(|t| t.active)
+        .map(|t| t.label.as_str())
+        .collect();
+      assert_eq!(active, vec![*expected_name]);
+      // Locked top edge and card width across all files.
+      assert!((sb.steps[idx].layout.card_rect.y - sb.steps[0].layout.card_rect.y).abs() < 0.01);
+      assert!((sb.steps[idx].layout.card_rect.w - sb.steps[0].layout.card_rect.w).abs() < 0.01);
+    }
+
+    // Mid-transition from handler.rs -> client.ts glides the active tab cleanly.
+    let compiled = crate::animate::CompiledStoryboard::compile(sb);
+    let mid_svg = compiled.render_svg_at(
+      2_400 + 2_600 + 300,
+      TextRenderMode::BrowserClean,
+      SvgTarget::Web,
+    );
+    assert!(mid_svg.contains("id=\"chrome-tabs\""));
+    assert!(mid_svg.contains("class=\"chrome-tab-active\""));
+    assert!(!mid_svg.contains("<foreignObject"));
+
+    // Multi-page PDF stays 0-raster pure vector; PPTX exports cleanly.
+    let pdf = crate::render::render_document_all_steps_pdf(&doc, &mut engine).expect("pdf");
+    assert!(pdf.starts_with(b"%PDF-"));
+    assert!(!String::from_utf8_lossy(&pdf).contains("/Subtype /Image"));
+    let pptx = crate::export::pptx::export_document_pptx(&doc, &mut engine, 1.5).expect("pptx");
+    assert!(pptx.starts_with(b"PK\x03\x04"));
   }
 }

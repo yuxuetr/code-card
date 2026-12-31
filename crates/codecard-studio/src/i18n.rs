@@ -172,10 +172,12 @@ impl UiLocale {
   pub const fn chrome_style_label(self, style: ChromeStyle) -> &'static str {
     match (self, style) {
       (Self::En, ChromeStyle::Macos) => "macOS Dots",
+      (Self::En, ChromeStyle::Tabs) => "IDE File Tabs",
       (Self::En, ChromeStyle::Minimal) => "Minimal Bar",
       (Self::En, ChromeStyle::Terminal) => "Terminal >_",
       (Self::En, ChromeStyle::None) => "Frameless",
       (Self::Zh, ChromeStyle::Macos) => "macOS 红黄绿点",
+      (Self::Zh, ChromeStyle::Tabs) => "IDE 多文件标签页",
       (Self::Zh, ChromeStyle::Minimal) => "极简顶栏",
       (Self::Zh, ChromeStyle::Terminal) => "终端风格 >_",
       (Self::Zh, ChromeStyle::None) => "无边框",

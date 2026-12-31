@@ -525,7 +525,14 @@ fn check_languages(doc: &Document, out: &mut Vec<Diagnostic>) {
       check_one(&s.right.language, "card.right.language", out);
     }
     Card::Diff(d) => check_one(&d.language, "card.language", out),
-    Card::Sequence(seq) => check_one(&seq.language, "card.language", out),
+    Card::Sequence(seq) => {
+      check_one(&seq.language, "card.language", out);
+      for (idx, step) in seq.steps.iter().enumerate() {
+        if let Some(lang) = step.language.as_deref() {
+          check_one(lang, &format!("card.steps[{idx}].language"), out);
+        }
+      }
+    }
   }
 }
 
@@ -1773,5 +1780,59 @@ card:
     // Green: restoring clean tone clears all warnings/errors
     low_contrast.theme.tokens.remove("info");
     assert!(validate_document(&low_contrast, &mut engine).is_strict_ok());
+  }
+
+  // Gate 18 (Red -> Green): Per-step language override validation in multi-file sequences
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn gate_sequence_step_language_red_then_green() {
+    let base = r#"version: "0.1"
+meta:
+  slug: "multi-tab-lang"
+  title: "Cross-File Fullstack Flow"
+canvas:
+  preset: "ppt-16x9"
+theme:
+  chrome: "tabs"
+card:
+  kind: "sequence"
+  language: "rust"
+  steps:
+    - id: "backend"
+      filename: "handler.rs"
+      code: |
+        pub async fn health() -> &'static str { "ok" }
+    - id: "frontend"
+      filename: "client.ts"
+      language: "typescript"
+      code: |
+        export const ok = await fetch("/health").then((r) => r.text());
+"#;
+    let mut engine = TextEngine::with_default_fonts();
+    let clean = Document::from_yaml(base).expect("parse multi-tab doc");
+    assert!(
+      validate_document(&clean, &mut engine).is_strict_ok(),
+      "valid multi-file sequence should pass strictly: {:?}",
+      validate_document(&clean, &mut engine).diagnostics
+    );
+
+    let mut bad_lang = clean;
+    if let Card::Sequence(ref mut seq) = bad_lang.card {
+      seq.steps[1].language = Some("typescrpt".to_string());
+    }
+    let r_red = validate_document(&bad_lang, &mut engine);
+    assert!(
+      r_red.diagnostics.iter().any(|d| {
+        d.code == DiagnosticCode::UnsupportedLanguage
+          && d.path.as_deref() == Some("card.steps[1].language")
+      }),
+      "expected UNSUPPORTED_LANGUAGE on step 1, got: {:?}",
+      r_red.diagnostics
+    );
+
+    if let Card::Sequence(ref mut seq) = bad_lang.card {
+      seq.steps[1].language = Some("typescript".to_string());
+    }
+    assert!(validate_document(&bad_lang, &mut engine).is_strict_ok());
   }
 }

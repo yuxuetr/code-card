@@ -674,7 +674,7 @@ pub(crate) fn emit_chrome(
   );
 
   match chrome.style {
-    ChromeStyle::Macos => {
+    ChromeStyle::Macos | ChromeStyle::Tabs => {
       let cy = r.y + r.h * 0.5;
       let dots = [
         (r.x + 20.0, "#ff5f56"),
@@ -701,7 +701,9 @@ pub(crate) fn emit_chrome(
     ChromeStyle::Minimal | ChromeStyle::None => {}
   }
 
-  if !chrome.filename_runs.is_empty() {
+  if !chrome.tabs.is_empty() {
+    emit_chrome_tabs(svg, &chrome.tabs, theme, None, text_mode);
+  } else if !chrome.filename_runs.is_empty() {
     emit_text_runs(
       svg,
       &chrome.filename_runs,
@@ -740,6 +742,79 @@ pub(crate) fn emit_chrome(
       "    ",
     );
   }
+}
+
+/// Emits multi-file IDE tabs inside the chrome bar. When `sliding_active` is `Some(rect)`,
+/// draws the active tab surface & accent bar at that interpolated rect (for Magic Move tab glides).
+pub(crate) fn emit_chrome_tabs(
+  svg: &mut String,
+  tabs: &[crate::layout::ChromeTabLayout],
+  theme: &ResolvedTheme,
+  sliding_active: Option<Rect>,
+  text_mode: TextRenderMode,
+) {
+  let active_bg = theme.card_bg.to_hex();
+  let accent = theme.tone(Tone::Accent).stroke.to_hex();
+  let border = theme.border.to_hex();
+
+  svg.push_str("    <g id=\"chrome-tabs\">\n");
+  if let Some(tr) = sliding_active {
+    let _ = writeln!(
+      svg,
+      r##"      <rect class="chrome-tab-active" x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="6" ry="6" fill="{active_bg}" stroke="{border}" stroke-width="0.9"/>"##,
+      tr.x, tr.y, tr.w, tr.h
+    );
+    let _ = writeln!(
+      svg,
+      r##"      <line x1="{:.1}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="{active_bg}" stroke-width="2.0"/>"##,
+      tr.x + 1.0,
+      tr.bottom(),
+      tr.right() - 1.0,
+      tr.bottom()
+    );
+    let _ = writeln!(
+      svg,
+      r##"      <rect x="{:.1}" y="{:.1}" width="{:.1}" height="2.5" rx="1.2" fill="{accent}"/>"##,
+      tr.x + 4.0,
+      tr.y + 0.5,
+      (tr.w - 8.0).max(8.0)
+    );
+  }
+
+  for tab in tabs {
+    let tr = tab.rect;
+    if sliding_active.is_none() && tab.active {
+      let _ = writeln!(
+        svg,
+        r##"      <rect class="chrome-tab-active" x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="6" ry="6" fill="{active_bg}" stroke="{border}" stroke-width="0.9"/>"##,
+        tr.x, tr.y, tr.w, tr.h
+      );
+      let _ = writeln!(
+        svg,
+        r##"      <line x1="{:.1}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="{active_bg}" stroke-width="2.0"/>"##,
+        tr.x + 1.0,
+        tr.bottom(),
+        tr.right() - 1.0,
+        tr.bottom()
+      );
+      let _ = writeln!(
+        svg,
+        r##"      <rect x="{:.1}" y="{:.1}" width="{:.1}" height="2.5" rx="1.2" fill="{accent}"/>"##,
+        tr.x + 4.0,
+        tr.y + 0.5,
+        (tr.w - 8.0).max(8.0)
+      );
+    }
+    let op = if tab.active || sliding_active.is_some() {
+      1.0
+    } else {
+      0.82
+    };
+    emit_text_runs(
+      svg, &tab.runs, tab.text_x, tab.text_y, op, true, text_mode, "      ",
+    );
+  }
+  svg.push_str("    </g>\n");
 }
 
 fn emit_pane(

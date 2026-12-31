@@ -2411,6 +2411,7 @@ impl StudioWorkspace {
             cover: None,
             code: None,
             filename: None,
+            language: None,
             focus: None,
             diff: Vec::new(),
             fold: Vec::new(),
@@ -3430,6 +3431,7 @@ fn build_new_starter_document(
               "pub fn parse_port(raw: &str) -> u16 {\n  raw.parse().unwrap_or(8080)\n}\n".to_owned(),
             ),
             filename: None,
+            language: None,
             focus: None,
             diff: Vec::new(),
             fold: Vec::new(),
@@ -3451,6 +3453,7 @@ fn build_new_starter_document(
                 .to_owned(),
             ),
             filename: None,
+            language: None,
             focus: Some(FocusSpec {
               mode: FocusMode::Spotlight,
               dim_opacity: None,

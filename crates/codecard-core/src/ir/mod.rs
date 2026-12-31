@@ -705,6 +705,7 @@ impl std::str::FromStr for ThemePreset {
 pub enum ChromeStyle {
   #[default]
   Macos,
+  Tabs,
   Minimal,
   Terminal,
   None,
@@ -1227,6 +1228,9 @@ pub struct SequenceStep {
   pub code: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub filename: Option<String>,
+  /// Optional per-step syntax language override (inherited by subsequent steps).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub language: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub focus: Option<FocusSpec>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1288,6 +1292,47 @@ impl SequenceCard {
       }
     }
     self.filename.as_deref()
+  }
+
+  /// Resolves the effective syntax language for `step_index`, inheriting from the nearest
+  /// preceding step when `step.language` is `None` and falling back to `self.language`.
+  #[must_use]
+  pub fn resolved_language(&self, step_index: usize) -> &str {
+    if step_index < self.steps.len() {
+      for idx in (0..=step_index).rev() {
+        if let Some(lang) = self.steps[idx]
+          .language
+          .as_deref()
+          .map(str::trim)
+          .filter(|s| !s.is_empty())
+        {
+          return lang;
+        }
+      }
+    }
+    self.language.as_str()
+  }
+
+  /// Collects all unique non-empty filenames across non-cover steps in first-seen order
+  /// (used to render multi-file IDE tab bars automatically or under `chrome: "tabs"`).
+  #[must_use]
+  pub fn unique_filenames(&self) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for idx in 0..self.steps.len() {
+      if self.steps[idx].cover.is_some() {
+        continue;
+      }
+      if let Some(name) = self
+        .resolved_filename(idx)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        && seen.insert(name.to_string())
+      {
+        out.push(name.to_string());
+      }
+    }
+    out
   }
 }
 
@@ -1678,6 +1723,7 @@ card:
     assert!(schema_json.contains("progress_badge"));
     assert!(schema_json.contains("CoverSpec"));
     assert!(schema_json.contains("ValueLens"));
+    assert!(schema_json.contains("\"tabs\""));
     assert!(schema_json.contains("a4-print"));
     for &preset in ThemePreset::ALL {
       assert!(

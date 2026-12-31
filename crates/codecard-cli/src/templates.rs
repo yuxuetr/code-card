@@ -295,6 +295,7 @@ pub fn starter_document(
             cover: None,
             code: Some("pub fn verify(sig: &[u8], expected: &[u8]) -> bool {\n  sig == expected\n}\n".to_string()),
             filename: None,
+            language: None,
             focus: Some(FocusSpec {
               mode: FocusMode::Spotlight,
               dim_opacity: None,
@@ -329,6 +330,7 @@ pub fn starter_document(
             cover: None,
             code: Some("use subtle::ConstantTimeEq;\n\npub fn verify(sig: &[u8], expected: &[u8]) -> bool {\n  bool::from(sig.ct_eq(expected))\n}\n".to_string()),
             filename: None,
+            language: None,
             focus: Some(FocusSpec {
               mode: FocusMode::Popout,
               dim_opacity: None,
