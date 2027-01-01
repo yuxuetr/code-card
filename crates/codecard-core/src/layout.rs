@@ -3107,8 +3107,9 @@ fn estimate_pane_code_width_needed(
     .fold(0.0f32, f32::max);
   let gutter_est = if doc.theme.line_numbers { 64.0 } else { 24.0 }
     + if input.cursor.is_some() { 16.0 } else { 0.0 };
-  let lens_est = if input.values.is_empty() { 0.0 } else { 150.0 };
-  gutter_est + max_line_w + lens_est + 36.0
+  // Value Lenses auto-drop below long lines in `layout_pane`, so only measure actual code lines
+  // here to avoid forcing a landscape side-by-side visual dock prematurely to `Bottom`.
+  gutter_est + max_line_w + 36.0
 }
 
 fn record_visual_tones(panel: &VisualPanel, tones: &mut Vec<Tone>) {

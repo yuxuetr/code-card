@@ -1,10 +1,11 @@
 //! Minimal zero-dependency stdio JSON-RPC 2.0 MCP Server (`codecard mcp`).
 //!
-//! Reuses a single long-lived [`TextEngine`] across tool calls and exposes 10 tools:
+//! Reuses a single long-lived [`TextEngine`] across tool calls and exposes 11 tools:
 //! - `codecard_schema`: IR v0.1 JSON Schema + presets/themes/modes summary
 //! - `codecard_init`: generate a 0-lint starter `.codecard.yaml` / `.codecard.json`
 //! - `codecard_from_file`: deterministically extract a real source file slice, Git diff, or Git history sequence into IR
-//! - `codecard_validate`: parse + run all 13 deterministic lint gates (supports `path`, `srt_path`, `tts_json_path`, `fix`, `strict`)
+//! - `codecard_trace`: compile real algorithm execution traces (`trace.jsonl`) into verified CodeCard IR or return the trace schema & snippets
+//! - `codecard_validate`: parse + run all deterministic lint gates (supports `path`, `srt_path`, `tts_json_path`, `fix`, `strict`)
 //! - `codecard_render`: render SVG / PNG / PDF (step or multi-page) / PPTX + optional `include_png_preview: true` multimodal image
 //! - `codecard_format`: canonicalize YAML/JSON formatting and optionally prune orphan overrides
 //! - `codecard_pptx`: scan existing `.pptx` placeholders, export multi-card decks, or inject cards in-place
@@ -45,6 +46,7 @@ use crate::from_file::{ExtractOptions, extract_document};
 use crate::load_and_bind_external_timeline;
 use crate::markdown::{MdArgs, MdAssetFormat, run_md};
 use crate::templates::StarterKind;
+use crate::trace::load_source_slice;
 use crate::video::{
   CompositeLayout, OverlayPosition, VideoFormat, composite_overlay, render_video_source,
 };
@@ -440,6 +442,33 @@ fn tool_definitions() -> Value {
         "required": ["paths", "mode"]
       }
     }),
+    json!({
+      "name": "codecard_trace",
+      "description": "Compiles a real execution trace (`trace.jsonl`, via `path` or inline `trace_jsonl`) into a verified CodeCard IR with auto-diffed `changed: true` visual cells, `a -> b` Value Lenses, and semantic `match` anchors (`action: \"import\"`), or returns the `trace.jsonl` schema and Python/JS/Rust emitter snippets (`action: \"schema\"`).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": { "type": "string", "enum": ["import", "schema"], "description": "Action to perform (default `import`)." },
+          "path": { "type": "string", "description": "Local path to a `trace.jsonl` file." },
+          "trace_jsonl": { "type": "string", "description": "Inline `trace.jsonl` text." },
+          "source_path": { "type": "string", "description": "Optional local source code file (auto-infers filename & language)." },
+          "source_code": { "type": "string", "description": "Optional inline source code string." },
+          "lines": { "type": "string", "description": "Optional 1-based line slice on `source_path` (e.g. `1..=25` or `5:22`)." },
+          "slug": { "type": "string" },
+          "title": { "type": "string" },
+          "preset": { "type": "string", "enum": ["auto", "ppt-16x9", "ppt-half", "video-16x9", "video-9x16", "social-3x4", "square", "a4-print"] },
+          "theme": { "type": "string", "enum": theme_ids },
+          "backdrop": { "type": "string", "enum": backdrop_ids },
+          "font_family": { "type": "string" },
+          "max_steps": { "type": "integer", "minimum": 2 },
+          "dedup": { "type": "boolean" },
+          "with_cover": { "type": "boolean" },
+          "step_duration_ms": { "type": "integer", "minimum": 600 },
+          "format": { "type": "string", "enum": ["yaml", "json"] },
+          "out_path": { "type": "string", "description": "Optional local path to write the compiled IR file." }
+        }
+      }
+    }),
   ])
 }
 
@@ -455,6 +484,7 @@ fn handle_tool_call(engine: &mut TextEngine, name: &str, args: &Value) -> Value 
     "codecard_pdf" => tool_pdf(engine, args),
     "codecard_md" => tool_md(engine, args),
     "codecard_video" => tool_video(engine, args),
+    "codecard_trace" => tool_trace(engine, args),
     other => tool_err(format!("Unknown tool '{other}'")),
   }
 }
@@ -1567,6 +1597,154 @@ fn render_video_preview_png(
   pix.encode_png().map_err(|e| e.to_string())
 }
 
+fn tool_trace(engine: &mut TextEngine, args: &Value) -> Value {
+  let action = args
+    .get("action")
+    .and_then(Value::as_str)
+    .unwrap_or("import");
+
+  if action == "schema" {
+    return tool_ok(codecard_core::trace::trace_schema_spec());
+  }
+  if action != "import" {
+    return tool_err(format!(
+      "unknown action '{action}' for `codecard_trace` (expected `import` or `schema`)"
+    ));
+  }
+
+  let trace_raw = if let Some(path_str) = args.get("path").and_then(Value::as_str) {
+    match fs::read_to_string(path_str) {
+      Ok(s) => s,
+      Err(e) => return tool_err(format!("failed to read trace '{path_str}': {e}")),
+    }
+  } else if let Some(inline) = args.get("trace_jsonl").and_then(Value::as_str) {
+    inline.to_string()
+  } else {
+    return tool_err("provide either `path` or inline `trace_jsonl` for `codecard_trace`");
+  };
+
+  let (source_code, source_filename, language, line_start) =
+    if let Some(src_str) = args.get("source_path").and_then(Value::as_str) {
+      match load_source_slice(
+        Path::new(src_str),
+        args.get("lines").and_then(Value::as_str),
+      ) {
+        Ok((code, name, lang, start)) => {
+          (Some(code), Some(name), Some(lang.to_string()), Some(start))
+        }
+        Err(e) => return tool_err(e),
+      }
+    } else if let Some(inline_code) = args.get("source_code").and_then(Value::as_str) {
+      (Some(inline_code.to_string()), None, None, None)
+    } else {
+      (None, None, None, None)
+    };
+
+  let preset = match args.get("preset").and_then(Value::as_str) {
+    Some(raw) => match parse_canvas_preset(raw) {
+      Some(p) => Some(p),
+      None => return tool_err(format!("unknown canvas preset '{raw}'")),
+    },
+    None => None,
+  };
+  let theme = match args.get("theme").and_then(Value::as_str) {
+    Some(raw) => match parse_theme_preset(raw) {
+      Some(t) => Some(t),
+      None => return tool_err(format!("unknown theme preset '{raw}'")),
+    },
+    None => None,
+  };
+  let backdrop = match args.get("backdrop").and_then(Value::as_str) {
+    Some(raw) => match BackdropPreset::parse(raw) {
+      Some(b) => Some(Backdrop::Preset(b)),
+      None => return tool_err(format!("unknown backdrop preset '{raw}'")),
+    },
+    None => None,
+  };
+
+  let opts = codecard_core::trace::TraceCompileOptions {
+    source_code,
+    source_filename,
+    language,
+    line_start,
+    slug: args
+      .get("slug")
+      .and_then(Value::as_str)
+      .map(ToOwned::to_owned),
+    title: args
+      .get("title")
+      .and_then(Value::as_str)
+      .map(ToOwned::to_owned),
+    subtitle: None,
+    preset,
+    theme,
+    backdrop,
+    font_family: args
+      .get("font_family")
+      .and_then(Value::as_str)
+      .map(ToOwned::to_owned),
+    max_steps: args
+      .get("max_steps")
+      .and_then(Value::as_u64)
+      .map(|v| v as usize),
+    dedup: args.get("dedup").and_then(Value::as_bool).unwrap_or(false),
+    with_cover: args
+      .get("with_cover")
+      .and_then(Value::as_bool)
+      .unwrap_or(false),
+    step_duration_ms: args
+      .get("step_duration_ms")
+      .and_then(Value::as_u64)
+      .and_then(|v| u32::try_from(v).ok()),
+  };
+
+  let compiled = match codecard_core::trace::compile_trace_jsonl(&trace_raw, &opts) {
+    Ok(res) => res,
+    Err(err) => return tool_err(format!("trace compile failed: {err}")),
+  };
+
+  let report = validate_document(&compiled.document, engine);
+  let format = match args.get("format").and_then(Value::as_str) {
+    Some("json") => IrFormat::Json,
+    _ => IrFormat::Yaml,
+  };
+  let serialized = match format {
+    IrFormat::Yaml => match compiled.document.to_yaml() {
+      Ok(s) => s,
+      Err(e) => return tool_err(e.to_string()),
+    },
+    IrFormat::Json => match compiled.document.to_json_pretty() {
+      Ok(s) => s,
+      Err(e) => return tool_err(e.to_string()),
+    },
+  };
+
+  let out_path_written = if let Some(out_str) = args.get("out_path").and_then(Value::as_str) {
+    let p = PathBuf::from(out_str);
+    if let Err(e) = write_file_creating_parents(&p, serialized.as_bytes()) {
+      return tool_err(e);
+    }
+    Some(p.display().to_string())
+  } else {
+    None
+  };
+
+  tool_ok(json!({
+    "ok": report.is_strict_ok(),
+    "slug": compiled.document.meta.slug,
+    "out_path": out_path_written,
+    "stats": {
+      "original_steps": compiled.original_steps,
+      "deduped_steps": compiled.deduped_steps,
+      "emitted_steps": compiled.emitted_steps,
+      "auto_changed_cells": compiled.auto_changed_cells,
+      "semantic_anchors": compiled.semantic_anchors,
+    },
+    "report": report,
+    "source": serialized,
+  }))
+}
+
 pub(crate) fn parse_canvas_preset(raw: &str) -> Option<CanvasPreset> {
   match raw.trim().to_ascii_lowercase().as_str() {
     "auto" => Some(CanvasPreset::Auto),
@@ -1638,7 +1816,7 @@ mod tests {
     assert_eq!(lines[0]["result"]["serverInfo"]["name"], "codecard");
     assert_eq!(
       lines[1]["result"]["tools"].as_array().expect("tools").len(),
-      10
+      11
     );
 
     // Extract starter YAML and invoke codecard_render with include_png_preview: true!
@@ -1724,6 +1902,53 @@ mod tests {
     assert_eq!(vcontent[1]["type"], "image");
     assert!(tmp_frames.join("00001.png").exists());
     let _ = fs::remove_dir_all(&tmp_frames);
+
+    // Verify 11th MCP tool `codecard_trace` (schema + inline import -> strict valid IR).
+    let trace_schema_req = json!({
+      "jsonrpc": "2.0",
+      "id": 6,
+      "method": "tools/call",
+      "params": {
+        "name": "codecard_trace",
+        "arguments": { "action": "schema" }
+      }
+    });
+    let trace_import_req = json!({
+      "jsonrpc": "2.0",
+      "id": 7,
+      "method": "tools/call",
+      "params": {
+        "name": "codecard_trace",
+        "arguments": {
+          "action": "import",
+          "trace_jsonl": "{\"kind\":\"meta\",\"title\":\"MCP Trace\",\"language\":\"python\",\"code\":\"x = 1\\nx = 2\\n\"}\n{\"line\":1,\"vars\":{\"x\":1},\"visual\":[{\"kind\":\"array\",\"label\":\"a\",\"values\":[1,2]}]}\n{\"line\":2,\"vars\":{\"x\":2},\"visual\":[{\"kind\":\"array\",\"label\":\"a\",\"values\":[1,9]}]}\n",
+          "dedup": true
+        }
+      }
+    });
+    let trace_input = format!("{trace_schema_req}\n{trace_import_req}\n");
+    let mut trace_out = Vec::new();
+    serve_stdio(
+      Cursor::new(trace_input.as_bytes()),
+      &mut trace_out,
+      TextEngine::with_default_fonts(),
+    )
+    .expect("serve trace");
+    let trace_lines: Vec<Value> = String::from_utf8(trace_out)
+      .expect("utf8")
+      .lines()
+      .map(|l| serde_json::from_str(l).expect("json"))
+      .collect();
+    assert_eq!(trace_lines.len(), 2);
+    assert_eq!(trace_lines[0]["result"]["isError"], false);
+    let import_payload: Value = serde_json::from_str(
+      trace_lines[1]["result"]["content"][0]["text"]
+        .as_str()
+        .expect("import text"),
+    )
+    .expect("import json");
+    assert_eq!(import_payload["ok"], true);
+    assert_eq!(import_payload["stats"]["auto_changed_cells"], 1);
   }
 
   #[test]

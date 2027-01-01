@@ -18,6 +18,7 @@ pub mod render;
 pub mod source;
 pub mod text;
 pub mod theme;
+pub mod trace;
 pub mod visual;
 #[cfg(feature = "wasm")]
 pub mod wasm;

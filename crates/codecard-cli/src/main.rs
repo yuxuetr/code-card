@@ -5,6 +5,7 @@ mod markdown;
 mod mcp;
 mod specdraw_bridge;
 mod templates;
+mod trace;
 mod video;
 
 use std::collections::BTreeMap;
@@ -48,6 +49,7 @@ use crate::from_file::{FromFileArgs, run_from_file};
 use crate::markdown::{MdArgs, run_md};
 use crate::mcp::{parse_canvas_preset, parse_theme_preset, write_file_creating_parents};
 use crate::templates::{StarterKind, starter_content};
+use crate::trace::{TraceCommand, run_trace};
 use crate::video::{VideoCommand, run_video};
 
 #[derive(Debug, Parser)]
@@ -163,6 +165,11 @@ enum Command {
   },
   /// Extracts a real source file slice, Git diff, or Git commit history directly into IR.
   FromFile(FromFileArgs),
+  /// Compiles real algorithm execution traces (`trace.jsonl`) into verified CodeCard IR.
+  Trace {
+    #[command(subcommand)]
+    action: TraceCommand,
+  },
   /// Parses and runs all 13 deterministic readability and visual quality gates.
   Validate {
     /// Input `.codecard.yaml` / `.codecard.json` file (or `-` for stdin).
@@ -1000,6 +1007,10 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
     Command::FromFile(args) => {
       let policy = ThemePolicy::resolve(theme_override)?;
       run_from_file(args, font_override, policy.default_for_generator())
+    }
+    Command::Trace { action } => {
+      let policy = ThemePolicy::resolve(theme_override)?;
+      run_trace(action, font_override, policy.default_for_generator())
     }
     Command::Validate {
       input,
