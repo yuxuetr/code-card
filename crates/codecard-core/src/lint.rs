@@ -801,6 +801,41 @@ fn check_forbidden_terms(doc: &Document, out: &mut Vec<Diagnostic>) {
               scan(&format!("{wpath}.pointers[{pi}].name"), &p.name);
             }
           }
+          VisualWidget::Tree(tree) => {
+            if let Some(lbl) = tree.label.as_deref() {
+              scan(&format!("{wpath}.label"), lbl);
+            }
+            for (ni, node) in tree.nodes.iter().enumerate() {
+              if let Some(val) = node.as_deref() {
+                scan(&format!("{wpath}.nodes[{ni}]"), val);
+              }
+            }
+            for (pi, p) in tree.pointers.iter().enumerate() {
+              scan(&format!("{wpath}.pointers[{pi}].name"), &p.name);
+            }
+          }
+          VisualWidget::Graph(graph) => {
+            if let Some(lbl) = graph.label.as_deref() {
+              scan(&format!("{wpath}.label"), lbl);
+            }
+            for (ni, node) in graph.nodes.iter().enumerate() {
+              scan(&format!("{wpath}.nodes[{ni}].id"), &node.id);
+              if let Some(lbl) = node.label.as_deref() {
+                scan(&format!("{wpath}.nodes[{ni}].label"), lbl);
+              }
+              if let Some(badge) = node.badge.as_deref() {
+                scan(&format!("{wpath}.nodes[{ni}].badge"), badge);
+              }
+            }
+            for (ei, edge) in graph.edges.iter().enumerate() {
+              if let Some(w) = edge.weight.as_deref() {
+                scan(&format!("{wpath}.edges[{ei}].weight"), w);
+              }
+            }
+            for (pi, p) in graph.pointers.iter().enumerate() {
+              scan(&format!("{wpath}.pointers[{pi}].name"), &p.name);
+            }
+          }
         }
       }
     };
@@ -1051,6 +1086,9 @@ fn check_one_visual_panel(panel: &VisualPanel, path: &str, out: &mut Vec<Diagnos
   const MAX_MATRIX_COLS: usize = 10;
   const MAX_LINEAR_ITEMS: usize = 12;
   const MAX_LIST_NODES: usize = 10;
+  const MAX_TREE_SLOTS: usize = 15;
+  const MAX_GRAPH_NODES: usize = 10;
+  const MAX_GRAPH_EDGES: usize = 20;
 
   if panel.items.is_empty() {
     out.push(Diagnostic::error(
@@ -1058,7 +1096,7 @@ fn check_one_visual_panel(panel: &VisualPanel, path: &str, out: &mut Vec<Diagnos
       Some(format!("{path}.items")),
       "`visual.items` must contain at least one data-structure widget",
       Some(
-        "Add an `array`, `matrix`, `stack`, `queue`, `map`, or `list` item, or remove `visual`.",
+        "Add an `array`, `matrix`, `stack`, `queue`, `map`, `list`, `tree`, or `graph` item, or remove `visual`.",
       ),
     ));
     return;
@@ -1393,6 +1431,254 @@ fn check_one_visual_panel(panel: &VisualPanel, path: &str, out: &mut Vec<Diagnos
               } else {
                 format!("Use an index in `0..={}`.", len - 1)
               }),
+            ));
+          }
+        }
+      }
+      VisualWidget::Tree(tree) => {
+        let len = tree.nodes.len();
+        let has_any = tree.nodes.iter().any(Option::is_some);
+        if !has_any {
+          out.push(Diagnostic::error(
+            DiagnosticCode::VisualOutOfBounds,
+            Some(format!("{wpath}.nodes")),
+            "Tree widget must contain at least one non-null node",
+            Some("Provide a level-order `nodes` array starting with a non-null root at index 0."),
+          ));
+        }
+        if len > MAX_TREE_SLOTS {
+          out.push(Diagnostic::warning(
+            DiagnosticCode::VisualDensityExceeded,
+            Some(format!("{wpath}.nodes")),
+            format!(
+              "Tree widget has {len} level-order slots (recommended <= {MAX_TREE_SLOTS}, max depth 4)"
+            ),
+            Some("Keep binary tree / heap examples within 4 levels (<= 15 slots) so node circles stay crisp."),
+          ));
+        }
+        if tree.pointers.len() > MAX_ARRAY_POINTERS {
+          out.push(Diagnostic::warning(
+            DiagnosticCode::VisualDensityExceeded,
+            Some(format!("{wpath}.pointers")),
+            format!(
+              "Tree widget has {} pointers (recommended <= {MAX_ARRAY_POINTERS})",
+              tree.pointers.len()
+            ),
+            Some("Keep only active traversal or sift pointers visible (typically 1–3)."),
+          ));
+        }
+        for (ni, slot) in tree.nodes.iter().enumerate() {
+          if ni > 0 && slot.is_some() {
+            let parent = (ni - 1) / 2;
+            if tree.nodes.get(parent).and_then(Option::as_ref).is_none() {
+              out.push(Diagnostic::error(
+                DiagnosticCode::VisualOutOfBounds,
+                Some(format!("{wpath}.nodes[{ni}]")),
+                format!("Orphan tree node at slot {ni}: parent slot {parent} is null"),
+                Some(format!(
+                  "Populate parent slot {parent} or set slot {ni} to `null`."
+                )),
+              ));
+            }
+          }
+        }
+        for (pi, ptr) in tree.pointers.iter().enumerate() {
+          if ptr.name.trim().is_empty() {
+            out.push(Diagnostic::error(
+              DiagnosticCode::IrSchemaError,
+              Some(format!("{wpath}.pointers[{pi}].name")),
+              "Tree pointer `name` cannot be empty",
+              Some("Provide a short pointer label such as `i`, `parent`, or `curr`."),
+            ));
+          }
+          if ptr.index >= len || tree.nodes[ptr.index].is_none() {
+            out.push(Diagnostic::error(
+              DiagnosticCode::VisualOutOfBounds,
+              Some(format!("{wpath}.pointers[{pi}].index")),
+              format!(
+                "Tree pointer '{}' targets missing/null slot {} (length {len})",
+                ptr.name, ptr.index
+              ),
+              Some("Point to a non-null slot index in `tree.nodes`."),
+            ));
+          }
+        }
+        for (hi, hl) in tree.highlights.iter().enumerate() {
+          if hl.index >= len || tree.nodes[hl.index].is_none() {
+            out.push(Diagnostic::error(
+              DiagnosticCode::VisualOutOfBounds,
+              Some(format!("{wpath}.highlights[{hi}].index")),
+              format!(
+                "Tree highlight targets missing/null slot {} (length {len})",
+                hl.index
+              ),
+              Some("Target a non-null slot index in `tree.nodes`."),
+            ));
+          }
+        }
+        for (ei, &child) in tree.active_edges.iter().enumerate() {
+          let valid = child > 0
+            && child < len
+            && tree.nodes[child].is_some()
+            && tree.nodes[(child - 1) / 2].is_some();
+          if !valid {
+            out.push(Diagnostic::error(
+              DiagnosticCode::VisualOutOfBounds,
+              Some(format!("{wpath}.active_edges[{ei}]")),
+              format!(
+                "Tree `active_edges` entry {child} does not reference a valid non-root child with a non-null parent"
+              ),
+              Some("Use a child slot index `c >= 1` where both `nodes[c]` and `nodes[(c - 1) / 2]` are non-null."),
+            ));
+          }
+        }
+      }
+      VisualWidget::Graph(graph) => {
+        if graph.nodes.is_empty() {
+          out.push(Diagnostic::error(
+            DiagnosticCode::VisualOutOfBounds,
+            Some(format!("{wpath}.nodes")),
+            "Graph widget must contain at least 1 node",
+            Some("Add 2–8 nodes to `graph.nodes` or remove the graph widget."),
+          ));
+        }
+        if graph.nodes.len() > MAX_GRAPH_NODES {
+          out.push(Diagnostic::warning(
+            DiagnosticCode::VisualDensityExceeded,
+            Some(format!("{wpath}.nodes")),
+            format!(
+              "Graph widget has {} nodes (recommended <= {MAX_GRAPH_NODES})",
+              graph.nodes.len()
+            ),
+            Some(
+              "Trim to <= 10 teaching nodes in `CodeCard`, or delegate large graphs to `SpecDraw`.",
+            ),
+          ));
+        }
+        if graph.edges.len() > MAX_GRAPH_EDGES {
+          out.push(Diagnostic::warning(
+            DiagnosticCode::VisualDensityExceeded,
+            Some(format!("{wpath}.edges")),
+            format!(
+              "Graph widget has {} edges (recommended <= {MAX_GRAPH_EDGES})",
+              graph.edges.len()
+            ),
+            Some("Keep teaching graphs sparse (<= 20 edges) so weights and directions stay crisp."),
+          ));
+        }
+        if graph.pointers.len() > MAX_ARRAY_POINTERS {
+          out.push(Diagnostic::warning(
+            DiagnosticCode::VisualDensityExceeded,
+            Some(format!("{wpath}.pointers")),
+            format!(
+              "Graph widget has {} pointers (recommended <= {MAX_ARRAY_POINTERS})",
+              graph.pointers.len()
+            ),
+            Some("Keep only active traversal pointers visible (typically 1–3)."),
+          ));
+        }
+        let mut node_ids = BTreeSet::new();
+        for (ni, node) in graph.nodes.iter().enumerate() {
+          if node.id.trim().is_empty() {
+            out.push(Diagnostic::error(
+              DiagnosticCode::IrSchemaError,
+              Some(format!("{wpath}.nodes[{ni}].id")),
+              "Graph node `id` cannot be empty",
+              Some("Give each graph node a short unique id such as `A`, `B`, or `0`."),
+            ));
+          } else if !node_ids.insert(node.id.as_str()) {
+            out.push(Diagnostic::error(
+              DiagnosticCode::VisualOutOfBounds,
+              Some(format!("{wpath}.nodes[{ni}].id")),
+              format!("Duplicate graph node id '{}'", node.id),
+              Some("Ensure every node in `graph.nodes` has a unique `id`."),
+            ));
+          }
+          let check_coord = |val: f32| val.is_finite() && (0.0..=1.0).contains(&val);
+          if graph.layout == crate::ir::GraphLayoutMode::Coords {
+            let ok = node.x.is_some_and(check_coord) && node.y.is_some_and(check_coord);
+            if !ok {
+              out.push(Diagnostic::error(
+                DiagnosticCode::VisualOutOfBounds,
+                Some(format!("{wpath}.nodes[{ni}]")),
+                format!(
+                  "Graph node '{}' requires finite `x` and `y` in `0.0..=1.0` when `layout: \"coords\"`",
+                  node.id
+                ),
+                Some("Provide normalized `x` and `y` in `[0.0, 1.0]`, or use `layout: \"circle\"` / `\"grid\"`."),
+              ));
+            }
+          } else {
+            if let Some(x) = node.x
+              && !check_coord(x)
+            {
+              out.push(Diagnostic::error(
+                DiagnosticCode::VisualOutOfBounds,
+                Some(format!("{wpath}.nodes[{ni}].x")),
+                format!(
+                  "Graph node '{}' coordinate `x` ({x}) must be in `0.0..=1.0`",
+                  node.id
+                ),
+                Some("Clamp `x` to `[0.0, 1.0]`."),
+              ));
+            }
+            if let Some(y) = node.y
+              && !check_coord(y)
+            {
+              out.push(Diagnostic::error(
+                DiagnosticCode::VisualOutOfBounds,
+                Some(format!("{wpath}.nodes[{ni}].y")),
+                format!(
+                  "Graph node '{}' coordinate `y` ({y}) must be in `0.0..=1.0`",
+                  node.id
+                ),
+                Some("Clamp `y` to `[0.0, 1.0]`."),
+              ));
+            }
+          }
+        }
+        for (ei, edge) in graph.edges.iter().enumerate() {
+          if !node_ids.contains(edge.from.as_str()) {
+            out.push(Diagnostic::error(
+              DiagnosticCode::VisualOutOfBounds,
+              Some(format!("{wpath}.edges[{ei}].from")),
+              format!(
+                "Graph edge source '{}' does not match any node `id`",
+                edge.from
+              ),
+              Some("Use an existing `id` from `graph.nodes`."),
+            ));
+          }
+          if !node_ids.contains(edge.to.as_str()) {
+            out.push(Diagnostic::error(
+              DiagnosticCode::VisualOutOfBounds,
+              Some(format!("{wpath}.edges[{ei}].to")),
+              format!(
+                "Graph edge target '{}' does not match any node `id`",
+                edge.to
+              ),
+              Some("Use an existing `id` from `graph.nodes`."),
+            ));
+          }
+        }
+        for (pi, ptr) in graph.pointers.iter().enumerate() {
+          if ptr.name.trim().is_empty() {
+            out.push(Diagnostic::error(
+              DiagnosticCode::IrSchemaError,
+              Some(format!("{wpath}.pointers[{pi}].name")),
+              "Graph pointer `name` cannot be empty",
+              Some("Provide a short pointer label such as `u`, `curr`, or `src`."),
+            ));
+          }
+          if !node_ids.contains(ptr.node.as_str()) {
+            out.push(Diagnostic::error(
+              DiagnosticCode::VisualOutOfBounds,
+              Some(format!("{wpath}.pointers[{pi}].node")),
+              format!(
+                "Graph pointer '{}' targets unknown node '{}'",
+                ptr.name, ptr.node
+              ),
+              Some("Set `node` to an existing `id` from `graph.nodes`."),
             ));
           }
         }
@@ -2554,6 +2840,203 @@ card:
     }));
 
     // Green: clean doc passes strictly
+    assert!(validate_document(&clean, &mut engine).is_strict_ok());
+  }
+
+  // Gate 21 (Red -> Green): Tree & Graph VISUAL_OUT_OF_BOUNDS, VISUAL_DENSITY_EXCEEDED, FORBIDDEN_TERM
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn gate_tree_and_graph_visual_lint_red_then_green() {
+    let base = r#"version: "0.1"
+meta:
+  slug: "tree-graph-gates"
+  title: "Heap & Dijkstra Lint Gates"
+  forbidden:
+    - "LEAKED_SECRET"
+canvas:
+  preset: "ppt-16x9"
+card:
+  kind: "single"
+  language: "rust"
+  code: |
+    heap.swap(i, parent);
+    dist[v] = dist[u] + w;
+  visual:
+    title: "State"
+    items:
+      - kind: "tree"
+        label: "min_heap"
+        nodes: ["2", "5", "4", "9", null, "6"]
+        show_indices: true
+        pointers:
+          - { name: "i", index: 1, tone: "accent" }
+        highlights:
+          - { index: 0, tone: "success", changed: true }
+        active_edges: [1]
+      - kind: "graph"
+        label: "dijkstra"
+        layout: "coords"
+        directed: true
+        nodes:
+          - { id: "A", badge: "d=0", x: 0.15, y: 0.50, tone: "success" }
+          - { id: "B", badge: "d=2", x: 0.85, y: 0.50, tone: "accent" }
+        edges:
+          - { from: "A", to: "B", weight: "2", active: true }
+        pointers:
+          - { name: "u", node: "B", tone: "accent" }
+"#;
+    let mut engine = TextEngine::with_default_fonts();
+    let clean = Document::from_yaml(base).expect("parse tree/graph doc");
+    assert!(
+      validate_document(&clean, &mut engine).is_strict_ok(),
+      "clean tree/graph doc must pass strictly: {:?}",
+      validate_document(&clean, &mut engine).diagnostics
+    );
+
+    // Red 1: Tree OOB (pointer on null slot, orphan node whose parent is null, root in active_edges)
+    let mut bad_tree = clean.clone();
+    if let Card::Single(ref mut c) = bad_tree.card
+      && let Some(ref mut vis) = c.visual
+      && let VisualWidget::Tree(ref mut t) = vis.items[0]
+    {
+      t.pointers[0].index = 4; // slot 4 is null
+      t.active_edges = vec![0]; // root has no parent edge
+      t.nodes.extend([None, None, None, Some("99".to_string())]); // slot 9 has parent slot 4 (null!)
+    }
+    let r_tree = validate_document(&bad_tree, &mut engine);
+    assert!(r_tree.diagnostics.iter().any(|d| {
+      d.code == DiagnosticCode::VisualOutOfBounds
+        && d.path.as_deref() == Some("card.visual.items[0].pointers[0].index")
+    }));
+    assert!(r_tree.diagnostics.iter().any(|d| {
+      d.code == DiagnosticCode::VisualOutOfBounds
+        && d.path.as_deref() == Some("card.visual.items[0].active_edges[0]")
+    }));
+    assert!(r_tree.diagnostics.iter().any(|d| {
+      d.code == DiagnosticCode::VisualOutOfBounds
+        && d.path.as_deref() == Some("card.visual.items[0].nodes[9]")
+    }));
+
+    // Red 2: Tree density (> 15 slots)
+    let mut dense_tree = clean.clone();
+    if let Card::Single(ref mut c) = dense_tree.card
+      && let Some(ref mut vis) = c.visual
+      && let VisualWidget::Tree(ref mut t) = vis.items[0]
+    {
+      t.nodes = (0..16).map(|i| Some(i.to_string())).collect();
+    }
+    let r_dense_tree = validate_document(&dense_tree, &mut engine);
+    assert!(r_dense_tree.diagnostics.iter().any(|d| {
+      d.code == DiagnosticCode::VisualDensityExceeded
+        && d.path.as_deref() == Some("card.visual.items[0].nodes")
+    }));
+
+    // Red 3: Graph OOB (duplicate node id, out-of-range coord, unknown edge target, unknown pointer)
+    let mut bad_graph = clean.clone();
+    if let Card::Single(ref mut c) = bad_graph.card
+      && let Some(ref mut vis) = c.visual
+      && let VisualWidget::Graph(ref mut g) = vis.items[1]
+    {
+      g.nodes.push(crate::ir::GraphNode {
+        id: "A".to_string(),
+        label: None,
+        badge: None,
+        x: Some(1.5),
+        y: Some(0.5),
+        tone: None,
+        changed: false,
+        dimmed: false,
+      });
+      g.edges[0].to = "Z".to_string();
+      g.pointers[0].node = "NOPE".to_string();
+    }
+    let r_graph = validate_document(&bad_graph, &mut engine);
+    assert!(r_graph.diagnostics.iter().any(|d| {
+      d.code == DiagnosticCode::VisualOutOfBounds
+        && d.path.as_deref() == Some("card.visual.items[1].nodes[2].id")
+    }));
+    assert!(r_graph.diagnostics.iter().any(|d| {
+      d.code == DiagnosticCode::VisualOutOfBounds
+        && d.path.as_deref() == Some("card.visual.items[1].nodes[2]")
+    }));
+    assert!(r_graph.diagnostics.iter().any(|d| {
+      d.code == DiagnosticCode::VisualOutOfBounds
+        && d.path.as_deref() == Some("card.visual.items[1].edges[0].to")
+    }));
+    assert!(r_graph.diagnostics.iter().any(|d| {
+      d.code == DiagnosticCode::VisualOutOfBounds
+        && d.path.as_deref() == Some("card.visual.items[1].pointers[0].node")
+    }));
+
+    // Red 4: Graph density (> 10 nodes & > 20 edges)
+    let mut dense_graph = clean.clone();
+    if let Card::Single(ref mut c) = dense_graph.card
+      && let Some(ref mut vis) = c.visual
+      && let VisualWidget::Graph(ref mut g) = vis.items[1]
+    {
+      g.layout = crate::ir::GraphLayoutMode::Circle;
+      g.nodes = (0..11)
+        .map(|i| crate::ir::GraphNode {
+          id: format!("N{i}"),
+          label: None,
+          badge: None,
+          x: None,
+          y: None,
+          tone: None,
+          changed: false,
+          dimmed: false,
+        })
+        .collect();
+      g.edges = (0..21)
+        .map(|i| crate::ir::GraphEdge {
+          from: format!("N{}", i % 11),
+          to: format!("N{}", (i + 1) % 11),
+          weight: None,
+          tone: None,
+          active: false,
+          dimmed: false,
+        })
+        .collect();
+      g.pointers[0].node = "N0".to_string();
+    }
+    let r_dense_g = validate_document(&dense_graph, &mut engine);
+    assert!(r_dense_g.diagnostics.iter().any(|d| {
+      d.code == DiagnosticCode::VisualDensityExceeded
+        && d.path.as_deref() == Some("card.visual.items[1].nodes")
+    }));
+    assert!(r_dense_g.diagnostics.iter().any(|d| {
+      d.code == DiagnosticCode::VisualDensityExceeded
+        && d.path.as_deref() == Some("card.visual.items[1].edges")
+    }));
+
+    // Red 5: FORBIDDEN_TERM inside tree node & graph badge/weight
+    let mut leaked = clean.clone();
+    if let Card::Single(ref mut c) = leaked.card
+      && let Some(ref mut vis) = c.visual
+    {
+      if let VisualWidget::Tree(ref mut t) = vis.items[0] {
+        t.nodes[0] = Some("LEAKED_SECRET".to_string());
+      }
+      if let VisualWidget::Graph(ref mut g) = vis.items[1] {
+        g.nodes[1].badge = Some("LEAKED_SECRET".to_string());
+        g.edges[0].weight = Some("LEAKED_SECRET".to_string());
+      }
+    }
+    let r_forbid = validate_document(&leaked, &mut engine);
+    assert!(r_forbid.diagnostics.iter().any(|d| {
+      d.code == DiagnosticCode::ForbiddenTerm
+        && d.path.as_deref() == Some("card.visual.items[0].nodes[0]")
+    }));
+    assert!(r_forbid.diagnostics.iter().any(|d| {
+      d.code == DiagnosticCode::ForbiddenTerm
+        && d.path.as_deref() == Some("card.visual.items[1].nodes[1].badge")
+    }));
+    assert!(r_forbid.diagnostics.iter().any(|d| {
+      d.code == DiagnosticCode::ForbiddenTerm
+        && d.path.as_deref() == Some("card.visual.items[1].edges[0].weight")
+    }));
+
+    // Green: original clean doc passes strictly
     assert!(validate_document(&clean, &mut engine).is_strict_ok());
   }
 }

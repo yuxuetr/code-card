@@ -1147,8 +1147,116 @@ pub struct VisualList {
   pub highlights: Vec<VisualCellHighlight>,
 }
 
-/// One deterministic pure-vector data-structure widget inside [`VisualPanel`].
+/// Deterministic level-order binary tree / binary heap widget (`nodes.len() <= 15`, max depth 4).
+///
+/// Uses heap-indexed level-order slots: parent of slot `i > 0` is `(i - 1) / 2`.
+/// `None` (`null` in YAML/JSON) omits absent children cleanly so sparse BSTs and complete
+/// binary heaps share one deterministic O(1) coordinate model.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct VisualTree {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub label: Option<String>,
+  pub nodes: Vec<Option<String>>,
+  /// Render 0-based level-order heap indices beneath each node.
+  #[serde(default, skip_serializing_if = "is_false")]
+  pub show_indices: bool,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub pointers: Vec<VisualPointer>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub highlights: Vec<VisualCellHighlight>,
+  /// Child slot indices `c` (`c > 0`) whose parent-child edge `(c - 1) / 2 -> c` is highlighted.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub active_edges: Vec<usize>,
+  #[serde(default)]
+  pub tone: Tone,
+}
+
+/// Deterministic node placement mode for [`VisualGraph`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum GraphLayoutMode {
+  #[default]
+  Circle,
+  Grid,
+  Coords,
+}
+
+/// One node in a small teaching [`VisualGraph`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct GraphNode {
+  pub id: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub label: Option<String>,
+  /// Optional compact distance / state badge (e.g., `d=4`, `d=∞`, `in=0`).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub badge: Option<String>,
+  /// Normalized horizontal coordinate in `0.0..=1.0` (required when `layout == "coords"`).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub x: Option<f32>,
+  /// Normalized vertical coordinate in `0.0..=1.0` (required when `layout == "coords"`).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub y: Option<f32>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub tone: Option<Tone>,
+  #[serde(default, skip_serializing_if = "is_false")]
+  pub changed: bool,
+  #[serde(default, skip_serializing_if = "is_false")]
+  pub dimmed: bool,
+}
+
+/// One directed or undirected edge in [`VisualGraph`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct GraphEdge {
+  pub from: String,
+  pub to: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub weight: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub tone: Option<Tone>,
+  #[serde(default, skip_serializing_if = "is_false")]
+  pub active: bool,
+  #[serde(default, skip_serializing_if = "is_false")]
+  pub dimmed: bool,
+}
+
+/// Named pointer pill targeting a node `id` inside [`VisualGraph`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct GraphPointer {
+  pub name: String,
+  pub node: String,
+  #[serde(default)]
+  pub tone: Tone,
+}
+
+/// Deterministic small teaching graph widget (`<= 10` nodes, `<= 20` edges).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct VisualGraph {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub label: Option<String>,
+  #[serde(default)]
+  pub layout: GraphLayoutMode,
+  #[serde(default = "default_true")]
+  pub directed: bool,
+  pub nodes: Vec<GraphNode>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub edges: Vec<GraphEdge>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub pointers: Vec<GraphPointer>,
+}
+
+/// One deterministic pure-vector data-structure widget inside [`VisualPanel`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum VisualWidget {
@@ -1158,6 +1266,8 @@ pub enum VisualWidget {
   Queue(VisualQueue),
   Map(VisualMap),
   List(VisualList),
+  Tree(VisualTree),
+  Graph(VisualGraph),
 }
 
 impl VisualWidget {
@@ -1171,12 +1281,14 @@ impl VisualWidget {
       Self::Queue(_) => "queue",
       Self::Map(_) => "map",
       Self::List(_) => "list",
+      Self::Tree(_) => "tree",
+      Self::Graph(_) => "graph",
     }
   }
 }
 
 /// Declarative pure-vector algorithm state panel rendered alongside code.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VisualPanel {
@@ -2233,6 +2345,27 @@ card:
           - { name: "curr", index: 1, tone: "accent" }
         highlights:
           - { index: 1, tone: "accent", changed: true }
+      - kind: "tree"
+        label: "min_heap"
+        nodes: ["2", "5", "4", "9", "7", null, "8"]
+        show_indices: true
+        pointers:
+          - { name: "i", index: 1, tone: "accent" }
+        highlights:
+          - { index: 0, tone: "success", changed: true }
+        active_edges: [1]
+        tone: "accent"
+      - kind: "graph"
+        label: "dijkstra"
+        layout: "coords"
+        directed: true
+        nodes:
+          - { id: "A", badge: "d=0", x: 0.15, y: 0.5, tone: "success" }
+          - { id: "B", badge: "d=2", x: 0.85, y: 0.5, tone: "accent", changed: true }
+        edges:
+          - { from: "A", to: "B", weight: "2", active: true, tone: "accent" }
+        pointers:
+          - { name: "u", node: "B", tone: "accent" }
 "#;
     let doc = Document::from_yaml(raw).expect("parse algorithm walkthrough IR");
     assert_eq!(doc.meta.badges.len(), 2);
@@ -2243,14 +2376,16 @@ card:
     assert!(single.cursor.is_some());
     let visual = single.visual.as_ref().expect("visual panel");
     assert_eq!(visual.placement, VisualPlacement::Auto);
-    assert_eq!(visual.items.len(), 6);
+    assert_eq!(visual.items.len(), 8);
     assert_eq!(
       visual
         .items
         .iter()
         .map(VisualWidget::kind_str)
         .collect::<Vec<_>>(),
-      vec!["array", "matrix", "stack", "queue", "map", "list"]
+      vec![
+        "array", "matrix", "stack", "queue", "map", "list", "tree", "graph"
+      ]
     );
 
     let json = doc.to_json_pretty().expect("serialize json");

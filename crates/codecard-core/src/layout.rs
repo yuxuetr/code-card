@@ -3149,6 +3149,30 @@ fn record_visual_tones(panel: &VisualPanel, tones: &mut Vec<Tone>) {
           tones.push(hl.tone);
         }
       }
+      VisualWidget::Tree(tree) => {
+        tones.push(tree.tone);
+        for ptr in &tree.pointers {
+          tones.push(ptr.tone);
+        }
+        for hl in &tree.highlights {
+          tones.push(hl.tone);
+        }
+      }
+      VisualWidget::Graph(graph) => {
+        for node in &graph.nodes {
+          if let Some(tone) = node.tone {
+            tones.push(tone);
+          }
+        }
+        for edge in &graph.edges {
+          if let Some(tone) = edge.tone {
+            tones.push(tone);
+          }
+        }
+        for ptr in &graph.pointers {
+          tones.push(ptr.tone);
+        }
+      }
     }
   }
 }

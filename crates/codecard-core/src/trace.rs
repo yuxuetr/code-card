@@ -19,11 +19,12 @@ use crate::IR_VERSION;
 use crate::anchor::resolve_anchor;
 use crate::ir::{
   Anchor, AnchorRange, Backdrop, BackdropPreset, CameraMode, CameraSpec, CanvasConfig,
-  CanvasPreset, Card, ChromeStyle, CoverSpec, Document, FocusItem, FocusMode, FocusSpec, MapEntry,
-  MatrixCellHighlight, MatrixCoord, Meta, MetaBadge, Overrides, PointerPosition, SequenceCard,
-  SequenceStep, ShadowStyle, SingleCard, TerminalDock, ThemeConfig, ThemePreset, Tone,
-  TransitionKind, ValueLens, VisualArray, VisualCellHighlight, VisualList, VisualMap, VisualMatrix,
-  VisualPanel, VisualPlacement, VisualPointer, VisualQueue, VisualRange, VisualStack, VisualWidget,
+  CanvasPreset, Card, ChromeStyle, CoverSpec, Document, FocusItem, FocusMode, FocusSpec, GraphEdge,
+  GraphLayoutMode, GraphNode, GraphPointer, MapEntry, MatrixCellHighlight, MatrixCoord, Meta,
+  MetaBadge, Overrides, PointerPosition, SequenceCard, SequenceStep, ShadowStyle, SingleCard,
+  TerminalDock, ThemeConfig, ThemePreset, Tone, TransitionKind, ValueLens, VisualArray,
+  VisualCellHighlight, VisualGraph, VisualList, VisualMap, VisualMatrix, VisualPanel,
+  VisualPlacement, VisualPointer, VisualQueue, VisualRange, VisualStack, VisualTree, VisualWidget,
   WrapMode,
 };
 
@@ -505,12 +506,14 @@ pub fn trace_schema_spec() -> Value {
         { "kind": "stack", "label": "st", "items": [75, 71] },
         { "kind": "queue", "label": "q", "items": ["A", "B"] },
         { "kind": "map", "label": "freq", "entries": { "a": 2, "b": 1 } },
-        { "kind": "list", "label": "head", "nodes": [10, 20], "pointers": [{ "name": "curr", "index": 1 }] }
+        { "kind": "list", "label": "head", "nodes": [10, 20], "pointers": [{ "name": "curr", "index": 1 }] },
+        { "kind": "tree", "label": "min_heap", "nodes": [2, 5, 4, 9, null, 6], "show_indices": true, "pointers": [{ "name": "i", "index": 1 }], "active_edges": [1] },
+        { "kind": "graph", "label": "dijkstra", "layout": "coords", "directed": true, "nodes": [{ "id": "A", "badge": "d=0", "x": 0.15, "y": 0.5 }, { "id": "B", "badge": "d=2", "x": 0.85, "y": 0.5 }], "edges": [{ "from": "A", "to": "B", "weight": 2, "active": true }], "pointers": [{ "name": "u", "node": "B" }] }
       ]
     },
     "auto_compiler_features": [
       "Auto-diffs consecutive `vars` into `old -> new` Value Lenses with `changed: true` pulse.",
-      "Auto-diffs consecutive `array`/`matrix`/`stack`/`queue`/`map`/`list` values to inject `changed: true` highlights.",
+      "Auto-diffs consecutive `array`/`matrix`/`stack`/`queue`/`map`/`list`/`tree`/`graph` values to inject `changed: true` highlights.",
       "Auto-synthesizes verified semantic `match` anchors from 1-based `line` numbers (immune to line drift).",
       "Supports `--dedup`, `--max-steps N` (keyframe sampling), and `--with-cover` (typographic cover slide)."
     ],
@@ -721,7 +724,7 @@ fn parse_trace_widget(val: &Value, line_no: usize) -> Result<VisualWidget, Trace
     .ok_or_else(|| TraceError::InvalidRecord {
       line: line_no,
       message:
-        "visual widget missing required `kind` (`array`/`matrix`/`stack`/`queue`/`map`/`list`)"
+        "visual widget missing required `kind` (`array`/`matrix`/`stack`/`queue`/`map`/`list`/`tree`/`graph`)"
           .to_string(),
     })?;
   let label = obj
@@ -897,13 +900,245 @@ fn parse_trace_widget(val: &Value, line_no: usize) -> Result<VisualWidget, Trace
         highlights,
       }))
     }
+    "tree" => {
+      let nodes = parse_optional_string_list(obj.get("nodes"), "tree.nodes", line_no)?;
+      let show_indices = obj
+        .get("show_indices")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+      let pointers = parse_pointers(obj.get("pointers"), line_no)?;
+      let highlights = parse_cell_highlights(obj.get("highlights"), line_no)?;
+      let mut active_edges = Vec::new();
+      if let Some(Value::Array(arr)) = obj.get("active_edges") {
+        for item in arr {
+          let idx = item.as_u64().ok_or_else(|| TraceError::InvalidRecord {
+            line: line_no,
+            message: "`tree.active_edges` entries must be non-negative integer slot indices"
+              .to_string(),
+          })? as usize;
+          active_edges.push(idx);
+        }
+      }
+      Ok(VisualWidget::Tree(VisualTree {
+        label,
+        nodes,
+        show_indices,
+        pointers,
+        highlights,
+        active_edges,
+        tone: parse_tone_opt(obj.get("tone")).unwrap_or(Tone::Accent),
+      }))
+    }
+    "graph" => {
+      let layout = match obj
+        .get("layout")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_ascii_lowercase())
+        .as_deref()
+      {
+        Some("grid") => GraphLayoutMode::Grid,
+        Some("coords") => GraphLayoutMode::Coords,
+        _ => GraphLayoutMode::Circle,
+      };
+      let directed = obj.get("directed").and_then(Value::as_bool).unwrap_or(true);
+      let nodes = parse_graph_nodes(obj.get("nodes"), line_no)?;
+      let edges = parse_graph_edges(obj.get("edges"), line_no)?;
+      let pointers = parse_graph_pointers(obj.get("pointers"), line_no)?;
+      Ok(VisualWidget::Graph(VisualGraph {
+        label,
+        layout,
+        directed,
+        nodes,
+        edges,
+        pointers,
+      }))
+    }
     other => Err(TraceError::InvalidRecord {
       line: line_no,
       message: format!(
-        "unsupported visual widget kind '{other}' (expected array, matrix, stack, queue, map, or list)"
+        "unsupported visual widget kind '{other}' (expected array, matrix, stack, queue, map, list, tree, or graph)"
       ),
     }),
   }
+}
+
+fn parse_optional_string_list(
+  val: Option<&Value>,
+  field: &str,
+  line_no: usize,
+) -> Result<Vec<Option<String>>, TraceError> {
+  match val {
+    Some(Value::Array(arr)) => Ok(
+      arr
+        .iter()
+        .map(|v| {
+          if v.is_null() {
+            None
+          } else {
+            Some(json_scalar_to_string(v))
+          }
+        })
+        .collect(),
+    ),
+    None => Ok(Vec::new()),
+    Some(_) => Err(TraceError::InvalidRecord {
+      line: line_no,
+      message: format!("`{field}` must be a JSON array"),
+    }),
+  }
+}
+
+fn parse_graph_nodes(val: Option<&Value>, line_no: usize) -> Result<Vec<GraphNode>, TraceError> {
+  let Some(Value::Array(arr)) = val else {
+    return Ok(Vec::new());
+  };
+  let mut out = Vec::with_capacity(arr.len());
+  for item in arr {
+    match item {
+      Value::String(id) => out.push(GraphNode {
+        id: id.clone(),
+        label: None,
+        badge: None,
+        x: None,
+        y: None,
+        tone: None,
+        changed: false,
+        dimmed: false,
+      }),
+      Value::Object(obj) => {
+        let id =
+          obj
+            .get("id")
+            .map(json_scalar_to_string)
+            .ok_or_else(|| TraceError::InvalidRecord {
+              line: line_no,
+              message: "graph node missing required `id`".to_string(),
+            })?;
+        out.push(GraphNode {
+          id,
+          label: obj
+            .get("label")
+            .filter(|v| !v.is_null())
+            .map(json_scalar_to_string),
+          badge: obj
+            .get("badge")
+            .filter(|v| !v.is_null())
+            .map(json_scalar_to_string),
+          x: obj.get("x").and_then(Value::as_f64).map(|v| v as f32),
+          y: obj.get("y").and_then(Value::as_f64).map(|v| v as f32),
+          tone: parse_tone_opt(obj.get("tone")),
+          changed: obj.get("changed").and_then(Value::as_bool).unwrap_or(false),
+          dimmed: obj.get("dimmed").and_then(Value::as_bool).unwrap_or(false),
+        });
+      }
+      _ => {
+        return Err(TraceError::InvalidRecord {
+          line: line_no,
+          message: "graph.nodes[] entries must be node objects or string ids".to_string(),
+        });
+      }
+    }
+  }
+  Ok(out)
+}
+
+fn parse_graph_edges(val: Option<&Value>, line_no: usize) -> Result<Vec<GraphEdge>, TraceError> {
+  let Some(Value::Array(arr)) = val else {
+    return Ok(Vec::new());
+  };
+  let mut out = Vec::with_capacity(arr.len());
+  for item in arr {
+    match item {
+      Value::Array(tup) if tup.len() == 2 || tup.len() == 3 => {
+        out.push(GraphEdge {
+          from: json_scalar_to_string(&tup[0]),
+          to: json_scalar_to_string(&tup[1]),
+          weight: tup
+            .get(2)
+            .filter(|v| !v.is_null())
+            .map(json_scalar_to_string),
+          tone: None,
+          active: false,
+          dimmed: false,
+        });
+      }
+      Value::Object(obj) => {
+        let from =
+          obj
+            .get("from")
+            .map(json_scalar_to_string)
+            .ok_or_else(|| TraceError::InvalidRecord {
+              line: line_no,
+              message: "graph edge missing `from`".to_string(),
+            })?;
+        let to =
+          obj
+            .get("to")
+            .map(json_scalar_to_string)
+            .ok_or_else(|| TraceError::InvalidRecord {
+              line: line_no,
+              message: "graph edge missing `to`".to_string(),
+            })?;
+        out.push(GraphEdge {
+          from,
+          to,
+          weight: obj
+            .get("weight")
+            .filter(|v| !v.is_null())
+            .map(json_scalar_to_string),
+          tone: parse_tone_opt(obj.get("tone")),
+          active: obj.get("active").and_then(Value::as_bool).unwrap_or(false),
+          dimmed: obj.get("dimmed").and_then(Value::as_bool).unwrap_or(false),
+        });
+      }
+      _ => {
+        return Err(TraceError::InvalidRecord {
+          line: line_no,
+          message: "graph.edges[] entries must be `{from, to, ...}` objects or `[from, to, weight?]` arrays".to_string(),
+        });
+      }
+    }
+  }
+  Ok(out)
+}
+
+fn parse_graph_pointers(
+  val: Option<&Value>,
+  line_no: usize,
+) -> Result<Vec<GraphPointer>, TraceError> {
+  let Some(Value::Array(arr)) = val else {
+    return Ok(Vec::new());
+  };
+  let mut out = Vec::with_capacity(arr.len());
+  for p in arr {
+    let Some(po) = p.as_object() else {
+      return Err(TraceError::InvalidRecord {
+        line: line_no,
+        message: "graph pointer item must be a JSON object".to_string(),
+      });
+    };
+    let name = po
+      .get("name")
+      .and_then(Value::as_str)
+      .ok_or_else(|| TraceError::InvalidRecord {
+        line: line_no,
+        message: "graph pointer missing `name`".to_string(),
+      })?
+      .to_string();
+    let node =
+      po.get("node")
+        .map(json_scalar_to_string)
+        .ok_or_else(|| TraceError::InvalidRecord {
+          line: line_no,
+          message: format!("graph pointer '{name}' missing `node`"),
+        })?;
+    out.push(GraphPointer {
+      name,
+      node,
+      tone: parse_tone_opt(po.get("tone")).unwrap_or(Tone::Accent),
+    });
+  }
+  Ok(out)
 }
 
 fn parse_string_list(
@@ -1470,6 +1705,42 @@ fn auto_diff_visual_widgets(prev: &[VisualWidget], cur: &mut [VisualWidget]) -> 
           }
         }
       }
+      (VisualWidget::Tree(a), VisualWidget::Tree(b)) => {
+        for (i, val_opt) in b.nodes.iter().enumerate() {
+          if val_opt.is_some() && a.nodes.get(i) != Some(val_opt) {
+            if let Some(existing) = b.highlights.iter_mut().find(|h| h.index == i) {
+              if !existing.changed {
+                existing.changed = true;
+                count += 1;
+              }
+            } else {
+              b.highlights.push(VisualCellHighlight {
+                index: i,
+                tone: Tone::Success,
+                changed: true,
+                dimmed: false,
+              });
+              count += 1;
+            }
+          }
+        }
+      }
+      (VisualWidget::Graph(a), VisualWidget::Graph(b)) => {
+        for node in &mut b.nodes {
+          let prev_node = a.nodes.iter().find(|pn| pn.id == node.id);
+          let mutated = match prev_node {
+            None => true,
+            Some(pn) => pn.badge != node.badge || pn.label != node.label,
+          };
+          if mutated && !node.changed {
+            node.changed = true;
+            if node.tone.is_none() {
+              node.tone = Some(Tone::Success);
+            }
+            count += 1;
+          }
+        }
+      }
       _ => {}
     }
   }
@@ -1571,5 +1842,40 @@ mod tests {
       panic!("expected map");
     };
     assert!(mp.entries.iter().any(|e| e.key == "a" && e.changed));
+  }
+
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn compiles_tree_and_graph_trace_jsonl_with_auto_diff_and_strict_lint() {
+    let trace = r#"{"kind":"meta","slug":"heap-dijkstra-trace","title":"Heap Sift-Up & Dijkstra Relaxation","language":"python","code":"heap[i], heap[p] = heap[p], heap[i]\ndist[v] = min(dist[v], dist[u] + w)\n"}
+{"id":"before","line":1,"title":"Before swap & relax","vars":{"i":3,"dB":"inf"},"visual":[{"kind":"tree","label":"min_heap","nodes":[2,5,4,1],"show_indices":true,"pointers":[{"name":"i","index":3,"tone":"accent"}],"active_edges":[3]},{"kind":"graph","label":"G","layout":"coords","directed":true,"nodes":[{"id":"A","badge":"d=0","x":0.15,"y":0.5},{"id":"B","badge":"d=∞","x":0.85,"y":0.5}],"edges":[["A","B",4]],"pointers":[{"name":"u","node":"A","tone":"info"}]}]}
+{"id":"after","line":2,"title":"After swap & relax","vars":{"i":1,"dB":4},"visual":[{"kind":"tree","label":"min_heap","nodes":[2,1,4,5],"show_indices":true,"pointers":[{"name":"i","index":1,"tone":"accent"}],"active_edges":[1]},{"kind":"graph","label":"G","layout":"coords","directed":true,"nodes":[{"id":"A","badge":"d=0","x":0.15,"y":0.5},{"id":"B","badge":"d=4","x":0.85,"y":0.5}],"edges":[{"from":"A","to":"B","weight":4,"active":true,"tone":"accent"}],"pointers":[{"name":"u","node":"B","tone":"accent"}]}]}
+"#;
+    let compiled = compile_trace_jsonl(trace, &TraceCompileOptions::default()).expect("compile");
+    assert_eq!(compiled.emitted_steps, 2);
+    // Tree slots 1 and 3 swapped (2 mutations) + Graph node B badge updated (1 mutation) = 3
+    assert!(compiled.auto_changed_cells >= 3);
+
+    let Card::Sequence(ref seq) = compiled.document.card else {
+      panic!("expected sequence");
+    };
+    let vis1 = seq.steps[1].visual.as_ref().expect("step 1 visual");
+    let VisualWidget::Tree(ref t) = vis1.items[0] else {
+      panic!("expected tree");
+    };
+    assert!(t.highlights.iter().any(|h| h.index == 1 && h.changed));
+    assert!(t.highlights.iter().any(|h| h.index == 3 && h.changed));
+    let VisualWidget::Graph(ref g) = vis1.items[1] else {
+      panic!("expected graph");
+    };
+    assert!(g.nodes.iter().any(|n| n.id == "B" && n.changed));
+
+    let mut engine = TextEngine::with_default_fonts();
+    let report = validate_document(&compiled.document, &mut engine);
+    assert!(
+      report.is_strict_ok(),
+      "compiled tree/graph trace must pass strict lint: {:?}",
+      report.diagnostics
+    );
   }
 }

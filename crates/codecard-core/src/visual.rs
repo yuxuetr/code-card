@@ -10,8 +10,9 @@ use std::fmt::Write as _;
 use crate::animate::magic_move::{ease_in_out_cubic, ease_magic_move, lerp, lerp_rect};
 use crate::highlight::{FontStyle, StyledSpan};
 use crate::ir::{
-  MapEntry, MatrixCoord, PointerPosition, Tone, VisualArray, VisualList, VisualMap, VisualMatrix,
-  VisualPanel, VisualPlacement, VisualPointer, VisualQueue, VisualStack, VisualWidget,
+  MapEntry, MatrixCoord, PointerPosition, Tone, VisualArray, VisualGraph, VisualList, VisualMap,
+  VisualMatrix, VisualPanel, VisualPlacement, VisualPointer, VisualQueue, VisualStack, VisualTree,
+  VisualWidget,
 };
 use crate::layout::{LayoutMetrics, LineMissingGlyph, Rect};
 use crate::render::{emit_text_runs, escape_xml, lerp_color};
@@ -244,6 +245,20 @@ pub struct VisualListLayout {
   pub pointers: Vec<VisualPointerLayout>,
 }
 
+/// Laid-out binary tree / heap widget (placeholder box enriched in S14.2 with full vector geometry).
+#[derive(Debug, Clone, PartialEq)]
+pub struct VisualTreeLayout {
+  pub label: Option<WidgetLabelLayout>,
+  pub rect: Rect,
+}
+
+/// Laid-out small teaching graph widget (enriched in S14.2 with full vector geometry).
+#[derive(Debug, Clone, PartialEq)]
+pub struct VisualGraphLayout {
+  pub label: Option<WidgetLabelLayout>,
+  pub rect: Rect,
+}
+
 /// One laid-out widget inside [`VisualPanelLayout`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum VisualWidgetLayout {
@@ -253,6 +268,8 @@ pub enum VisualWidgetLayout {
   Queue(VisualQueueLayout),
   Map(VisualMapLayout),
   List(VisualListLayout),
+  Tree(VisualTreeLayout),
+  Graph(VisualGraphLayout),
 }
 
 impl VisualWidgetLayout {
@@ -266,6 +283,8 @@ impl VisualWidgetLayout {
       Self::Queue(w) => w.rect,
       Self::Map(w) => w.rect,
       Self::List(w) => w.rect,
+      Self::Tree(w) => w.rect,
+      Self::Graph(w) => w.rect,
     }
   }
 }
@@ -365,6 +384,8 @@ pub fn choose_visual_placement(
         VisualWidget::Stack(s) => s.items.len() > 7,
         VisualWidget::Queue(q) => q.items.len() > 7,
         VisualWidget::Map(_) => false,
+        VisualWidget::Tree(t) => t.nodes.len() > 7,
+        VisualWidget::Graph(g) => g.nodes.len() > 6,
       });
       if has_wide_widget {
         return VisualDockSide::Bottom;
@@ -523,6 +544,32 @@ pub fn layout_visual_panel(
       )),
       VisualWidget::List(list) => VisualWidgetLayout::List(layout_list(
         list,
+        &wpath,
+        content_x,
+        cursor_y,
+        avail_w,
+        base_font_size,
+        custom_font,
+        theme,
+        text_engine,
+        mode,
+        metrics,
+      )),
+      VisualWidget::Tree(tree) => VisualWidgetLayout::Tree(layout_tree_audit(
+        tree,
+        &wpath,
+        content_x,
+        cursor_y,
+        avail_w,
+        base_font_size,
+        custom_font,
+        theme,
+        text_engine,
+        mode,
+        metrics,
+      )),
+      VisualWidget::Graph(graph) => VisualWidgetLayout::Graph(layout_graph_audit(
+        graph,
         &wpath,
         content_x,
         cursor_y,
@@ -2344,6 +2391,183 @@ fn layout_empty_placeholder(
   (shaped.runs, x + 10.0, y + h * 0.5 + sz * 0.34, h)
 }
 
+#[allow(clippy::too_many_arguments)]
+fn layout_tree_audit(
+  tree: &VisualTree,
+  path: &str,
+  x: f32,
+  y: f32,
+  avail_w: f32,
+  base_font_size: f32,
+  custom_font: Option<&str>,
+  theme: &ResolvedTheme,
+  text_engine: &mut TextEngine,
+  mode: TextRenderMode,
+  metrics: &mut LayoutMetrics,
+) -> VisualTreeLayout {
+  let mut cy = y;
+  let label = layout_widget_label(
+    tree.label.as_deref(),
+    &format!("{path}.label"),
+    x,
+    cy,
+    base_font_size,
+    custom_font,
+    theme,
+    text_engine,
+    mode,
+    metrics,
+  )
+  .map(|(lbl, next_y)| {
+    cy = next_y;
+    lbl
+  });
+  let sz = (base_font_size * 0.80).clamp(11.0, 15.5);
+  for (ni, slot) in tree.nodes.iter().enumerate() {
+    if let Some(val) = slot.as_deref() {
+      let span = StyledSpan {
+        text: val.to_string(),
+        color: theme.text_fg,
+        bg: None,
+        style: FontStyle::default(),
+        byte_start: 0,
+        byte_end: val.len(),
+      };
+      let shaped = text_engine.shape_spans(&[span], FontRole::Code, sz, custom_font, false, mode);
+      record_missing_glyphs(
+        &format!("{path}.nodes[{ni}]"),
+        &shaped.missing_glyphs,
+        metrics,
+      );
+    }
+  }
+  for (pi, ptr) in tree.pointers.iter().enumerate() {
+    let span = StyledSpan {
+      text: ptr.name.clone(),
+      color: theme.text_fg,
+      bg: None,
+      style: FontStyle::default(),
+      byte_start: 0,
+      byte_end: ptr.name.len(),
+    };
+    let shaped = text_engine.shape_spans(&[span], FontRole::Ui, sz, None, true, mode);
+    record_missing_glyphs(
+      &format!("{path}.pointers[{pi}].name"),
+      &shaped.missing_glyphs,
+      metrics,
+    );
+  }
+  VisualTreeLayout {
+    label,
+    rect: Rect::new(x, y, avail_w, (cy - y + 48.0).max(48.0)),
+  }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn layout_graph_audit(
+  graph: &VisualGraph,
+  path: &str,
+  x: f32,
+  y: f32,
+  avail_w: f32,
+  base_font_size: f32,
+  custom_font: Option<&str>,
+  theme: &ResolvedTheme,
+  text_engine: &mut TextEngine,
+  mode: TextRenderMode,
+  metrics: &mut LayoutMetrics,
+) -> VisualGraphLayout {
+  let mut cy = y;
+  let label = layout_widget_label(
+    graph.label.as_deref(),
+    &format!("{path}.label"),
+    x,
+    cy,
+    base_font_size,
+    custom_font,
+    theme,
+    text_engine,
+    mode,
+    metrics,
+  )
+  .map(|(lbl, next_y)| {
+    cy = next_y;
+    lbl
+  });
+  let sz = (base_font_size * 0.80).clamp(11.0, 15.5);
+  for (ni, node) in graph.nodes.iter().enumerate() {
+    let text = node.label.as_deref().unwrap_or(&node.id);
+    let span = StyledSpan {
+      text: text.to_string(),
+      color: theme.text_fg,
+      bg: None,
+      style: FontStyle::default(),
+      byte_start: 0,
+      byte_end: text.len(),
+    };
+    let shaped = text_engine.shape_spans(&[span], FontRole::Code, sz, custom_font, false, mode);
+    record_missing_glyphs(
+      &format!("{path}.nodes[{ni}]"),
+      &shaped.missing_glyphs,
+      metrics,
+    );
+    if let Some(badge) = node.badge.as_deref() {
+      let bspan = StyledSpan {
+        text: badge.to_string(),
+        color: theme.text_fg,
+        bg: None,
+        style: FontStyle::default(),
+        byte_start: 0,
+        byte_end: badge.len(),
+      };
+      let bshaped = text_engine.shape_spans(&[bspan], FontRole::Code, sz, custom_font, false, mode);
+      record_missing_glyphs(
+        &format!("{path}.nodes[{ni}].badge"),
+        &bshaped.missing_glyphs,
+        metrics,
+      );
+    }
+  }
+  for (ei, edge) in graph.edges.iter().enumerate() {
+    if let Some(weight) = edge.weight.as_deref() {
+      let wspan = StyledSpan {
+        text: weight.to_string(),
+        color: theme.text_fg,
+        bg: None,
+        style: FontStyle::default(),
+        byte_start: 0,
+        byte_end: weight.len(),
+      };
+      let wshaped = text_engine.shape_spans(&[wspan], FontRole::Code, sz, custom_font, false, mode);
+      record_missing_glyphs(
+        &format!("{path}.edges[{ei}].weight"),
+        &wshaped.missing_glyphs,
+        metrics,
+      );
+    }
+  }
+  for (pi, ptr) in graph.pointers.iter().enumerate() {
+    let pspan = StyledSpan {
+      text: ptr.name.clone(),
+      color: theme.text_fg,
+      bg: None,
+      style: FontStyle::default(),
+      byte_start: 0,
+      byte_end: ptr.name.len(),
+    };
+    let pshaped = text_engine.shape_spans(&[pspan], FontRole::Ui, sz, None, true, mode);
+    record_missing_glyphs(
+      &format!("{path}.pointers[{pi}].name"),
+      &pshaped.missing_glyphs,
+      metrics,
+    );
+  }
+  VisualGraphLayout {
+    label,
+    rect: Rect::new(x, y, avail_w, (cy - y + 48.0).max(48.0)),
+  }
+}
+
 fn record_missing_glyphs(
   path: &str,
   hits: &[crate::text::MissingGlyphHit],
@@ -2477,6 +2701,18 @@ pub fn shift_visual_layout_y(panel: &mut VisualPanelLayout, dy: f32) {
           shift_pointer_y(p, dy);
         }
       }
+      VisualWidgetLayout::Tree(t) => {
+        if let Some(ref mut lbl) = t.label {
+          lbl.y += dy;
+        }
+        t.rect.y += dy;
+      }
+      VisualWidgetLayout::Graph(g) => {
+        if let Some(ref mut lbl) = g.label {
+          lbl.y += dy;
+        }
+        g.rect.y += dy;
+      }
     }
   }
 }
@@ -2569,6 +2805,8 @@ pub(crate) fn emit_visual_panel(
       VisualWidgetLayout::Queue(q) => emit_queue(svg, q, theme, pulse_ring, text_mode),
       VisualWidgetLayout::Map(mp) => emit_map(svg, mp, theme, pulse_ring, text_mode),
       VisualWidgetLayout::List(l) => emit_list(svg, l, theme, pulse_ring, text_mode),
+      VisualWidgetLayout::Tree(t) => emit_widget_label(svg, t.label.as_ref(), text_mode),
+      VisualWidgetLayout::Graph(g) => emit_widget_label(svg, g.label.as_ref(), text_mode),
     }
   }
 
@@ -3619,6 +3857,8 @@ fn emit_single_widget(
     VisualWidgetLayout::Queue(q) => emit_queue(svg, q, theme, pulse_ring, text_mode),
     VisualWidgetLayout::Map(mp) => emit_map(svg, mp, theme, pulse_ring, text_mode),
     VisualWidgetLayout::List(l) => emit_list(svg, l, theme, pulse_ring, text_mode),
+    VisualWidgetLayout::Tree(t) => emit_widget_label(svg, t.label.as_ref(), text_mode),
+    VisualWidgetLayout::Graph(g) => emit_widget_label(svg, g.label.as_ref(), text_mode),
   }
 }
 

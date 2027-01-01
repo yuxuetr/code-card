@@ -2526,6 +2526,8 @@ pub fn VisualCardEditor(
                             VisualWidget::Queue(_) => loc.visual_widget_label(VisualWidgetKind::Queue),
                             VisualWidget::Map(_) => loc.visual_widget_label(VisualWidgetKind::Map),
                             VisualWidget::List(_) => loc.visual_widget_label(VisualWidgetKind::List),
+                            VisualWidget::Tree(_) => "Tree / Heap",
+                            VisualWidget::Graph(_) => "Graph",
                           };
                           rsx! {
                             div {
@@ -3347,6 +3349,21 @@ pub fn VisualCardEditor(
                                         );
                                       },
                                     }
+                                  }
+                                }
+                                VisualWidget::Tree(tree) => {
+                                  let lbl = tree.label.as_deref().unwrap_or("tree");
+                                  let n = tree.nodes.iter().filter(|s| s.is_some()).count();
+                                  rsx! {
+                                    div { class: "studio-hint", "{lbl} · {n} node(s)" }
+                                  }
+                                }
+                                VisualWidget::Graph(graph) => {
+                                  let lbl = graph.label.as_deref().unwrap_or("graph");
+                                  let n = graph.nodes.len();
+                                  let e = graph.edges.len();
+                                  rsx! {
+                                    div { class: "studio-hint", "{lbl} · {n} node(s), {e} edge(s)" }
                                   }
                                 }
                               }
