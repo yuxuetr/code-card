@@ -90,6 +90,9 @@ enum KindArg {
   Diff,
   Sequence,
   AlgorithmTrace,
+  AlgorithmBinarySearch,
+  AlgorithmDpKnapsack,
+  AlgorithmMonotonicStack,
   PromptCompare,
   LogTriage,
   SocialCarousel,
@@ -104,6 +107,9 @@ impl From<KindArg> for StarterKind {
       KindArg::Diff => Self::Diff,
       KindArg::Sequence => Self::Sequence,
       KindArg::AlgorithmTrace => Self::AlgorithmTrace,
+      KindArg::AlgorithmBinarySearch => Self::AlgorithmBinarySearch,
+      KindArg::AlgorithmDpKnapsack => Self::AlgorithmDpKnapsack,
+      KindArg::AlgorithmMonotonicStack => Self::AlgorithmMonotonicStack,
       KindArg::PromptCompare => Self::PromptCompare,
       KindArg::LogTriage => Self::LogTriage,
       KindArg::SocialCarousel => Self::SocialCarousel,
@@ -1918,8 +1924,8 @@ mod tests {
       fixture_count += 1;
     }
     assert!(
-      fixture_count >= 10,
-      "expected at least 10 golden fixtures, found {fixture_count}"
+      fixture_count >= 13,
+      "expected at least 13 golden fixtures, found {fixture_count}"
     );
   }
 

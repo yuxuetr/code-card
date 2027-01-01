@@ -1,4 +1,4 @@
-# CodeCard IR v0.1 Quick Reference (v0.6 Feature Set)
+# CodeCard IR v0.1 Quick Reference (v0.7 Algorithm Walkthrough Set)
 
 All top-level and nested objects enforce `deny_unknown_fields`. Unknown keys fail fast with exact `line`/`column` and `Did you mean` hints.
 
@@ -10,6 +10,9 @@ meta:
   slug: "my-card"           # optional (default "code-card"), matches {{code:<slug>}}
   title: "Card Title"       # required, non-empty
   subtitle: "..."           # optional
+  badges:                   # optional complexity / topic pills in header
+    - { text: "Time O(n)", tone: "success" }
+    - { text: "Space O(1)", tone: "info" }
   caption: "..."            # optional
   watermark: "@handle"      # optional right-aligned footer attribution (collision-free with caption)
   alt: "..."                # optional (auto-synthesized if omitted)
@@ -73,22 +76,71 @@ values:                     # Live Value Lens (inline debugger/execution state p
     changed: true           # optional bool (highlights dot & emits Magic Move pulse ring)
 ```
 
+## Execution Cursor & Pure-Vector Data-Structure Panel (`cursor` & `visual`)
+
+```yaml
+cursor: { match: "lo = mid + 1" } # optional Anchor; draws pure-vector ▶ in left gutter & glides in Magic Move
+visual:
+  placement: "auto"         # auto (right on wide landscape, bottom on portrait/a4/wide array) | bottom | right
+  title: "Algorithm State"  # optional dock title
+  note: "Invariant banner"  # optional highlighted algorithm invariant note
+  items:                    # 1+ deterministic pure-vector widgets
+    - kind: "array"
+      label: "nums"
+      values: ["2", "5", "8", "12"]
+      show_indices: true
+      pointers: [{ name: "lo", index: 0, tone: "info", position: "top" }] # position: top | bottom
+      ranges: [{ start: 0, end: 3, label: "search", tone: "accent" }]
+      highlights: [{ index: 2, tone: "success", changed: true, dimmed: false }]
+    - kind: "matrix"
+      label: "dp"
+      row_headers: ["i=0", "i=1"]
+      col_headers: ["c=0", "1", "2"]
+      rows: [["0", "0", "0"], ["0", "1", "3"]]
+      active: { row: 1, col: 2 }
+      sources: [{ row: 0, col: 2 }, { row: 0, col: 0 }]
+      tone: "accent"
+    - kind: "stack"         # open-right U-frame + TOP marker
+      label: "st"
+      items: ["2:75", "3:71"]
+      tone: "info"
+      changed_top: true
+    - kind: "queue"         # open-channel rails + FRONT / BACK markers
+      label: "q"
+      items: ["A", "B", "C"]
+      tone: "accent"
+      changed_front: false
+      changed_back: true
+    - kind: "map"           # sharp-divider key|value capsules
+      label: "freq"
+      entries: [{ key: "a", value: "2", tone: "success", changed: true }]
+    - kind: "list"          # linked nodes + vector -> arrows + optional null
+      label: "head"
+      nodes: ["10", "20", "30"]
+      pointers: [{ name: "curr", index: 1, tone: "accent" }]
+      highlights: [{ index: 1, tone: "success", changed: true }]
+      show_null: true
+```
+
 ## Card Kind Fields
 
-- **`single`**: `filename?`, `language` (req), `line_start?` (1), `code` (req), `focus?`, `diff[]`, `fold[]`, `annotations[]`, `values[]`, `terminal?` (`{ command?, output, exit_code?, ansi? }`).
+- **`single`**: `filename?`, `language` (req), `line_start?` (1), `code` (req), `cursor?`, `focus?`, `diff[]`, `fold[]`, `annotations[]`, `values[]`, `visual?`, `terminal?` (`{ command?, output, exit_code?, ansi? }`).
 - **`split`**: `layout?` (`horizontal` | `vertical`), `ratio?` (`0.25..=0.75`), `left` (`CodePane`), `right` (`CodePane`), `terminal?`.
-  - `CodePane`: `label` (req), `tone?`, `filename?`, `language` (req), `line_start?`, `code` (req), `focus?`, `diff[]`, `fold[]`, `annotations[]`, `values[]`.
+  - `CodePane`: `label` (req), `tone?`, `filename?`, `language` (req), `line_start?`, `code` (req), `cursor?`, `focus?`, `diff[]`, `fold[]`, `annotations[]`, `values[]`.
 - **`diff`**: `filename?`, `language` (req), `line_start?`, `view?` (`word-inline` | `unified`), `before` + `after` OR `patch` (mutually exclusive), `focus?`, `annotations[]`, `terminal?`.
 - **`sequence`**: `filename?`, `language` (req), `line_start?`, `fps?` (`15|24|30|60`), `progress_badge?` (`bool`, renders `01 / 0N` pill), `steps[]` (`>= 2` items).
-  - `SequenceStep`: `id` (req, unique), `title?`, `at?` (`"MM:SS.mmm"`), `duration_ms?` (`3000`), `transition?` (`magic-move|fade|typewriter|cut`), `transition_ms?` (`650`), `camera?` (`{ mode: "fit"|"focus-zoom", zoom?: 1.0..=2.0 }`), `cover?` (`{ eyebrow?, title, subtitle?, tags[], tone? }`, typographic cover slide), `code?` (inherits previous code step when omitted!), `filename?`, `language?` (inherits previous step when omitted; triggers multi-tab IDE chrome automatically when multiple filenames appear!), `focus?`, `diff[]`, `fold[]`, `annotations[]`, `values[]`, `terminal?`.
+  - `SequenceStep`: `id` (req, unique), `title?`, `at?` (`"MM:SS.mmm"`), `duration_ms?` (`3000`), `transition?` (`magic-move|fade|typewriter|cut`), `transition_ms?` (`650`), `camera?` (`{ mode: "fit"|"focus-zoom", zoom?: 1.0..=2.0 }`), `cover?` (`{ eyebrow?, title, subtitle?, tags[], tone? }`, typographic cover slide), `code?` (inherits previous code step when omitted!), `filename?`, `language?` (inherits previous step when omitted; triggers multi-tab IDE chrome automatically when multiple filenames appear!), `cursor?`, `focus?`, `diff[]`, `fold[]`, `annotations[]`, `values[]`, `visual?`, `terminal?`.
 
 ## Whitelisted `theme.tokens` Keys
 
 `canvas_bg`, `card_bg`, `chrome_bg`, `terminal_bg`, `border`, `text_fg`, `gutter_fg`, `title_fg`, `subtitle_fg`, `accent`, `info`, `warning`, `danger`, `success`, `comment`, `keyword`, `string`, `number`, `function`, `type_name`, `constant`, `operator`, `variable`, `attribute`, `macro_name`, `punctuation`, `tag`.
 
-## CLI & MCP v0.6 High-Value Flags
+## CLI & MCP v0.7 High-Value Flags
 
-- **Creative Scaffolds (`codecard init <kind>`)**: `single`, `split`, `diff`, `sequence`, `algorithm-trace`, `prompt-compare`, `log-triage`, `social-carousel`, `multi-tab-flow`.
+- **12 Starter Scaffolds (`codecard init <kind>`)**: `single`, `split`, `diff`, `sequence`, `algorithm-trace`, `algorithm-binary-search`, `algorithm-dp-knapsack`, `algorithm-monotonic-stack`, `prompt-compare`, `log-triage`, `social-carousel`, `multi-tab-flow`.
+- **Real Trace Compiler (`codecard trace import|schema` & MCP `codecard_trace`)**:
+  - `codecard trace schema [--json]`: prints `trace.jsonl` format + Python/JS/Rust 10-line emitters.
+  - `codecard trace import trace.jsonl [--source algo.py] [--lines 1..=30] [--preset ppt-16x9] [--dedup] [--max-steps 8] [--with-cover] -o algo.codecard.yaml`: compiles ground-truth execution JSONL with automatic `vars`/`visual` diffing and verified semantic `match` anchors.
 - **Zero-`ffmpeg` Motion (`codecard video render --format ...`)**: `svg-anim` (pure CSS `@keyframes`, 0 JS, 0 `<foreignObject>`), `apng` (32-bit transparent APNG with hold collapsing), `png-seq`.
 - **Audio SFX & Burned Subtitles (`codecard video render`)**: `--sfx none|subtle|mechanical` (44.1 kHz PCM/WAV aligned to typewriter keystrokes & step chimes), `--burn-subtitles` (with `--srt` or `--tts-json`, pure-vector bottom safe-zone pill outside camera zoom).
 - **Dual-Engine PPTX Injection (`codecard pptx inject`)**: Recognizes `{{code:<slug>}}`, `{{diagram:<slug>}}`, `{{specdraw:<slug>}}`, `{{asset:<slug>}}`, and `descr="codecard:/specdraw:/diagram:/asset:<slug>"`; supports `--specdraw <file.specdraw.yaml>`, `--specdraw-theme`, and `--asset <slug>=<path.png>`.

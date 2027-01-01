@@ -3,9 +3,11 @@
 use codecard_core::ir::{
   Anchor, AnchorRange, Annotation, AnnotationPlacement, Backdrop, BackdropPreset, CameraMode,
   CameraSpec, CanvasConfig, CanvasPreset, Card, ChromeStyle, CodePane, CoverSpec, DiffCard,
-  DiffMark, DiffMarkKind, DiffView, Document, FocusItem, FocusMode, FocusSpec, Meta, Overrides,
-  SequenceCard, SequenceStep, ShadowStyle, SingleCard, SplitCard, SplitLayout, TerminalDock,
-  ThemeConfig, ThemePreset, Tone, TransitionKind, ValueLens, WrapMode,
+  DiffMark, DiffMarkKind, DiffView, Document, FocusItem, FocusMode, FocusSpec, MatrixCoord, Meta,
+  MetaBadge, Overrides, PointerPosition, SequenceCard, SequenceStep, ShadowStyle, SingleCard,
+  SplitCard, SplitLayout, TerminalDock, ThemeConfig, ThemePreset, Tone, TransitionKind, ValueLens,
+  VisualArray, VisualCellHighlight, VisualMatrix, VisualPanel, VisualPlacement, VisualPointer,
+  VisualRange, VisualStack, VisualWidget, WrapMode,
 };
 use codecard_core::{IR_VERSION, IrFormat};
 
@@ -17,6 +19,9 @@ pub enum StarterKind {
   Diff,
   Sequence,
   AlgorithmTrace,
+  AlgorithmBinarySearch,
+  AlgorithmDpKnapsack,
+  AlgorithmMonotonicStack,
   PromptCompare,
   LogTriage,
   SocialCarousel,
@@ -24,13 +29,16 @@ pub enum StarterKind {
 }
 
 impl StarterKind {
-  /// All supported starter template kinds (core + creative v0.6 presets).
+  /// All supported starter template kinds (core + creative v0.6 + algorithm v0.7 presets).
   pub const ALL: &'static [Self] = &[
     Self::Single,
     Self::Split,
     Self::Diff,
     Self::Sequence,
     Self::AlgorithmTrace,
+    Self::AlgorithmBinarySearch,
+    Self::AlgorithmDpKnapsack,
+    Self::AlgorithmMonotonicStack,
     Self::PromptCompare,
     Self::LogTriage,
     Self::SocialCarousel,
@@ -45,6 +53,9 @@ impl StarterKind {
       Self::Diff => "diff",
       Self::Sequence => "sequence",
       Self::AlgorithmTrace => "algorithm-trace",
+      Self::AlgorithmBinarySearch => "algorithm-binary-search",
+      Self::AlgorithmDpKnapsack => "algorithm-dp-knapsack",
+      Self::AlgorithmMonotonicStack => "algorithm-monotonic-stack",
       Self::PromptCompare => "prompt-compare",
       Self::LogTriage => "log-triage",
       Self::SocialCarousel => "social-carousel",
@@ -418,9 +429,22 @@ pub fn starter_document(
       meta: Meta {
         slug: clean_slug,
         title: "Sliding Window · Live State Trace".to_string(),
-        subtitle: Some("Step-by-step variable tracking with Live Value Lenses".to_string()),
+        subtitle: Some("nums = [2, 3, 1, 2, 4], limit = 7".to_string()),
         caption: None,
-        badges: Vec::new(),
+        badges: vec![
+          MetaBadge {
+            text: "Time O(n)".to_string(),
+            tone: Tone::Success,
+          },
+          MetaBadge {
+            text: "Space O(1)".to_string(),
+            tone: Tone::Info,
+          },
+          MetaBadge {
+            text: "Two Pointers".to_string(),
+            tone: Tone::Accent,
+          },
+        ],
         watermark: None,
         alt: None,
         forbidden: Vec::new(),
@@ -457,19 +481,22 @@ pub fn starter_document(
             }),
             cover: None,
             code: Some(
-              "pub fn max_window(nums: &[i32], limit: i32) -> usize {\n  let (mut left, mut sum, mut best) = (0, 0, 0);\n  for right in 0..nums.len() {\n    sum += nums[right];\n    while sum > limit {\n      sum -= nums[left];\n      left += 1;\n    }\n    best = best.max(right - left + 1);\n  }\n  best\n}\n"
+              "pub fn max_win(nums: &[i32], limit: i32) -> usize {\n  let (mut l, mut sum, mut best) = (0, 0, 0);\n  for r in 0..nums.len() {\n    sum += nums[r];\n    while sum > limit {\n      sum -= nums[l];\n      l += 1;\n    }\n    best = best.max(r - l + 1);\n  }\n  best\n}\n"
                 .to_string(),
             ),
             filename: None,
             language: None,
-            cursor: None,
+            cursor: Some(Anchor::Match {
+              pattern: "sum += nums[r];".to_string(),
+              occurrence: 1,
+            }),
             focus: Some(FocusSpec {
               mode: FocusMode::Spotlight,
               dim_opacity: None,
               context_lines: None,
               items: vec![FocusItem {
                 target: Anchor::Match {
-                  pattern: "sum += nums[right];".to_string(),
+                  pattern: "sum += nums[r];".to_string(),
                   occurrence: 1,
                 },
                 tone: Tone::Info,
@@ -480,27 +507,54 @@ pub fn starter_document(
             diff: Vec::new(),
             fold: Vec::new(),
             annotations: Vec::new(),
-            values: vec![
-              ValueLens {
-                target: Anchor::Match {
-                  pattern: "for right in 0..nums.len()".to_string(),
-                  occurrence: 1,
-                },
-                text: "left=0, right=2".to_string(),
-                tone: Tone::Info,
-                changed: false,
+            values: vec![ValueLens {
+              target: Anchor::Match {
+                pattern: "sum += nums[r];".to_string(),
+                occurrence: 1,
               },
-              ValueLens {
-                target: Anchor::Match {
-                  pattern: "sum += nums[right];".to_string(),
-                  occurrence: 1,
-                },
-                text: "sum = 9 (> 7)".to_string(),
-                tone: Tone::Warning,
-                changed: true,
-              },
-            ],
-            visual: None,
+              text: "sum = 8 (> 7)".to_string(),
+              tone: Tone::Warning,
+              changed: true,
+            }],
+            visual: Some(VisualPanel {
+              placement: VisualPlacement::Auto,
+              title: Some("Window State".to_string()),
+              note: Some("sum = 8 exceeds limit 7 -> enter shrink loop".to_string()),
+              items: vec![VisualWidget::Array(VisualArray {
+                label: Some("nums".to_string()),
+                values: vec!["2", "3", "1", "2", "4"]
+                  .into_iter()
+                  .map(str::to_string)
+                  .collect(),
+                show_indices: true,
+                pointers: vec![
+                  VisualPointer {
+                    name: "L".to_string(),
+                    index: 0,
+                    tone: Tone::Info,
+                    position: PointerPosition::Top,
+                  },
+                  VisualPointer {
+                    name: "R".to_string(),
+                    index: 3,
+                    tone: Tone::Accent,
+                    position: PointerPosition::Top,
+                  },
+                ],
+                ranges: vec![VisualRange {
+                  start: 0,
+                  end: 3,
+                  label: Some("sum = 8".to_string()),
+                  tone: Tone::Warning,
+                }],
+                highlights: vec![VisualCellHighlight {
+                  index: 3,
+                  tone: Tone::Warning,
+                  changed: true,
+                  dimmed: false,
+                }],
+              })],
+            }),
             terminal: None,
           },
           SequenceStep {
@@ -518,7 +572,10 @@ pub fn starter_document(
             code: None,
             filename: None,
             language: None,
-            cursor: None,
+            cursor: Some(Anchor::Match {
+              pattern: "l += 1;".to_string(),
+              occurrence: 1,
+            }),
             focus: Some(FocusSpec {
               mode: FocusMode::Spotlight,
               dim_opacity: None,
@@ -527,7 +584,7 @@ pub fn starter_document(
                 target: Anchor::Range {
                   range: AnchorRange {
                     start_match: "while sum > limit {".to_string(),
-                    end_match: "left += 1;".to_string(),
+                    end_match: "l += 1;".to_string(),
                     start_occurrence: 1,
                     end_occurrence: 1,
                   },
@@ -543,24 +600,62 @@ pub fn starter_document(
             values: vec![
               ValueLens {
                 target: Anchor::Match {
-                  pattern: "sum -= nums[left];".to_string(),
+                  pattern: "sum -= nums[l];".to_string(),
                   occurrence: 1,
                 },
-                text: "sum = 6 (<= 7)".to_string(),
+                text: "sum: 8 -> 6".to_string(),
                 tone: Tone::Success,
                 changed: true,
               },
               ValueLens {
                 target: Anchor::Match {
-                  pattern: "left += 1;".to_string(),
+                  pattern: "l += 1;".to_string(),
                   occurrence: 1,
                 },
-                text: "left = 1".to_string(),
-                tone: Tone::Accent,
+                text: "l: 0 -> 1".to_string(),
+                tone: Tone::Info,
                 changed: true,
               },
             ],
-            visual: None,
+            visual: Some(VisualPanel {
+              placement: VisualPlacement::Auto,
+              title: Some("Window State".to_string()),
+              note: Some("Invariant restored: window sum 6 <= 7".to_string()),
+              items: vec![VisualWidget::Array(VisualArray {
+                label: Some("nums".to_string()),
+                values: vec!["2", "3", "1", "2", "4"]
+                  .into_iter()
+                  .map(str::to_string)
+                  .collect(),
+                show_indices: true,
+                pointers: vec![
+                  VisualPointer {
+                    name: "L".to_string(),
+                    index: 1,
+                    tone: Tone::Info,
+                    position: PointerPosition::Top,
+                  },
+                  VisualPointer {
+                    name: "R".to_string(),
+                    index: 3,
+                    tone: Tone::Accent,
+                    position: PointerPosition::Top,
+                  },
+                ],
+                ranges: vec![VisualRange {
+                  start: 1,
+                  end: 3,
+                  label: Some("sum = 6".to_string()),
+                  tone: Tone::Success,
+                }],
+                highlights: vec![VisualCellHighlight {
+                  index: 0,
+                  tone: Tone::Accent,
+                  changed: false,
+                  dimmed: true,
+                }],
+              })],
+            }),
             terminal: None,
           },
           SequenceStep {
@@ -578,14 +673,17 @@ pub fn starter_document(
             code: None,
             filename: None,
             language: None,
-            cursor: None,
+            cursor: Some(Anchor::Match {
+              pattern: "best = best.max(r - l + 1);".to_string(),
+              occurrence: 1,
+            }),
             focus: Some(FocusSpec {
               mode: FocusMode::Spotlight,
               dim_opacity: None,
               context_lines: None,
               items: vec![FocusItem {
                 target: Anchor::Match {
-                  pattern: "best = best.max(right - left + 1);".to_string(),
+                  pattern: "best = best.max(r - l + 1);".to_string(),
                   occurrence: 1,
                 },
                 tone: Tone::Success,
@@ -598,14 +696,758 @@ pub fn starter_document(
             annotations: Vec::new(),
             values: vec![ValueLens {
               target: Anchor::Match {
-                pattern: "best = best.max(right - left + 1);".to_string(),
+                pattern: "best = best.max(r - l + 1);".to_string(),
                 occurrence: 1,
               },
-              text: "best = 3".to_string(),
+              text: "best = 3 ([1, 2, 4])".to_string(),
               tone: Tone::Success,
               changed: true,
             }],
-            visual: None,
+            visual: Some(VisualPanel {
+              placement: VisualPlacement::Auto,
+              title: Some("Window State".to_string()),
+              note: Some("Best valid window [1, 2, 4] achieves length 3".to_string()),
+              items: vec![VisualWidget::Array(VisualArray {
+                label: Some("nums".to_string()),
+                values: vec!["2", "3", "1", "2", "4"]
+                  .into_iter()
+                  .map(str::to_string)
+                  .collect(),
+                show_indices: true,
+                pointers: vec![
+                  VisualPointer {
+                    name: "L".to_string(),
+                    index: 2,
+                    tone: Tone::Info,
+                    position: PointerPosition::Top,
+                  },
+                  VisualPointer {
+                    name: "R".to_string(),
+                    index: 4,
+                    tone: Tone::Success,
+                    position: PointerPosition::Top,
+                  },
+                ],
+                ranges: vec![VisualRange {
+                  start: 2,
+                  end: 4,
+                  label: Some("best = 3".to_string()),
+                  tone: Tone::Success,
+                }],
+                highlights: vec![
+                  VisualCellHighlight {
+                    index: 0,
+                    tone: Tone::Accent,
+                    changed: false,
+                    dimmed: true,
+                  },
+                  VisualCellHighlight {
+                    index: 1,
+                    tone: Tone::Accent,
+                    changed: false,
+                    dimmed: true,
+                  },
+                  VisualCellHighlight {
+                    index: 4,
+                    tone: Tone::Success,
+                    changed: true,
+                    dimmed: false,
+                  },
+                ],
+              })],
+            }),
+            terminal: None,
+          },
+        ],
+      }),
+      overrides: Overrides::default(),
+    },
+    StarterKind::AlgorithmBinarySearch => Document {
+      version: IR_VERSION.to_string(),
+      meta: Meta {
+        slug: clean_slug,
+        title: "Binary Search · Shrinking Invariant".to_string(),
+        subtitle: Some("nums = [2, 5, 8, 12, 16, 23, 38], target = 16".to_string()),
+        caption: None,
+        badges: vec![
+          MetaBadge {
+            text: "Time O(log n)".to_string(),
+            tone: Tone::Success,
+          },
+          MetaBadge {
+            text: "Space O(1)".to_string(),
+            tone: Tone::Info,
+          },
+        ],
+        watermark: None,
+        alt: None,
+        forbidden: Vec::new(),
+      },
+      canvas: CanvasConfig {
+        preset: preset.unwrap_or(CanvasPreset::Ppt16x9),
+        transparent: true,
+        wrap: WrapMode::Auto,
+        ..CanvasConfig::default()
+      },
+      theme: ThemeConfig {
+        preset: theme.unwrap_or(ThemePreset::TokyoNight),
+        chrome: ChromeStyle::Macos,
+        shadow: ShadowStyle::Layered,
+        ..ThemeConfig::default()
+      },
+      card: Card::Sequence(SequenceCard {
+        filename: Some("bsearch.py".to_string()),
+        language: "python".to_string(),
+        line_start: 1,
+        fps: 30,
+        progress_badge: true,
+        steps: vec![
+          SequenceStep {
+            id: "discard_left".to_string(),
+            title: Some("Step 1 · nums[3] = 12 < 16, discard left half".to_string()),
+            at: None,
+            duration_ms: Some(2600),
+            transition: TransitionKind::Cut,
+            transition_ms: 0,
+            camera: Some(CameraSpec {
+              mode: CameraMode::Fit,
+              zoom: None,
+            }),
+            cover: None,
+            code: Some(
+              "def binary_search(nums, target) -> int:\n  lo, hi = 0, len(nums) - 1\n  while lo <= hi:\n    mid = (lo + hi) // 2\n    if nums[mid] == target:\n      return mid\n    if nums[mid] < target:\n      lo = mid + 1\n    else:\n      hi = mid - 1\n  return -1\n"
+                .to_string(),
+            ),
+            filename: None,
+            language: None,
+            cursor: Some(Anchor::Match {
+              pattern: "lo = mid + 1".to_string(),
+              occurrence: 1,
+            }),
+            focus: Some(FocusSpec {
+              mode: FocusMode::Spotlight,
+              dim_opacity: None,
+              context_lines: None,
+              items: vec![FocusItem {
+                target: Anchor::Match {
+                  pattern: "lo = mid + 1".to_string(),
+                  occurrence: 1,
+                },
+                tone: Tone::Accent,
+                badge: Some("1".to_string()),
+                label: Some("12 < 16 -> safely eliminate [0..3]".to_string()),
+              }],
+            }),
+            diff: Vec::new(),
+            fold: Vec::new(),
+            annotations: Vec::new(),
+            values: vec![ValueLens {
+              target: Anchor::Match {
+                pattern: "lo = mid + 1".to_string(),
+                occurrence: 1,
+              },
+              text: "lo: 0 -> 4 (mid=3)".to_string(),
+              tone: Tone::Info,
+              changed: true,
+            }],
+            visual: Some(VisualPanel {
+              placement: VisualPlacement::Auto,
+              title: Some("Sorted Array".to_string()),
+              note: Some("Invariant: target lies inside closed interval nums[lo..=hi]".to_string()),
+              items: vec![VisualWidget::Array(VisualArray {
+                label: Some("nums".to_string()),
+                values: vec!["2", "5", "8", "12", "16", "23", "38"]
+                  .into_iter()
+                  .map(str::to_string)
+                  .collect(),
+                show_indices: true,
+                pointers: vec![
+                  VisualPointer {
+                    name: "lo".to_string(),
+                    index: 4,
+                    tone: Tone::Info,
+                    position: PointerPosition::Top,
+                  },
+                  VisualPointer {
+                    name: "hi".to_string(),
+                    index: 6,
+                    tone: Tone::Warning,
+                    position: PointerPosition::Top,
+                  },
+                  VisualPointer {
+                    name: "mid".to_string(),
+                    index: 3,
+                    tone: Tone::Accent,
+                    position: PointerPosition::Bottom,
+                  },
+                ],
+                ranges: vec![VisualRange {
+                  start: 4,
+                  end: 6,
+                  label: Some("search [4..6]".to_string()),
+                  tone: Tone::Accent,
+                }],
+                highlights: (0..=3)
+                  .map(|index| VisualCellHighlight {
+                    index,
+                    tone: Tone::Accent,
+                    changed: false,
+                    dimmed: true,
+                  })
+                  .collect(),
+              })],
+            }),
+            terminal: None,
+          },
+          SequenceStep {
+            id: "hit_target".to_string(),
+            title: Some("Step 2 · Converge at mid = 4 and return".to_string()),
+            at: None,
+            duration_ms: Some(2800),
+            transition: TransitionKind::MagicMove,
+            transition_ms: 600,
+            camera: Some(CameraSpec {
+              mode: CameraMode::Fit,
+              zoom: None,
+            }),
+            cover: None,
+            code: None,
+            filename: None,
+            language: None,
+            cursor: Some(Anchor::Match {
+              pattern: "return mid".to_string(),
+              occurrence: 1,
+            }),
+            focus: Some(FocusSpec {
+              mode: FocusMode::Spotlight,
+              dim_opacity: None,
+              context_lines: None,
+              items: vec![FocusItem {
+                target: Anchor::Match {
+                  pattern: "return mid".to_string(),
+                  occurrence: 1,
+                },
+                tone: Tone::Success,
+                badge: Some("2".to_string()),
+                label: Some("Exact match nums[4] == 16 in O(log n) probes".to_string()),
+              }],
+            }),
+            diff: Vec::new(),
+            fold: Vec::new(),
+            annotations: Vec::new(),
+            values: vec![ValueLens {
+              target: Anchor::Match {
+                pattern: "return mid".to_string(),
+                occurrence: 1,
+              },
+              text: "return 4".to_string(),
+              tone: Tone::Success,
+              changed: true,
+            }],
+            visual: Some(VisualPanel {
+              placement: VisualPlacement::Auto,
+              title: Some("Sorted Array".to_string()),
+              note: Some("lo = hi = mid = 4 hits target 16 cleanly".to_string()),
+              items: vec![VisualWidget::Array(VisualArray {
+                label: Some("nums".to_string()),
+                values: vec!["2", "5", "8", "12", "16", "23", "38"]
+                  .into_iter()
+                  .map(str::to_string)
+                  .collect(),
+                show_indices: true,
+                pointers: vec![
+                  VisualPointer {
+                    name: "lo".to_string(),
+                    index: 4,
+                    tone: Tone::Info,
+                    position: PointerPosition::Top,
+                  },
+                  VisualPointer {
+                    name: "hi".to_string(),
+                    index: 4,
+                    tone: Tone::Warning,
+                    position: PointerPosition::Top,
+                  },
+                  VisualPointer {
+                    name: "mid".to_string(),
+                    index: 4,
+                    tone: Tone::Success,
+                    position: PointerPosition::Bottom,
+                  },
+                ],
+                ranges: vec![VisualRange {
+                  start: 4,
+                  end: 4,
+                  label: Some("found @ 4".to_string()),
+                  tone: Tone::Success,
+                }],
+                highlights: vec![
+                  VisualCellHighlight {
+                    index: 0,
+                    tone: Tone::Accent,
+                    changed: false,
+                    dimmed: true,
+                  },
+                  VisualCellHighlight {
+                    index: 1,
+                    tone: Tone::Accent,
+                    changed: false,
+                    dimmed: true,
+                  },
+                  VisualCellHighlight {
+                    index: 2,
+                    tone: Tone::Accent,
+                    changed: false,
+                    dimmed: true,
+                  },
+                  VisualCellHighlight {
+                    index: 3,
+                    tone: Tone::Accent,
+                    changed: false,
+                    dimmed: true,
+                  },
+                  VisualCellHighlight {
+                    index: 4,
+                    tone: Tone::Success,
+                    changed: true,
+                    dimmed: false,
+                  },
+                  VisualCellHighlight {
+                    index: 5,
+                    tone: Tone::Accent,
+                    changed: false,
+                    dimmed: true,
+                  },
+                  VisualCellHighlight {
+                    index: 6,
+                    tone: Tone::Accent,
+                    changed: false,
+                    dimmed: true,
+                  },
+                ],
+              })],
+            }),
+            terminal: None,
+          },
+        ],
+      }),
+      overrides: Overrides::default(),
+    },
+    StarterKind::AlgorithmDpKnapsack => Document {
+      version: IR_VERSION.to_string(),
+      meta: Meta {
+        slug: clean_slug,
+        title: "0/1 Knapsack · 2D DP Recurrence".to_string(),
+        subtitle: Some("items = [(1,1), (2,3), (3,4)], capacity W = 4".to_string()),
+        caption: None,
+        badges: vec![
+          MetaBadge {
+            text: "Time O(n·W)".to_string(),
+            tone: Tone::Accent,
+          },
+          MetaBadge {
+            text: "2D DP".to_string(),
+            tone: Tone::Success,
+          },
+        ],
+        watermark: None,
+        alt: None,
+        forbidden: Vec::new(),
+      },
+      canvas: CanvasConfig {
+        preset: preset.unwrap_or(CanvasPreset::Ppt16x9),
+        transparent: true,
+        wrap: WrapMode::Auto,
+        ..CanvasConfig::default()
+      },
+      theme: ThemeConfig {
+        preset: theme.unwrap_or(ThemePreset::Dracula),
+        chrome: ChromeStyle::Macos,
+        shadow: ShadowStyle::Layered,
+        ..ThemeConfig::default()
+      },
+      card: Card::Sequence(SequenceCard {
+        filename: Some("knapsack.py".to_string()),
+        language: "python".to_string(),
+        line_start: 1,
+        fps: 30,
+        progress_badge: true,
+        steps: vec![
+          SequenceStep {
+            id: "row2_c3".to_string(),
+            title: Some("Step 1 · Compute dp[2][3] from two predecessors".to_string()),
+            at: None,
+            duration_ms: Some(2800),
+            transition: TransitionKind::Cut,
+            transition_ms: 0,
+            camera: Some(CameraSpec {
+              mode: CameraMode::Fit,
+              zoom: None,
+            }),
+            cover: None,
+            code: Some(
+              "def knapsack(items, cap: int) -> int:\n  n = len(items)\n  dp = [[0] * (cap + 1) for _ in range(n + 1)]\n  for i, (w, v) in enumerate(items, 1):\n    for c in range(1, cap + 1):\n      skip = dp[i - 1][c]\n      take = dp[i - 1][c - w] + v if c >= w else 0\n      dp[i][c] = max(skip, take)\n  return dp[n][cap]\n"
+                .to_string(),
+            ),
+            filename: None,
+            language: None,
+            cursor: Some(Anchor::Match {
+              pattern: "dp[i][c] = max(skip, take)".to_string(),
+              occurrence: 1,
+            }),
+            focus: Some(FocusSpec {
+              mode: FocusMode::Spotlight,
+              dim_opacity: None,
+              context_lines: None,
+              items: vec![FocusItem {
+                target: Anchor::Range {
+                  range: AnchorRange {
+                    start_match: "skip = dp[i - 1][c]".to_string(),
+                    end_match: "dp[i][c] = max(skip, take)".to_string(),
+                    start_occurrence: 1,
+                    end_occurrence: 1,
+                  },
+                },
+                tone: Tone::Accent,
+                badge: Some("1".to_string()),
+                label: Some("max(skip=1, take=1+3) = 4".to_string()),
+              }],
+            }),
+            diff: Vec::new(),
+            fold: Vec::new(),
+            annotations: Vec::new(),
+            values: vec![ValueLens {
+              target: Anchor::Match {
+                pattern: "dp[i][c] = max(skip, take)".to_string(),
+                occurrence: 1,
+              },
+              text: "dp[2][3] = 4".to_string(),
+              tone: Tone::Accent,
+              changed: true,
+            }],
+            visual: Some(VisualPanel {
+              placement: VisualPlacement::Auto,
+              title: Some("DP Table dp[i][c]".to_string()),
+              note: Some("dp[2][3] = max(dp[1][3]=1, dp[1][1]+3=4) = 4".to_string()),
+              items: vec![VisualWidget::Matrix(VisualMatrix {
+                label: Some("dp".to_string()),
+                row_headers: vec!["i=0", "w1,v1", "w2,v3", "w3,v4"]
+                  .into_iter()
+                  .map(str::to_string)
+                  .collect(),
+                col_headers: vec!["c=0", "1", "2", "3", "4"]
+                  .into_iter()
+                  .map(str::to_string)
+                  .collect(),
+                rows: vec![
+                  vec!["0", "0", "0", "0", "0"],
+                  vec!["0", "1", "1", "1", "1"],
+                  vec!["0", "1", "3", "4", "4"],
+                  vec!["0", "-", "-", "-", "-"],
+                ]
+                .into_iter()
+                .map(|r| r.into_iter().map(str::to_string).collect())
+                .collect(),
+                active: Some(MatrixCoord { row: 2, col: 3 }),
+                sources: vec![
+                  MatrixCoord { row: 1, col: 3 },
+                  MatrixCoord { row: 1, col: 1 },
+                ],
+                highlights: Vec::new(),
+                tone: Tone::Accent,
+              })],
+            }),
+            terminal: None,
+          },
+          SequenceStep {
+            id: "row3_c4".to_string(),
+            title: Some("Step 2 · Optimal solution dp[3][4] = 5".to_string()),
+            at: None,
+            duration_ms: Some(2800),
+            transition: TransitionKind::MagicMove,
+            transition_ms: 600,
+            camera: Some(CameraSpec {
+              mode: CameraMode::Fit,
+              zoom: None,
+            }),
+            cover: None,
+            code: None,
+            filename: None,
+            language: None,
+            cursor: Some(Anchor::Match {
+              pattern: "return dp[n][cap]".to_string(),
+              occurrence: 1,
+            }),
+            focus: Some(FocusSpec {
+              mode: FocusMode::Spotlight,
+              dim_opacity: None,
+              context_lines: None,
+              items: vec![FocusItem {
+                target: Anchor::Match {
+                  pattern: "return dp[n][cap]".to_string(),
+                  occurrence: 1,
+                },
+                tone: Tone::Success,
+                badge: Some("2".to_string()),
+                label: Some("Take items 1 + 3 -> total value 5".to_string()),
+              }],
+            }),
+            diff: Vec::new(),
+            fold: Vec::new(),
+            annotations: Vec::new(),
+            values: vec![ValueLens {
+              target: Anchor::Match {
+                pattern: "return dp[n][cap]".to_string(),
+                occurrence: 1,
+              },
+              text: "return 5".to_string(),
+              tone: Tone::Success,
+              changed: true,
+            }],
+            visual: Some(VisualPanel {
+              placement: VisualPlacement::Auto,
+              title: Some("DP Table dp[i][c]".to_string()),
+              note: Some("dp[3][4] = max(dp[2][4]=4, dp[2][1]+4=5) = 5".to_string()),
+              items: vec![VisualWidget::Matrix(VisualMatrix {
+                label: Some("dp".to_string()),
+                row_headers: vec!["i=0", "w1,v1", "w2,v3", "w3,v4"]
+                  .into_iter()
+                  .map(str::to_string)
+                  .collect(),
+                col_headers: vec!["c=0", "1", "2", "3", "4"]
+                  .into_iter()
+                  .map(str::to_string)
+                  .collect(),
+                rows: vec![
+                  vec!["0", "0", "0", "0", "0"],
+                  vec!["0", "1", "1", "1", "1"],
+                  vec!["0", "1", "3", "4", "4"],
+                  vec!["0", "1", "3", "4", "5"],
+                ]
+                .into_iter()
+                .map(|r| r.into_iter().map(str::to_string).collect())
+                .collect(),
+                active: Some(MatrixCoord { row: 3, col: 4 }),
+                sources: vec![
+                  MatrixCoord { row: 2, col: 4 },
+                  MatrixCoord { row: 2, col: 1 },
+                ],
+                highlights: Vec::new(),
+                tone: Tone::Success,
+              })],
+            }),
+            terminal: None,
+          },
+        ],
+      }),
+      overrides: Overrides::default(),
+    },
+    StarterKind::AlgorithmMonotonicStack => Document {
+      version: IR_VERSION.to_string(),
+      meta: Meta {
+        slug: clean_slug,
+        title: "Monotonic Stack · Daily Temperatures".to_string(),
+        subtitle: Some("temps = [73, 74, 75, 71, 69, 76]".to_string()),
+        caption: None,
+        badges: vec![
+          MetaBadge {
+            text: "Time O(n)".to_string(),
+            tone: Tone::Success,
+          },
+          MetaBadge {
+            text: "Space O(n)".to_string(),
+            tone: Tone::Info,
+          },
+        ],
+        watermark: None,
+        alt: None,
+        forbidden: Vec::new(),
+      },
+      canvas: CanvasConfig {
+        preset: preset.unwrap_or(CanvasPreset::Ppt16x9),
+        transparent: true,
+        wrap: WrapMode::Auto,
+        ..CanvasConfig::default()
+      },
+      theme: ThemeConfig {
+        preset: theme.unwrap_or(ThemePreset::Nord),
+        chrome: ChromeStyle::Macos,
+        shadow: ShadowStyle::Layered,
+        ..ThemeConfig::default()
+      },
+      card: Card::Sequence(SequenceCard {
+        filename: Some("daily_temps.py".to_string()),
+        language: "python".to_string(),
+        line_start: 1,
+        fps: 30,
+        progress_badge: true,
+        steps: vec![
+          SequenceStep {
+            id: "stack_wait".to_string(),
+            title: Some("Step 1 · Decreasing temperatures wait in stack".to_string()),
+            at: None,
+            duration_ms: Some(2600),
+            transition: TransitionKind::Cut,
+            transition_ms: 0,
+            camera: Some(CameraSpec {
+              mode: CameraMode::Fit,
+              zoom: None,
+            }),
+            cover: None,
+            code: Some(
+              "def daily_temps(temps: list[int]) -> list[int]:\n  ans = [0] * len(temps)\n  st: list[int] = []\n  for i, t in enumerate(temps):\n    while st and temps[st[-1]] < t:\n      j = st.pop()\n      ans[j] = i - j\n    st.append(i)\n  return ans\n"
+                .to_string(),
+            ),
+            filename: None,
+            language: None,
+            cursor: Some(Anchor::Match {
+              pattern: "st.append(i)".to_string(),
+              occurrence: 1,
+            }),
+            focus: Some(FocusSpec {
+              mode: FocusMode::Spotlight,
+              dim_opacity: None,
+              context_lines: None,
+              items: vec![FocusItem {
+                target: Anchor::Match {
+                  pattern: "st.append(i)".to_string(),
+                  occurrence: 1,
+                },
+                tone: Tone::Info,
+                badge: Some("1".to_string()),
+                label: Some("75 > 71 > 69 keeps stack strictly decreasing".to_string()),
+              }],
+            }),
+            diff: Vec::new(),
+            fold: Vec::new(),
+            annotations: Vec::new(),
+            values: vec![ValueLens {
+              target: Anchor::Match {
+                pattern: "st.append(i)".to_string(),
+                occurrence: 1,
+              },
+              text: "push idx 4 (69)".to_string(),
+              tone: Tone::Info,
+              changed: true,
+            }],
+            visual: Some(VisualPanel {
+              placement: VisualPlacement::Auto,
+              title: Some("Array + Monotonic Stack".to_string()),
+              note: Some("Invariant: temps along stack remain strictly decreasing".to_string()),
+              items: vec![
+                VisualWidget::Array(VisualArray {
+                  label: Some("temps".to_string()),
+                  values: vec!["73", "74", "75", "71", "69", "76"]
+                    .into_iter()
+                    .map(str::to_string)
+                    .collect(),
+                  show_indices: true,
+                  pointers: vec![VisualPointer {
+                    name: "i".to_string(),
+                    index: 4,
+                    tone: Tone::Accent,
+                    position: PointerPosition::Top,
+                  }],
+                  ranges: Vec::new(),
+                  highlights: vec![VisualCellHighlight {
+                    index: 4,
+                    tone: Tone::Info,
+                    changed: true,
+                    dimmed: false,
+                  }],
+                }),
+                VisualWidget::Stack(VisualStack {
+                  label: Some("st".to_string()),
+                  items: vec!["2:75", "3:71", "4:69"]
+                    .into_iter()
+                    .map(str::to_string)
+                    .collect(),
+                  tone: Tone::Info,
+                  changed_top: true,
+                }),
+              ],
+            }),
+            terminal: None,
+          },
+          SequenceStep {
+            id: "stack_flush".to_string(),
+            title: Some("Step 2 · 76° pops 4, 3, 2 in one sweep".to_string()),
+            at: None,
+            duration_ms: Some(2800),
+            transition: TransitionKind::MagicMove,
+            transition_ms: 600,
+            camera: Some(CameraSpec {
+              mode: CameraMode::Fit,
+              zoom: None,
+            }),
+            cover: None,
+            code: None,
+            filename: None,
+            language: None,
+            cursor: Some(Anchor::Match {
+              pattern: "return ans".to_string(),
+              occurrence: 1,
+            }),
+            focus: Some(FocusSpec {
+              mode: FocusMode::Spotlight,
+              dim_opacity: None,
+              context_lines: None,
+              items: vec![FocusItem {
+                target: Anchor::Match {
+                  pattern: "return ans".to_string(),
+                  occurrence: 1,
+                },
+                tone: Tone::Success,
+                badge: Some("2".to_string()),
+                label: Some("Each index is pushed & popped at most once -> O(n)".to_string()),
+              }],
+            }),
+            diff: Vec::new(),
+            fold: Vec::new(),
+            annotations: Vec::new(),
+            values: vec![ValueLens {
+              target: Anchor::Match {
+                pattern: "return ans".to_string(),
+                occurrence: 1,
+              },
+              text: "ans = [1, 1, 3, 2, 1, 0]".to_string(),
+              tone: Tone::Success,
+              changed: true,
+            }],
+            visual: Some(VisualPanel {
+              placement: VisualPlacement::Auto,
+              title: Some("Array + Monotonic Stack".to_string()),
+              note: Some("Resolved ans[4]=1, ans[3]=2, ans[2]=3 in O(n) total".to_string()),
+              items: vec![
+                VisualWidget::Array(VisualArray {
+                  label: Some("temps".to_string()),
+                  values: vec!["73", "74", "75", "71", "69", "76"]
+                    .into_iter()
+                    .map(str::to_string)
+                    .collect(),
+                  show_indices: true,
+                  pointers: vec![VisualPointer {
+                    name: "i".to_string(),
+                    index: 5,
+                    tone: Tone::Success,
+                    position: PointerPosition::Top,
+                  }],
+                  ranges: Vec::new(),
+                  highlights: vec![VisualCellHighlight {
+                    index: 5,
+                    tone: Tone::Success,
+                    changed: true,
+                    dimmed: false,
+                  }],
+                }),
+                VisualWidget::Stack(VisualStack {
+                  label: Some("st".to_string()),
+                  items: vec!["5:76".to_string()],
+                  tone: Tone::Success,
+                  changed_top: true,
+                }),
+              ],
+            }),
             terminal: None,
           },
         ],

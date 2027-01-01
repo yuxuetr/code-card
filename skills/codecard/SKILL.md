@@ -3,10 +3,14 @@ name: codecard
 license: MIT
 description: >-
   Generate pixel-exact, publication-grade technical code cards (`single`,
-  `split`, `diff`) and transparent AI video code animations (`sequence` with
-  Magic Move, focus-zoom camera, gliding spotlight, typewriter, Live Value
-  Lenses, IDE multi-file tabs, 3:4 social carousels, procedural SFX, burned
-  subtitles, and SRT/TTS sync) from a single declarative IR (`.codecard.yaml` /
+  `split`, `diff`), algorithm walkthroughs (complexity `meta.badges`, debugger
+  `▶` `cursor`, 6 pure-vector data-structure `visual` widgets — `array`,
+  `matrix`, `stack`, `queue`, `map`, `list` — plus zero-hallucination
+  `trace.jsonl` compilation via `codecard trace import` / `codecard_trace`),
+  and transparent AI video code animations (`sequence` with Magic Move,
+  focus-zoom camera, gliding spotlight, typewriter, Live Value Lenses, IDE
+  multi-file tabs, 3:4 social carousels, procedural SFX, burned subtitles, and
+  SRT/TTS sync) from a single declarative IR (`.codecard.yaml` /
   `.codecard.json`) using the Pure-Rust `codecard` CLI or stdio MCP server.
   Eliminates code hallucination, broken indentation, missing CJK/monospace
   fonts, and clipping across SVG, high-DPI transparent PNG, zero-raster vector
@@ -18,8 +22,8 @@ description: >-
   audio mixing). Use whenever the user asks to create code slides for a
   PPT/Keynote deck, code figures for a PDF or paper, Before/After code or
   Prompt comparisons, syntax-highlighted Diff or incident-log cards, 3:4 social
-  carousels, algorithm variable traces, or transparent animated code overlays
-  for technical videos.
+  carousels, algorithm walkthroughs & data-structure state visualizations, or
+  transparent animated code overlays for technical videos.
 ---
 
 # `CodeCard` — AI-Native Declarative Code Cards & Transparent Video Animations
@@ -44,7 +48,10 @@ If using MCP, call `codecard_schema` (`include_schema: false`) to confirm server
 | Before vs After / Dual-language | `split` | `ppt-16x9` or `a4-print` | `academic-print` / `vitesse-light` (PDF) / `tokyo-night` (PPT) |
 | Bugfix / Refactor / PR review | `diff` | `ppt-16x9` | `github-dark` / `gruvbox-dark` (`view: "word-inline"`) |
 | Step-by-step slides / video storyboard | `sequence` | `video-16x9` / `video-9x16` / `ppt-16x9` | `catppuccin-mocha` / `night-owl` / `kanagawa` / `rose-pine` |
-| Algorithm / Debugger variable trace | `algorithm-trace` (`sequence` + `values`) | `ppt-16x9` / `video-16x9` | `tokyo-night` / `catppuccin-mocha` |
+| Algorithm · Sliding Window / Two Pointers | `algorithm-trace` (`sequence` + `visual` `array`) | `ppt-16x9` / `video-16x9` | `tokyo-night` / `catppuccin-mocha` |
+| Algorithm · Binary Search | `algorithm-binary-search` (`array` + stacked pointers) | `ppt-16x9` / `video-16x9` | `tokyo-night` / `ocean` |
+| Algorithm · 2D Dynamic Programming | `algorithm-dp-knapsack` (`matrix` + dep arrows) | `ppt-16x9` / `video-16x9` | `dracula` / `catppuccin-mocha` |
+| Algorithm · Monotonic Stack / Queue | `algorithm-monotonic-stack` (`array` + `stack`) | `ppt-16x9` / `video-16x9` | `nord` / `tokyo-night` |
 | Prompt Engineering Before vs After | `prompt-compare` (`split`) | `ppt-16x9` + `backdrop: "ocean"` | `tokyo-night` / `dracula` |
 | Production ANSI log / incident triage | `log-triage` (`single`, `ansi`) | `ppt-16x9` (`chrome: "terminal"`) | `catppuccin-mocha` / `github-dark` |
 | Xiaohongshu / 3:4 social carousel | `social-carousel` (`sequence` + `cover`) | `social-3x4` (`1080×1440`) | `tokyo-night` + `backdrop: "midnight"` |
@@ -61,7 +68,8 @@ If using MCP, call `codecard_schema` (`include_schema: false`) to confirm server
    - `mode: "box"`: crisp rounded vector outline around each focus group (best for `a4-print` light PDF).
    - `mode: "popout"`: lifts key 1–3 lines into an elevated focus card (best for high-impact emphasis).
    - Combine `context_lines: 2` with `focus` to auto-fold long boilerplate into `··· K lines hidden ···`.
-3. **v0.6 Expressive Features**:
+3. **v0.6 / v0.7 Expressive & Algorithm Walkthrough Features**:
+   - **Algorithm Visual Dock (`visual` + `cursor` + `meta.badges`)**: Attach complexity pills (`Time O(n)`, `Space O(1)`), a dedicated pure-vector `▶` execution `cursor` that glides across lines during Magic Move, and a deterministic pure-vector data-structure dock (`array`, `matrix`, `stack`, `queue`, `map`, `list`, plus invariant `note`). Landscape canvases auto-dock `right`; portrait / `a4-print` / wide arrays auto-fall back to `bottom` to protect `min_font_size`.
    - **Live Value Lenses (`values[]`)**: Attach debugger-style runtime state pills (`{ target, text: "sum = 6", tone: "success", changed: true }`) inline at line ends (with automatic below-line collision folding and Magic Move pulse rings when `changed: true`).
    - **Social Carousel Kit (`social-3x4` + `cover` + `progress_badge: true`)**: Author Slide 1 as a typographic cover (`cover: { eyebrow, title, subtitle, tags, tone }`) and subsequent steps as locked-geometry code slides with an automatic `01 / 03` page pill — one `sequence` IR exports pixel-locked `--all-steps` PNGs and 0-raster multi-page PDFs.
    - **Multi-File IDE Tabs (`chrome: "tabs"` + per-step `language`)**: Switch files (`src/schema.rs` → `web/client.ts` → `scripts/verify.sh`) across `sequence` steps with automatic language highlighting and gliding active tab transitions.
@@ -73,13 +81,16 @@ Consult [references/ir-quickref.md](references/ir-quickref.md) for the exact fie
 ## 2. Mandatory 3-Step Self-Healing Workflow (1–2 Turns to Zero Warnings)
 
 ### Step 1 — Scaffold or Author IR
-Start from any of the 9 clean 0-lint scaffolds via CLI or MCP:
+Start from any of the 12 clean 0-lint scaffolds via CLI or MCP:
 
 ```bash
 codecard init single --slug tokio-mutex --preset ppt-16x9 --theme tokyo-night -o card.codecard.yaml
-# Or creative v0.6 scaffolds:
+# Algorithm walkthrough scaffolds (with meta.badges, cursor ▶, values, and visual dock):
+codecard init algorithm-binary-search --slug bsearch -o bsearch.codecard.yaml
+codecard init algorithm-dp-knapsack --slug knapsack -o knapsack.codecard.yaml
+codecard init algorithm-monotonic-stack --slug temps -o temps.codecard.yaml
+# Creative scaffolds:
 codecard init social-carousel --slug rust-async-tips -o carousel.codecard.yaml
-codecard init algorithm-trace --slug sliding-window -o trace.codecard.yaml
 codecard init multi-tab-flow --slug fullstack-order -o flow.codecard.yaml
 ```
 
@@ -128,6 +139,33 @@ codecard from-file src/auth.rs --git HEAD~3..HEAD --sequence --preset video-16x9
 ```
 
 *(MCP: call `codecard_from_file` with `file`, optional `lines` / `git` / `sequence` / `focus`.)*
+
+## 2.6 Algorithm Walkthrough Playbook (Zero-Hallucination `trace.jsonl` Pipeline)
+
+Whenever the user asks to explain an algorithm, LeetCode problem, DP recurrence, pointer invariant, or data-structure operation, **NEVER mentally simulate more than 4 steps of DP tables or pointer indices**:
+
+1. **Run real code to emit `trace.jsonl`**:
+   ```bash
+   # Print the exact 10-line Python / JS / Rust emitter template if needed
+   codecard trace schema
+   # Execute your algorithm script to capture ground-truth states per line
+   python3 run_trace.py > algo.trace.jsonl
+   ```
+2. **Compile deterministically to `.codecard.yaml`** (auto-diffs `vars` into `old -> new` Value Lenses, auto-marks changed cells with `changed: true`, synthesizes verified semantic `match` anchors + `cursor`, and optionally deduplicates or prepends a cover slide):
+   ```bash
+   codecard trace import algo.trace.jsonl \
+     --source algo.py \
+     --preset ppt-16x9 \
+     --dedup \
+     --max-steps 8 \
+     -o algo.codecard.yaml --json
+   ```
+   *(MCP: call the 11th tool **`codecard_trace`** with `action: "schema"` or `action: "import"`, passing `path` or inline `trace_jsonl` + optional `source_path` / `dedup` / `max_steps` / `with_cover`.)*
+3. **Polish teaching notes & strict-validate**: Refine step `title` and `visual.note` invariants, then run `codecard validate algo.codecard.yaml --strict --json` (checks all 15 gates including `VISUAL_OUT_OF_BOUNDS` and `VISUAL_DENSITY_EXCEEDED`).
+4. **Complex Trees / Graphs → Pair with `SpecDraw`**:
+   - Use `codecard` `visual` for the 6 deterministic structures (`array`, `matrix`, `stack`, `queue`, `map`, `list`).
+   - For arbitrary graphs, red-black/AVL trees, or recursion DAGs, draw the topology in `SpecDraw` (`.specdraw.yaml`) and combine via `codecard video composite --base graph.specdraw.yaml --overlay algo.webm --layout split-h` or `codecard pptx inject deck.pptx algo.codecard.yaml --specdraw graph.specdraw.yaml`.
+5. **Single Source → Multi-Deliverable Output**: From that one validated `.codecard.yaml`, export progressive `.pptx` slides, 0-raster multi-page `.pdf` handouts (`--all-steps`), 3:4 social carousels (`--with-cover`), zero-`ffmpeg` `svg-anim`/`apng` README animations, and 1080p Alpha/MP4 explainer videos (`--sfx` + `--burn-subtitles`).
 
 ## 3. Existing `.pptx` Dual-Engine Template Injection (`CodeCard` × `SpecDraw`)
 
@@ -205,7 +243,7 @@ When asked to deliver a complete technical presentation, architecture review pac
    - Embed fenced ` ```specdraw ` and ` ```codecard ` blocks in Markdown; run `specdraw md docs/ --write` + `codecard md docs/ --write`, and enforce zero staleness in CI with `--check --strict`.
    - For animated README walkthroughs without video hosting, embed `--format svg-anim` or `--format apng`.
 
-## 6. Quick Diagnostic Repair Reference (All 13 Gates)
+## 6. Quick Diagnostic Repair Reference (All 15 Gates)
 
 | Code | Auto-fix | Immediate Fix |
 | :--- | :---: | :--- |
@@ -222,6 +260,8 @@ When asked to deliver a complete technical presentation, architecture review pac
 | `ORPHAN_OVERRIDE` | Yes | Run `--fix` or `codecard fmt --prune-overrides --write` |
 | `FORBIDDEN_TERM` | No | Remove matched term listed in `meta.forbidden` (checked across title, code, labels, values, cover) |
 | `INVALID_TIMELINE` | No | Ensure `>= 2` steps, monotonic `at` (`MM:SS.mmm`), and `transition_ms < duration_ms` |
+| `VISUAL_OUT_OF_BOUNDS` | No | Fix out-of-range array/list pointer, range (`start <= end < len`), highlight index, or uneven matrix rows |
+| `VISUAL_DENSITY_EXCEEDED` | No | Trim teaching input size (`array <= 16`, `matrix <= 8x10`, `list <= 10`) or use `visual.placement: "bottom"` |
 
 ## 7. Optional `PostToolUse` Auto-Validation Hook
 

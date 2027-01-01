@@ -27,6 +27,7 @@ meta:                          # 必填，文档元数据、交付文件名与�
   slug: "tokio-mutex-guard"    # 可选，默认 "code-card"，用于导出文件名与 PPTX 占位槽 {{code:<slug>}}
   title: "Avoid Holding Mutex Across .await" # 必填，卡片语义标题
   subtitle: null               # 可选，副标题/场景说明
+  badges: []                   # 可选，标题区复杂度/算法标签徽章 [{ text: "Time O(n)", tone?: "success" }]
   caption: null                # 可选，图注（文档/PDF 场景）
   watermark: null              # 可选，右下角创作者署名/项目角标（自动与 caption 避碰并适配渐变背景高对比墨色）
   alt: null                    # 可选，无障碍描述与 SVG <desc>（省略时自动合成）
@@ -177,11 +178,13 @@ annotations:
 | `language` | `String` | 是 | — | `two-face` 199 语言名/扩展名，或 `"ansi"` / `"text"` |
 | `line_start` | `u32` | 否 | `1` | 起始行号（≥ 1） |
 | `code` | `String` | 是 | — | 代码正文（不可为空或全空白） |
+| `cursor` | `Anchor?` | 否 | `null` | 行级执行指针（在行号左侧独立槽位绘制纯矢量 `▶` 指针，与 `focus` 解耦） |
 | `focus` | `FocusSpec?` | 否 | `null` | 重点单行/多行/多组着重提示 |
 | `diff` | `DiffMark[]` | 否 | `[]` | 手动行级 Diff 标记 `{ target: Anchor, kind: "added" \| "removed" \| "modified" }` |
 | `fold` | `FoldRange[]` | 否 | `[]` | 显式代码折叠 `{ target: Anchor, label?: String }` |
 | `annotations` | `Annotation[]` | 否 | `[]` | 行内 Token 级下划线/框选标注 |
 | `values` | `ValueLens[]` | 否 | `[]` | 行尾执行追踪气泡 `{ target: Anchor, text: String, tone?: Tone, changed?: bool }`（超长行自动折落防碰撞） |
+| `visual` | `VisualPanel?` | 否 | `null` | 声明式纯矢量数据结构面板（`placement`: `auto\|bottom\|right`, `title?`, `note?`, `items[]` 覆盖 `array`/`matrix`/`stack`/`queue`/`map`/`list`，见 [algorithm-walkthrough-design.md](algorithm-walkthrough-design.md)） |
 | `terminal` | `TerminalDock?` | 否 | `null` | 底部终端输出坞 `{ command?: String, output: String, exit_code?: i32, ansi?: bool }` |
 
 ### 5.2 双栏对比 (`kind: "split"`)
@@ -196,7 +199,7 @@ annotations:
 | `right` | `CodePane` | 是 | — | 右/下代码面板 |
 | `terminal` | `TerminalDock?` | 否 | `null` | 底部共享终端验证输出坞 |
 
-**`CodePane` 字段**：`label` (`String`, 必填，如 `"Before · 跨 await 持锁"`), `tone` (`Tone?`), `filename` (`String?`), `language` (`String`, 必填), `line_start` (`u32`, 默认 `1`), `code` (`String`, 必填), `focus` (`FocusSpec?`), `diff` (`DiffMark[]`), `fold` (`FoldRange[]`), `annotations` (`Annotation[]`), `values` (`ValueLens[]`)。
+**`CodePane` 字段**：`label` (`String`, 必填，如 `"Before · 跨 await 持锁"`), `tone` (`Tone?`), `filename` (`String?`), `language` (`String`, 必填), `line_start` (`u32`, 默认 `1`), `code` (`String`, 必填), `cursor` (`Anchor?`), `focus` (`FocusSpec?`), `diff` (`DiffMark[]`), `fold` (`FoldRange[]`), `annotations` (`Annotation[]`), `values` (`ValueLens[]`)。
 
 ### 5.3 语义 Diff 卡 (`kind: "diff"`)
 
@@ -238,7 +241,7 @@ annotations:
 - `camera` (`CameraSpec?`): `{ mode: "fit" | "focus-zoom", zoom?: f32 (1.0..=2.0) }`（`focus-zoom` 在推镜头时平稳放大当前 `focus` 区域）
 - `cover` (`CoverSpec?`): `{ eyebrow?: String, title: String, subtitle?: String, tags?: String[], tone?: Tone }`（排版级封面步，与 `code` 互斥，不拉低后续代码步统一字号）
 - `code` (`String?`): **可选！** 省略时自动继承上一步源码（仅切换 `focus` 聚光灯位置、标注、`values` 或展开终端，零重复代码！）
-- `filename` (`String?`), `language` (`String?`, 可继承上一步语言；多文件名序列或 `chrome: "tabs"` 自动开启多文件 IDE 标签栏与平滑切换), `focus` (`FocusSpec?`), `diff` (`DiffMark[]`), `fold` (`FoldRange[]`), `annotations` (`Annotation[]`), `values` (`ValueLens[]`), `terminal` (`TerminalDock?`)。
+- `filename` (`String?`), `language` (`String?`, 可继承上一步语言；多文件名序列或 `chrome: "tabs"` 自动开启多文件 IDE 标签栏与平滑切换), `cursor` (`Anchor?`, 行号槽纯矢量 `▶` 执行指针，Magic Move 中平滑滑移), `focus` (`FocusSpec?`), `diff` (`DiffMark[]`), `fold` (`FoldRange[]`), `annotations` (`Annotation[]`), `values` (`ValueLens[]`), `visual` (`VisualPanel?`, 跨步几何锁定的 6 类纯矢量数据结构面板), `terminal` (`TerminalDock?`)。
 
 ---
 
@@ -263,7 +266,7 @@ overrides:
 
 ---
 
-## 7. 确定性诊断报告与 11 项标准诊断码契约
+## 7. 确定性诊断报告与 15 项标准诊断码契约
 
 `codecard validate --json` 与 MCP `codecard_validate` 返回统一机器可读结构：
 
@@ -292,7 +295,7 @@ overrides:
 | :--- | :---: | :--- | :---: | :--- |
 | `IR_SCHEMA_ERROR` | Error | YAML/JSON 语法错误、未知字段、缺必填项、非法值域（含 `line`/`column` + `Did you mean`） | 否 | 给出精确路径与合法字段名 |
 | `UNSUPPORTED_LANGUAGE` | Error | `language` 未命中 `two-face` 199 语言表或内置别名 (`ansi`/`text`) | 否 | 给出编辑距离最近的候选语言 |
-| `ANCHOR_NOT_FOUND` | Error | `focus`/`diff`/`fold`/`annotations` 行号越界、反区间或 `match` 未命中 | 否 | 返回实际行号范围与最相近代码行 |
+| `ANCHOR_NOT_FOUND` | Error | `cursor`/`focus`/`diff`/`fold`/`annotations`/`values` 行号越界、反区间或 `match` 未命中 | 否 | 返回实际行号范围与最相近代码行 |
 | `EMPTY_CODE` | Error | 源码为空或全空白；或 `diff` 同时缺少 `before`/`after` 与 `patch` | 否 | 提示补全代码或检查互斥字段 |
 | `LINE_OVERFLOW` | Error | `wrap: "none"` 且某行测量宽度超出画布可用版心 | 是（自动切换 `wrap: "auto"` 或在 `auto` 画布下放宽宽度） | 返回溢出像素与最长行号，建议折行或缩减行宽 |
 | `FONT_BELOW_MIN` | Error | 自适应缩放后实际字号 `< canvas.min_font_size` | 否 | 提示使用 `context_lines`/`fold` 或拆分为 `sequence` 多步 |
@@ -303,6 +306,8 @@ overrides:
 | `ORPHAN_OVERRIDE` | Warning | `overrides.annotations` 或 `overrides.focus_labels` 中存在已删除的 ID | 是（清理孤立键） | 列出孤立 key 并提示运行 `codecard validate --fix` |
 | `FORBIDDEN_TERM` | Error | 标题、代码、标注或终端输出命中 `meta.forbidden` 禁用词（如泄露内部秘钥/占位词） | 否 | 返回命中字段路径与禁用词 |
 | `INVALID_TIMELINE` | Error | `sequence` 步骤 `at` 时间戳格式非法、时间倒挂、`transition_ms >= step_duration` 或步骤数 `< 2` | 否 | 返回冲突步骤 ID 与建议时间戳 |
+| `VISUAL_OUT_OF_BOUNDS` | Error | `visual` 数组/链表指针、区间、高亮下标越界、`start > end`、矩阵坐标越界或行长度不一致 | 否 | 返回具体 widget 路径与有效索引范围 |
+| `VISUAL_DENSITY_EXCEEDED` | Warning | `visual` 数据规模过大（数组 > 16、矩阵 > 8×10、链表 > 10）或单元格字号低于可读下限 | 否 | 建议裁剪教学输入样例规模或切换 `placement: "bottom"` |
 
 ---
 
@@ -314,3 +319,7 @@ overrides:
 | [pdf-lock-comparison.codecard.yaml](../fixtures/pdf-lock-comparison.codecard.yaml) | `split` | YAML | `a4-print` 矢量 PDF、`academic-print` 亮色主题、`ligatures: false`、`shadow: "layered"`、`focus.mode: "box"` + `context_lines: 2`、双栏 Before/After 对比 |
 | [diff-auth-constant-time.codecard.yaml](../fixtures/diff-auth-constant-time.codecard.yaml) | `diff` | YAML | `ppt-16x9`、`github-dark`、`before`/`after` 语义词级 Diff (`word-inline`)、`focus.mode: "band"`、中文注释与标注气泡 |
 | [video-auth-refactor.codecard.json](../fixtures/video-auth-refactor.codecard.json) | `sequence` | JSON | `video-16x9`、`catppuccin-mocha`、3 步分镜（含 `code` 省略继承、`magic-move`、`popout` 重点行特写、`focus-zoom` 推镜头、时间戳对齐与终端滑入） |
+| [algorithm-sliding-window.codecard.yaml](../fixtures/algorithm-sliding-window.codecard.yaml) | `sequence` | YAML | 滑动窗口算法讲解：`meta.badges`、`cursor` `▶`、Live Value Lenses 与 `visual` `array`（`L`/`R` 指针滑移 + 区间伸缩 + 不变量说明） |
+| [algorithm-binary-search.codecard.yaml](../fixtures/algorithm-binary-search.codecard.yaml) | `sequence` | YAML | 二分查找算法讲解：同下标 `lo`/`hi`/`mid` 多指针防碰撞堆叠、淘汰半区置灰与收缩搜索区间 |
+| [algorithm-dp-knapsack.codecard.yaml](../fixtures/algorithm-dp-knapsack.codecard.yaml) | `sequence` | YAML | 0/1 背包二维 DP 讲解：`matrix` 行列头、`active` 目标格脉冲与 `sources` 依赖转移箭头 |
+| [algorithm-monotonic-stack.codecard.yaml](../fixtures/algorithm-monotonic-stack.codecard.yaml) | `sequence` | YAML | 单调栈每日温度讲解：双图元组合（`array` + `stack` `TOP` 入栈/弹栈脉冲）与实时状态推导 |

@@ -1,0 +1,256 @@
+version: "0.1"
+meta:
+  slug: "binary-search-walkthrough"
+  title: "二分查找：闭区间不变量逐步演示"
+  subtitle: "nums = [2, 5, 8, 12, 16, 23, 38], target = 16"
+  badges:
+    - text: "Time O(log n)"
+      tone: "success"
+    - text: "Space O(1)"
+      tone: "info"
+    - text: "Binary Search"
+      tone: "accent"
+  caption: "每次比较淘汰一半搜索空间，lo/hi/mid 指针逐步收敛至目标下标"
+  watermark: "@codecard · algorithm"
+canvas:
+  preset: "ppt-16x9"
+  backdrop: "ocean"
+  padding: 32
+theme:
+  preset: "tokyo-night"
+  chrome: "macos"
+  shadow: "layered"
+  line_numbers: true
+card:
+  kind: "sequence"
+  filename: "bsearch.py"
+  language: "python"
+  line_start: 1
+  fps: 30
+  progress_badge: true
+  steps:
+    - id: "init"
+      title: "Step 1 · 初始化闭区间 [0..6]"
+      duration_ms: 2400
+      transition: "cut"
+      transition_ms: 0
+      code: |
+        def binary_search(nums, target) -> int:
+          lo, hi = 0, len(nums) - 1
+          while lo <= hi:
+            mid = (lo + hi) // 2
+            if nums[mid] == target:
+              return mid
+            if nums[mid] < target:
+              lo = mid + 1
+            else:
+              hi = mid - 1
+          return -1
+      cursor:
+        match: "lo, hi = 0, len(nums) - 1"
+      focus:
+        mode: "spotlight"
+        items:
+          - target: { match: "lo, hi = 0, len(nums) - 1" }
+            tone: "info"
+            badge: "1"
+            label: "闭区间 [lo, hi] 覆盖整个有序数组"
+      values:
+        - target: { match: "lo, hi = 0, len(nums) - 1" }
+          text: "lo = 0, hi = 6"
+          tone: "info"
+      visual:
+        placement: "auto"
+        title: "有序数组搜索空间"
+        note: "循环不变量：若 target 存在，必然位于闭区间 nums[lo..=hi] 内"
+        items:
+          - kind: "array"
+            label: "nums"
+            values: ["2", "5", "8", "12", "16", "23", "38"]
+            pointers:
+              - name: "lo"
+                index: 0
+                tone: "info"
+              - name: "hi"
+                index: 6
+                tone: "warning"
+            ranges:
+              - start: 0
+                end: 6
+                label: "search [0..6]"
+                tone: "info"
+    - id: "discard_left"
+      title: "Step 2 · mid=3 命中 12 < 16，淘汰左半区"
+      duration_ms: 2600
+      transition: "magic-move"
+      transition_ms: 600
+      cursor:
+        match: "lo = mid + 1"
+      focus:
+        mode: "spotlight"
+        items:
+          - target: { match: "lo = mid + 1" }
+            tone: "accent"
+            badge: "2"
+            label: "nums[3] = 12 < 16，[0..3] 均小于目标，安全右移 lo"
+      values:
+        - target: { match: "mid = (lo + hi) // 2" }
+          text: "mid = 3 (nums[3] = 12)"
+          tone: "accent"
+        - target: { match: "lo = mid + 1" }
+          text: "lo: 0 -> 4"
+          tone: "info"
+          changed: true
+      visual:
+        placement: "auto"
+        title: "有序数组搜索空间"
+        note: "一次比较直接排除 4 个元素，搜索区间折半至 [4..6]"
+        items:
+          - kind: "array"
+            label: "nums"
+            values: ["2", "5", "8", "12", "16", "23", "38"]
+            pointers:
+              - name: "lo"
+                index: 4
+                tone: "info"
+              - name: "hi"
+                index: 6
+                tone: "warning"
+              - name: "mid"
+                index: 3
+                tone: "accent"
+                position: "bottom"
+            ranges:
+              - start: 4
+                end: 6
+                label: "search [4..6]"
+                tone: "accent"
+            highlights:
+              - index: 0
+                dimmed: true
+              - index: 1
+                dimmed: true
+              - index: 2
+                dimmed: true
+              - index: 3
+                tone: "warning"
+                dimmed: true
+    - id: "discard_right"
+      title: "Step 3 · mid=5 命中 23 > 16，淘汰右半区"
+      duration_ms: 2600
+      transition: "magic-move"
+      transition_ms: 600
+      cursor:
+        match: "hi = mid - 1"
+      focus:
+        mode: "spotlight"
+        items:
+          - target: { match: "hi = mid - 1" }
+            tone: "warning"
+            badge: "3"
+            label: "nums[5] = 23 > 16，[5..6] 均大于目标，左移 hi"
+      values:
+        - target: { match: "mid = (lo + hi) // 2" }
+          text: "mid = 5 (nums[5] = 23)"
+          tone: "accent"
+        - target: { match: "hi = mid - 1" }
+          text: "hi: 6 -> 4"
+          tone: "warning"
+          changed: true
+      visual:
+        placement: "auto"
+        title: "有序数组搜索空间"
+        note: "搜索空间继续收敛至单元素闭区间 [4..4]"
+        items:
+          - kind: "array"
+            label: "nums"
+            values: ["2", "5", "8", "12", "16", "23", "38"]
+            pointers:
+              - name: "lo"
+                index: 4
+                tone: "info"
+              - name: "hi"
+                index: 4
+                tone: "warning"
+              - name: "mid"
+                index: 5
+                tone: "accent"
+                position: "bottom"
+            ranges:
+              - start: 4
+                end: 4
+                label: "search [4..4]"
+                tone: "accent"
+            highlights:
+              - index: 0
+                dimmed: true
+              - index: 1
+                dimmed: true
+              - index: 2
+                dimmed: true
+              - index: 3
+                dimmed: true
+              - index: 5
+                tone: "warning"
+                dimmed: true
+              - index: 6
+                dimmed: true
+    - id: "found"
+      title: "Step 4 · mid=4 精确命中目标 16，返回下标 4"
+      duration_ms: 3000
+      transition: "magic-move"
+      transition_ms: 600
+      cursor:
+        match: "return mid"
+      focus:
+        mode: "spotlight"
+        items:
+          - target: { match: "return mid" }
+            tone: "success"
+            badge: "4"
+            label: "仅用 3 次探测定位 target = 16，返回 index = 4"
+      values:
+        - target: { match: "return mid" }
+          text: "return 4 (nums[4] == 16)"
+          tone: "success"
+          changed: true
+      visual:
+        placement: "auto"
+        title: "有序数组搜索空间"
+        note: "lo = hi = mid = 4 汇合命中，总比较次数 <= ceil(log2(n))"
+        items:
+          - kind: "array"
+            label: "nums"
+            values: ["2", "5", "8", "12", "16", "23", "38"]
+            pointers:
+              - name: "lo"
+                index: 4
+                tone: "info"
+              - name: "hi"
+                index: 4
+                tone: "warning"
+              - name: "mid"
+                index: 4
+                tone: "success"
+                position: "bottom"
+            ranges:
+              - start: 4
+                end: 4
+                label: "found @ 4"
+                tone: "success"
+            highlights:
+              - index: 0
+                dimmed: true
+              - index: 1
+                dimmed: true
+              - index: 2
+                dimmed: true
+              - index: 3
+                dimmed: true
+              - index: 4
+                tone: "success"
+                changed: true
+              - index: 5
+                dimmed: true
+              - index: 6
+                dimmed: true

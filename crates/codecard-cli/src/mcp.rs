@@ -232,11 +232,11 @@ fn tool_definitions() -> Value {
     }),
     json!({
       "name": "codecard_init",
-      "description": "Generates a valid, 0-lint starter CodeCard IR document (`single`, `split`, `diff`, `sequence`, or creative presets `algorithm-trace`, `prompt-compare`, `log-triage`, `social-carousel`, `multi-tab-flow`) in YAML or JSON.",
+      "description": "Generates a valid, 0-lint starter CodeCard IR document (`single`, `split`, `diff`, `sequence`, algorithm presets `algorithm-trace`, `algorithm-binary-search`, `algorithm-dp-knapsack`, `algorithm-monotonic-stack`, or creative presets `prompt-compare`, `log-triage`, `social-carousel`, `multi-tab-flow`) in YAML or JSON.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "kind": { "type": "string", "enum": ["single", "split", "diff", "sequence", "algorithm-trace", "prompt-compare", "log-triage", "social-carousel", "multi-tab-flow"] },
+          "kind": { "type": "string", "enum": ["single", "split", "diff", "sequence", "algorithm-trace", "algorithm-binary-search", "algorithm-dp-knapsack", "algorithm-monotonic-stack", "prompt-compare", "log-triage", "social-carousel", "multi-tab-flow"] },
           "slug": { "type": "string" },
           "preset": { "type": "string", "enum": ["auto", "ppt-16x9", "ppt-half", "video-16x9", "video-9x16", "social-3x4", "square", "a4-print"] },
           "theme": { "type": "string", "enum": theme_ids },
@@ -522,6 +522,7 @@ fn tool_schema(args: &Value) -> Value {
     "backdrops": backdrop_ids,
     "focus_modes": ["spotlight", "band", "box", "popout"],
     "card_kinds": ["single", "split", "diff", "sequence"],
+    "visual_widgets": ["array", "matrix", "stack", "queue", "map", "list"],
     "starter_templates": starter_ids,
     "schema": schema_val
   }))
@@ -534,13 +535,16 @@ fn tool_init(args: &Value) -> Value {
     "diff" => StarterKind::Diff,
     "sequence" => StarterKind::Sequence,
     "algorithm-trace" => StarterKind::AlgorithmTrace,
+    "algorithm-binary-search" => StarterKind::AlgorithmBinarySearch,
+    "algorithm-dp-knapsack" => StarterKind::AlgorithmDpKnapsack,
+    "algorithm-monotonic-stack" => StarterKind::AlgorithmMonotonicStack,
     "prompt-compare" => StarterKind::PromptCompare,
     "log-triage" => StarterKind::LogTriage,
     "social-carousel" => StarterKind::SocialCarousel,
     "multi-tab-flow" => StarterKind::MultiTabFlow,
     other => {
       return tool_err(format!(
-        "invalid kind '{other}'; expected single|split|diff|sequence|algorithm-trace|prompt-compare|log-triage|social-carousel|multi-tab-flow"
+        "invalid kind '{other}'; expected single|split|diff|sequence|algorithm-trace|algorithm-binary-search|algorithm-dp-knapsack|algorithm-monotonic-stack|prompt-compare|log-triage|social-carousel|multi-tab-flow"
       ));
     }
   };

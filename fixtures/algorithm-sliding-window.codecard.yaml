@@ -3,12 +3,19 @@ meta:
   slug: "sliding-window-trace"
   title: "滑动窗口最小子数组：单步执行追踪"
   subtitle: "nums = [2, 3, 1, 2, 4, 3], target = 7"
-  caption: "执行追踪气泡（Live Value Lens）直观呈现指针与窗口和的逐步变化"
+  badges:
+    - text: "Time O(n)"
+      tone: "success"
+    - text: "Space O(1)"
+      tone: "info"
+    - text: "Two Pointers"
+      tone: "accent"
+  caption: "执行指针 ▶ + Live Value Lens + 纯矢量数据结构面板协同演示"
   watermark: "@codecard · algorithm-trace"
 canvas:
   preset: "ppt-16x9"
   backdrop: "midnight"
-  padding: 36
+  padding: 32
 theme:
   preset: "catppuccin-mocha"
   chrome: "macos"
@@ -28,103 +35,210 @@ card:
       transition: "cut"
       transition_ms: 0
       code: |
-        pub fn min_subarray_len(target: i32, nums: &[i32]) -> usize {
-          let (mut left, mut sum, mut best) = (0, 0, usize::MAX);
-          for right in 0..nums.len() {
-            sum += nums[right];
+        pub fn min_window(target: i32, nums: &[i32]) -> usize {
+          let (mut l, mut sum, mut best) = (0, 0, usize::MAX);
+          for r in 0..nums.len() {
+            sum += nums[r];
             while sum >= target {
-              best = best.min(right - left + 1);
-              sum -= nums[left];
-              left += 1;
+              best = best.min(r - l + 1);
+              sum -= nums[l];
+              l += 1;
             }
           }
           if best == usize::MAX { 0 } else { best }
         }
+      cursor:
+        match: "sum += nums[r];"
       focus:
         mode: "spotlight"
         items:
-          - target: { match: "sum += nums[right];" }
+          - target: { match: "sum += nums[r];" }
             tone: "info"
             badge: "1"
             label: "窗口 [2, 3, 1, 2] 首次达到目标和 8 >= 7"
       values:
-        - target: { match: "let (mut left, mut sum, mut best)" }
-          text: "left = 0"
-          tone: "info"
-        - target: { match: "sum += nums[right];" }
-          text: "right = 3 · sum = 8"
+        - target: { match: "sum += nums[r];" }
+          text: "r = 3 · sum = 8"
           tone: "accent"
           changed: true
+      visual:
+        placement: "auto"
+        title: "滑动窗口数组状态"
+        note: "触发收缩条件：当前窗口和 8 >= target (7)"
+        items:
+          - kind: "array"
+            label: "nums"
+            values: ["2", "3", "1", "2", "4", "3"]
+            pointers:
+              - name: "L"
+                index: 0
+                tone: "info"
+              - name: "R"
+                index: 3
+                tone: "accent"
+            ranges:
+              - start: 0
+                end: 3
+                label: "sum = 8 (len 4)"
+                tone: "accent"
+            highlights:
+              - index: 3
+                tone: "accent"
+                changed: true
     - id: "shrink_1"
       title: "Step 2 · 记录窗口长度 4 并收缩左边界"
       duration_ms: 2800
       transition: "magic-move"
       transition_ms: 650
+      cursor:
+        match: "l += 1;"
       focus:
         mode: "spotlight"
         items:
           - target:
               range:
-                start_match: "best = best.min(right - left + 1);"
-                end_match: "left += 1;"
+                start_match: "best = best.min(r - l + 1);"
+                end_match: "l += 1;"
             tone: "warning"
             badge: "2"
-            label: "弹出 nums[0]=2 后 sum=6 < 7，退出收缩循环"
+            label: "弹出 nums[0]=2 后 sum=6 < 7，退出 while 循环"
       values:
-        - target: { match: "best = best.min(right - left + 1);" }
-          text: "best = 4  ([2, 3, 1, 2])"
+        - target: { match: "best = best.min(r - l + 1);" }
+          text: "best = 4"
           tone: "success"
           changed: true
-        - target: { match: "sum -= nums[left];" }
-          text: "sum = 8 -> 6"
+        - target: { match: "sum -= nums[l];" }
+          text: "sum: 8 -> 6"
           tone: "warning"
           changed: true
-        - target: { match: "left += 1;" }
-          text: "left = 0 -> 1"
+        - target: { match: "l += 1;" }
+          text: "l: 0 -> 1"
           tone: "info"
           changed: true
+      visual:
+        placement: "auto"
+        title: "滑动窗口数组状态"
+        note: "不变量：每次退出 while 后，窗口和严格 < target (7)"
+        items:
+          - kind: "array"
+            label: "nums"
+            values: ["2", "3", "1", "2", "4", "3"]
+            pointers:
+              - name: "L"
+                index: 1
+                tone: "info"
+              - name: "R"
+                index: 3
+                tone: "accent"
+            ranges:
+              - start: 1
+                end: 3
+                label: "sum = 6 (best=4)"
+                tone: "warning"
+            highlights:
+              - index: 0
+                dimmed: true
     - id: "expand_2"
-      title: "Step 3 · 右指针移至 4，窗口 [3, 1, 2, 4] 和为 10"
+      title: "Step 3 · 纳入 nums[4]=4，连续收缩至长度 3"
       duration_ms: 2800
       transition: "magic-move"
       transition_ms: 650
+      cursor:
+        match: "best = best.min(r - l + 1);"
       focus:
         mode: "spotlight"
         items:
-          - target: { match: "sum += nums[right];" }
+          - target: { match: "best = best.min(r - l + 1);" }
             tone: "accent"
             badge: "3"
-            label: "纳入 nums[4]=4，触发连续收缩寻找更短窗口"
+            label: "窗口 [1, 2, 4] 满足 sum=7，刷新 best = 3"
       values:
-        - target: { match: "sum += nums[right];" }
-          text: "right = 4 · sum = 10"
+        - target: { match: "sum += nums[r];" }
+          text: "r = 4 · sum = 10 -> 7"
           tone: "accent"
-          changed: true
-        - target: { match: "best = best.min(right - left + 1);" }
-          text: "best = 3  ([1, 2, 4])"
+        - target: { match: "best = best.min(r - l + 1);" }
+          text: "best: 4 -> 3"
           tone: "success"
           changed: true
+      visual:
+        placement: "auto"
+        title: "滑动窗口数组状态"
+        note: "连续左移弹出 nums[1]=3，找到更短可行窗口 [1, 2, 4]"
+        items:
+          - kind: "array"
+            label: "nums"
+            values: ["2", "3", "1", "2", "4", "3"]
+            pointers:
+              - name: "L"
+                index: 2
+                tone: "info"
+              - name: "R"
+                index: 4
+                tone: "accent"
+            ranges:
+              - start: 2
+                end: 4
+                label: "sum = 7 (best=3)"
+                tone: "success"
+            highlights:
+              - index: 0
+                dimmed: true
+              - index: 1
+                dimmed: true
+              - index: 4
+                tone: "success"
+                changed: true
     - id: "optimal"
-      title: "Step 4 · 右指针到达末尾，收敛至最优窗口 [4, 3]"
+      title: "Step 4 · 到达末尾，收敛至最优窗口 [4, 3]"
       duration_ms: 3200
       transition: "magic-move"
       transition_ms: 650
+      cursor:
+        match: "if best == usize::MAX { 0 } else { best }"
       focus:
         mode: "spotlight"
         items:
           - target: { match: "if best == usize::MAX { 0 } else { best }" }
             tone: "success"
             badge: "4"
-            label: "单次线性扫描 O(n)，返回最短长度 2"
+            label: "L 与 R 均单调右移，总时间 O(n)，返回最优长度 2"
       values:
-        - target: { match: "best = best.min(right - left + 1);" }
-          text: "left = 4, right = 5 · sum = 7"
-          tone: "info"
         - target: { match: "if best == usize::MAX { 0 } else { best }" }
-          text: "return 2  ([4, 3])"
+          text: "return 2 ([4, 3])"
           tone: "success"
           changed: true
-      terminal:
-        command: "cargo test sliding_window::min_subarray_len"
-        output: "✓ min_subarray_len(7, &[2,3,1,2,4,3]) == 2  (O(n) time, O(1) space)"
-        exit_code: 0
+      visual:
+        placement: "auto"
+        title: "滑动窗口数组状态"
+        note: "最优解 [4, 3] 和为 7，长度 2；每元素最多入窗/出窗各 1 次"
+        items:
+          - kind: "array"
+            label: "nums"
+            values: ["2", "3", "1", "2", "4", "3"]
+            pointers:
+              - name: "L"
+                index: 4
+                tone: "info"
+              - name: "R"
+                index: 5
+                tone: "success"
+            ranges:
+              - start: 4
+                end: 5
+                label: "optimal len = 2"
+                tone: "success"
+            highlights:
+              - index: 0
+                dimmed: true
+              - index: 1
+                dimmed: true
+              - index: 2
+                dimmed: true
+              - index: 3
+                dimmed: true
+              - index: 4
+                tone: "success"
+                changed: true
+              - index: 5
+                tone: "success"
+                changed: true
