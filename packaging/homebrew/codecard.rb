@@ -7,22 +7,22 @@ class Codecard < Formula
   on_macos do
     on_arm do
       url "https://github.com/yuxuetr/code-card/releases/download/v#{version}/codecard-v#{version}-aarch64-apple-darwin.tar.gz"
-      sha256 "101b1575551c8966789df70c3aae369e745757211c805b83a1cdad8c97fbd232"
+      sha256 "ce11ef1158682ed43d3831074922ee1a6d3109b9cbf87abe857a879db90c4ab4"
     end
     on_intel do
       url "https://github.com/yuxuetr/code-card/releases/download/v#{version}/codecard-v#{version}-x86_64-apple-darwin.tar.gz"
-      sha256 "efb720c71326c4c553869d0a645e6f8dcdb37a8ddfa5850bb57140a31bfa75dc"
+      sha256 "a4bce1318b74fa5db0e5407549a54d01582b1875841cd6a43890e8b03fc4d0d8"
     end
   end
 
   on_linux do
     on_arm do
       url "https://github.com/yuxuetr/code-card/releases/download/v#{version}/codecard-v#{version}-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "42e3b33769e6b1624ec307c70ee213c77aafb9b126c3510864b710df95ccd305"
+      sha256 "5c05b8ad4d61f76ec7b570c59a9b5d58e5b25bc4c1df481dc32e4c496a08a033"
     end
     on_intel do
       url "https://github.com/yuxuetr/code-card/releases/download/v#{version}/codecard-v#{version}-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "47deeb564775eebeeade3ade485ea187d5781acc675363d1dbf388dbdf8e2484"
+      sha256 "eff8943b5ab8962583dc8b8c4e2a7b31337f8e06c42822bc9cbfcd2d58793feb"
     end
   end
 
