@@ -406,6 +406,7 @@ pub fn compile_trace_jsonl(
       watermark: meta.watermark,
       alt: None,
       forbidden: Vec::new(),
+      allow_placeholders: false,
     },
     canvas: CanvasConfig {
       preset,

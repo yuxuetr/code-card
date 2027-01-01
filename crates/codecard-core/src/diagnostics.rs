@@ -62,6 +62,12 @@ pub enum DiagnosticCode {
   AmbiguousAnchor,
   /// Layout engine error or pure-vector SVG render invariant violation (`NaN`, `<foreignObject>`, duplicate `id`).
   RenderInvariantViolation,
+  /// Unresolved LLM placeholder or truncation stub (`// ...`, `FIXME`, `<YOUR_...>`) in card content.
+  PlaceholderContent,
+  /// Consecutive `sequence` steps have identical resolved semantic and visual state.
+  RedundantStep,
+  /// Step sets fields ignored by its active mode (e.g., `code`/`focus`/`visual` on a `cover` step).
+  DeadField,
 }
 
 impl DiagnosticCode {
@@ -89,6 +95,9 @@ impl DiagnosticCode {
       Self::IrSyntaxHygiene => "IR_SYNTAX_HYGIENE",
       Self::AmbiguousAnchor => "AMBIGUOUS_ANCHOR",
       Self::RenderInvariantViolation => "RENDER_INVARIANT_VIOLATION",
+      Self::PlaceholderContent => "PLACEHOLDER_CONTENT",
+      Self::RedundantStep => "REDUNDANT_STEP",
+      Self::DeadField => "DEAD_FIELD",
     }
   }
 }

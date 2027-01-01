@@ -19,8 +19,8 @@ use crate::{IR_VERSION, is_supported_ir_version};
 use crate::{IrFormat, detect_ir_format};
 
 pub use syntax::{
-  damerau_levenshtein, extract_location_from_message, prescan_ir_source, suggest_closest,
-  syntax_error_diagnostic, syntax_error_report,
+  damerau_levenshtein, extract_location_from_message, fix_ir_source_hygiene, prescan_ir_source,
+  suggest_closest, syntax_error_diagnostic, syntax_error_report,
 };
 
 /// Errors produced while parsing or serializing CodeCard IR documents.
@@ -310,6 +310,10 @@ pub struct Meta {
   pub alt: Option<String>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub forbidden: Vec<String>,
+  /// Explicit opt-out allowing intentional placeholder snippets (`// ...`, `FIXME`, `<YOUR_...>`)
+  /// when illustrating stubs rather than executable code.
+  #[serde(default, skip_serializing_if = "is_false")]
+  pub allow_placeholders: bool,
 }
 
 /// Target canvas size presets for PPT, PDF, video, and documentation deliverables.

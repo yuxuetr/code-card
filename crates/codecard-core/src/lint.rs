@@ -76,6 +76,17 @@ pub fn parse_timestamp_ms(raw: &str) -> Option<u64> {
 /// and runs all deterministic lint gates.
 #[must_use]
 pub fn validate_source(source: &str, text_engine: &mut TextEngine) -> ValidationReport {
+  validate_source_with_options(source, text_engine, false)
+}
+
+/// Parses raw YAML/JSON IR source and runs all deterministic lint gates, optionally
+/// executing full-step pure-vector SVG render invariant verification (`verify_render`).
+#[must_use]
+pub fn validate_source_with_options(
+  source: &str,
+  text_engine: &mut TextEngine,
+  verify_render: bool,
+) -> ValidationReport {
   let prescan = crate::ir::prescan_ir_source(source);
   let prescan_warnings: Vec<Diagnostic> = prescan
     .iter()
@@ -85,7 +96,7 @@ pub fn validate_source(source: &str, text_engine: &mut TextEngine) -> Validation
 
   match Document::parse_with_diagnostics(source) {
     Ok(doc) => {
-      let mut report = validate_document(&doc, text_engine);
+      let mut report = validate_document_with_options(&doc, text_engine, verify_render);
       if !prescan_warnings.is_empty() {
         let mut combined = prescan_warnings;
         combined.extend(report.diagnostics);
@@ -97,12 +108,23 @@ pub fn validate_source(source: &str, text_engine: &mut TextEngine) -> Validation
   }
 }
 
-/// Runs all 13 deterministic quality gates on a parsed [`Document`].
+/// Runs all deterministic quality gates on a parsed [`Document`].
 #[must_use]
 pub fn validate_document(doc: &Document, text_engine: &mut TextEngine) -> ValidationReport {
+  validate_document_with_options(doc, text_engine, false)
+}
+
+/// Runs all deterministic quality gates on a parsed [`Document`], optionally executing
+/// full-step pure-vector SVG render invariant auditing (`verify_render`).
+#[must_use]
+pub fn validate_document_with_options(
+  doc: &Document,
+  text_engine: &mut TextEngine,
+  verify_render: bool,
+) -> ValidationReport {
   let mut diagnostics = Vec::new();
 
-  // 1. Schema value-range checks (`IR_SCHEMA_ERROR`).
+  // 1. Schema value-range checks (`IR_SCHEMA_ERROR`, including safe `meta.slug`).
   check_schema_ranges(doc, &mut diagnostics);
 
   // 2. Language checks (`UNSUPPORTED_LANGUAGE`).
@@ -111,11 +133,14 @@ pub fn validate_document(doc: &Document, text_engine: &mut TextEngine) -> Valida
   // 3. Empty code / diff mutual-exclusion checks (`EMPTY_CODE`).
   check_empty_code(doc, &mut diagnostics);
 
-  // 4. Forbidden term checks (`FORBIDDEN_TERM`).
+  // 4. Forbidden term checks (`FORBIDDEN_TERM`) and LLM placeholder checks (`PLACEHOLDER_CONTENT`).
   check_forbidden_terms(doc, &mut diagnostics);
+  check_placeholder_content(doc, &mut diagnostics);
 
-  // 5. Sequence timeline checks (`INVALID_TIMELINE`).
+  // 5. Sequence timeline, dead cover fields, and redundant consecutive step checks.
   check_timeline(doc, &mut diagnostics);
+  check_dead_fields(doc, &mut diagnostics);
+  check_redundant_steps(doc, &mut diagnostics);
 
   // 5b. Algorithm visual data-structure panel checks (`VISUAL_OUT_OF_BOUNDS`, `VISUAL_DENSITY_EXCEEDED`).
   check_visual_panels(doc, &mut diagnostics);
@@ -203,10 +228,25 @@ pub fn validate_document(doc: &Document, text_engine: &mut TextEngine) -> Valida
 
   check_contrast(&resolved_theme, &layouts, &mut diagnostics);
 
+  if verify_render
+    && !diagnostics
+      .iter()
+      .any(|d| d.severity == crate::diagnostics::DiagnosticSeverity::Error)
+  {
+    diagnostics.extend(verify_document_render(doc, text_engine));
+  }
+
   ValidationReport::from_diagnostics(diagnostics)
 }
 
-/// Applies safe, lossless automatic fixes (`ORPHAN_OVERRIDE`, `LINE_OVERFLOW`,
+/// Applies safe, lossless raw-text hygiene fixes (stray Markdown fences, leading YAML Tabs,
+/// unquoted numeric `version: 0.1`) prior to IR parsing.
+#[must_use]
+pub fn fix_source_hygiene(source: &str) -> (String, Vec<FixAction>) {
+  crate::ir::fix_ir_source_hygiene(source)
+}
+
+/// Applies safe, lossless automatic fixes (`ORPHAN_OVERRIDE`, `DEAD_FIELD`, `LINE_OVERFLOW`,
 /// `ANNOTATION_COLLISION`) and re-validates `doc`.
 pub fn fix_document(doc: &mut Document, text_engine: &mut TextEngine) -> FixResult {
   let mut actions = Vec::new();
@@ -219,6 +259,37 @@ pub fn fix_document(doc: &mut Document, text_engine: &mut TextEngine) -> FixResu
       path: key_path.clone(),
       description: format!("Removed stale override `{key_path}`"),
     });
+  }
+
+  // Fix 1b: Remove ignored dead fields on `cover` steps (`DEAD_FIELD`).
+  if let Card::Sequence(ref mut seq) = doc.card {
+    for (idx, step) in seq.steps.iter_mut().enumerate() {
+      if step.cover.is_none() {
+        continue;
+      }
+      let clear_opt = |present: bool, field: &str, actions: &mut Vec<FixAction>| {
+        if present {
+          actions.push(FixAction {
+            code: DiagnosticCode::DeadField,
+            path: format!("card.steps[{idx}].{field}"),
+            description: format!("Removed ignored `{field}` from cover step"),
+          });
+        }
+      };
+      clear_opt(step.code.take().is_some(), "code", &mut actions);
+      clear_opt(step.cursor.take().is_some(), "cursor", &mut actions);
+      clear_opt(step.focus.take().is_some(), "focus", &mut actions);
+      clear_opt(!step.diff.is_empty(), "diff", &mut actions);
+      step.diff.clear();
+      clear_opt(!step.fold.is_empty(), "fold", &mut actions);
+      step.fold.clear();
+      clear_opt(!step.annotations.is_empty(), "annotations", &mut actions);
+      step.annotations.clear();
+      clear_opt(!step.values.is_empty(), "values", &mut actions);
+      step.values.clear();
+      clear_opt(step.visual.take().is_some(), "visual", &mut actions);
+      clear_opt(step.terminal.take().is_some(), "terminal", &mut actions);
+    }
   }
 
   // Run initial check to see if overflow or annotation collisions are present.
@@ -321,6 +392,49 @@ fn reset_card_annotations_to_below(card: &mut Card, changed: &mut bool) {
 }
 
 fn check_schema_ranges(doc: &Document, out: &mut Vec<Diagnostic>) {
+  let slug = doc.meta.slug.trim();
+  let slug_unsafe = slug.is_empty()
+    || slug != doc.meta.slug
+    || slug.starts_with('.')
+    || slug.contains("..")
+    || slug.contains("{{")
+    || slug.contains("}}")
+    || !slug
+      .bytes()
+      .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+  if slug_unsafe {
+    let sanitized: String = doc
+      .meta
+      .slug
+      .chars()
+      .map(|c| {
+        if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+          c.to_ascii_lowercase()
+        } else {
+          '-'
+        }
+      })
+      .collect::<String>()
+      .trim_matches('-')
+      .to_string();
+    let suggestion_slug = if sanitized.is_empty() {
+      "code-card".to_string()
+    } else {
+      sanitized
+    };
+    out.push(Diagnostic::error(
+      DiagnosticCode::IrSchemaError,
+      Some("meta.slug"),
+      format!(
+        "Unsafe `meta.slug` '{}' (must contain only ASCII letters, digits, `-`, `_`, `.` with no whitespace, path separators, `..`, or `{{`/`}}`)",
+        doc.meta.slug
+      ),
+      Some(format!(
+        "Set `meta.slug: \"{suggestion_slug}\"` so filenames and `{{{{code:<slug>}}}}` placeholders stay safe."
+      )),
+    ));
+  }
+
   if doc.meta.title.trim().is_empty() {
     out.push(Diagnostic::error(
       DiagnosticCode::IrSchemaError,
@@ -1088,6 +1202,567 @@ fn check_timeline(doc: &Document, out: &mut Vec<Diagnostic>) {
       ));
     }
   }
+}
+
+/// Built-in LLM placeholder / truncation stub detector (`PLACEHOLDER_CONTENT`).
+///
+/// Disabled when `meta.allow_placeholders: true` is explicitly set.
+fn check_placeholder_content(doc: &Document, out: &mut Vec<Diagnostic>) {
+  if doc.meta.allow_placeholders {
+    return;
+  }
+
+  let mut scan = |path: &str, text: &str| {
+    if let Some(hit) = detect_placeholder_in_text(text) {
+      out.push(Diagnostic::warning(
+        DiagnosticCode::PlaceholderContent,
+        Some(path.to_string()),
+        format!("Unresolved AI placeholder or truncation marker '{hit}' detected at `{path}`"),
+        Some("Replace the placeholder with real executable code, or set `meta.allow_placeholders: true` if intentionally illustrating a stub."),
+      ));
+    }
+  };
+
+  scan("meta.title", &doc.meta.title);
+  if let Some(sub) = doc.meta.subtitle.as_deref() {
+    scan("meta.subtitle", sub);
+  }
+  if let Some(cap) = doc.meta.caption.as_deref() {
+    scan("meta.caption", cap);
+  }
+
+  let scan_anns =
+    |prefix: &str, anns: &[crate::ir::Annotation], scan_fn: &mut dyn FnMut(&str, &str)| {
+      for (idx, ann) in anns.iter().enumerate() {
+        scan_fn(&format!("{prefix}[{idx}].label"), &ann.label);
+      }
+    };
+  let scan_focus =
+    |prefix: &str, focus: Option<&FocusSpec>, scan_fn: &mut dyn FnMut(&str, &str)| {
+      if let Some(f) = focus {
+        for (idx, item) in f.items.iter().enumerate() {
+          if let Some(label) = item.label.as_deref() {
+            scan_fn(&format!("{prefix}.items[{idx}].label"), label);
+          }
+        }
+      }
+    };
+  let scan_visual =
+    |prefix: &str, visual: Option<&VisualPanel>, scan_fn: &mut dyn FnMut(&str, &str)| {
+      if let Some(v) = visual {
+        if let Some(t) = v.title.as_deref() {
+          scan_fn(&format!("{prefix}.title"), t);
+        }
+        if let Some(n) = v.note.as_deref() {
+          scan_fn(&format!("{prefix}.note"), n);
+        }
+      }
+    };
+
+  match &doc.card {
+    Card::Single(c) => {
+      scan("card.code", &c.code);
+      scan_focus("card.focus", c.focus.as_ref(), &mut scan);
+      scan_anns("card.annotations", &c.annotations, &mut scan);
+      scan_visual("card.visual", c.visual.as_ref(), &mut scan);
+    }
+    Card::Split(s) => {
+      scan("card.left.code", &s.left.code);
+      scan("card.right.code", &s.right.code);
+      scan_focus("card.left.focus", s.left.focus.as_ref(), &mut scan);
+      scan_focus("card.right.focus", s.right.focus.as_ref(), &mut scan);
+      scan_anns("card.left.annotations", &s.left.annotations, &mut scan);
+      scan_anns("card.right.annotations", &s.right.annotations, &mut scan);
+    }
+    Card::Diff(d) => {
+      if let Some(b) = d.before.as_deref() {
+        scan("card.before", b);
+      }
+      if let Some(a) = d.after.as_deref() {
+        scan("card.after", a);
+      }
+      if let Some(p) = d.patch.as_deref() {
+        scan("card.patch", p);
+      }
+      scan_anns("card.annotations", &d.annotations, &mut scan);
+    }
+    Card::Sequence(seq) => {
+      for (idx, step) in seq.steps.iter().enumerate() {
+        if let Some(cover) = step.cover.as_ref() {
+          scan(&format!("card.steps[{idx}].cover.title"), &cover.title);
+          if let Some(sub) = cover.subtitle.as_deref() {
+            scan(&format!("card.steps[{idx}].cover.subtitle"), sub);
+          }
+        }
+        if let Some(title) = step.title.as_deref() {
+          scan(&format!("card.steps[{idx}].title"), title);
+        }
+        if let Some(code) = step.code.as_deref() {
+          scan(&format!("card.steps[{idx}].code"), code);
+        }
+        scan_focus(
+          &format!("card.steps[{idx}].focus"),
+          step.focus.as_ref(),
+          &mut scan,
+        );
+        scan_anns(
+          &format!("card.steps[{idx}].annotations"),
+          &step.annotations,
+          &mut scan,
+        );
+        scan_visual(
+          &format!("card.steps[{idx}].visual"),
+          step.visual.as_ref(),
+          &mut scan,
+        );
+      }
+    }
+  }
+}
+
+fn detect_placeholder_in_text(text: &str) -> Option<String> {
+  for line in text.lines() {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+      continue;
+    }
+
+    // 1. Commented LLM ellipsis truncation markers (`// ...`, `# ...`, `/* ... */`, `<!-- ... -->`, `-- ...`).
+    if let Some(rest) = trimmed.strip_prefix("//") {
+      let body = rest.trim();
+      if body.starts_with("...") {
+        return Some(trimmed.to_string());
+      }
+    }
+    if let Some(rest) = trimmed.strip_prefix('#') {
+      let body = rest.trim();
+      if body == "..."
+        || body.starts_with("... ")
+        || body.starts_with("...\t")
+        || body.starts_with("....")
+      {
+        return Some(trimmed.to_string());
+      }
+    }
+    if let Some(rest) = trimmed.strip_prefix("--")
+      && !trimmed.starts_with("---")
+    {
+      let body = rest.trim();
+      if body.starts_with("...") {
+        return Some(trimmed.to_string());
+      }
+    }
+    if trimmed.contains("/* ... */")
+      || trimmed.contains("/*...*/")
+      || trimmed.contains("<!-- ... -->")
+    {
+      return Some(trimmed.to_string());
+    }
+
+    // 2. Explicit placeholder sentinel words (case-sensitive / word-boundary safe).
+    if line.contains("TODO_PLACEHOLDER") {
+      return Some("TODO_PLACEHOLDER".to_string());
+    }
+    if contains_standalone_word(line, "FIXME") {
+      return Some("FIXME".to_string());
+    }
+    if contains_standalone_word(line, "PLACEHOLDER") {
+      return Some("PLACEHOLDER".to_string());
+    }
+    if let Some(tag) = find_angle_placeholder(line) {
+      return Some(tag);
+    }
+  }
+  None
+}
+
+fn contains_standalone_word(haystack: &str, needle: &str) -> bool {
+  let bytes = haystack.as_bytes();
+  let mut search_from = 0usize;
+  while let Some(rel) = haystack[search_from..].find(needle) {
+    let start = search_from + rel;
+    let end = start + needle.len();
+    let before_ok =
+      start == 0 || !(bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_');
+    let after_ok =
+      end == bytes.len() || !(bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_');
+    if before_ok && after_ok {
+      return true;
+    }
+    search_from = end;
+  }
+  false
+}
+
+fn find_angle_placeholder(line: &str) -> Option<String> {
+  for prefix in ["<YOUR_", "<INSERT_", "<REPLACE_"] {
+    if let Some(start) = line.find(prefix)
+      && let Some(rel_end) = line[start..].find('>')
+    {
+      let candidate = &line[start..=start + rel_end];
+      if candidate.len() <= 48
+        && candidate[1..candidate.len() - 1]
+          .bytes()
+          .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+      {
+        return Some(candidate.to_string());
+      }
+    }
+  }
+  None
+}
+
+/// Flags code-pane fields set on `cover` steps that are silently ignored at render time (`DEAD_FIELD`).
+fn check_dead_fields(doc: &Document, out: &mut Vec<Diagnostic>) {
+  let Card::Sequence(seq) = &doc.card else {
+    return;
+  };
+  for (idx, step) in seq.steps.iter().enumerate() {
+    if step.cover.is_none() {
+      continue;
+    }
+    let checks: [(&str, bool); 9] = [
+      ("code", step.code.is_some()),
+      ("cursor", step.cursor.is_some()),
+      ("focus", step.focus.is_some()),
+      ("diff", !step.diff.is_empty()),
+      ("fold", !step.fold.is_empty()),
+      ("annotations", !step.annotations.is_empty()),
+      ("values", !step.values.is_empty()),
+      ("visual", step.visual.is_some()),
+      ("terminal", step.terminal.is_some()),
+    ];
+    for (field, is_set) in checks {
+      if is_set {
+        out.push(
+          Diagnostic::warning(
+            DiagnosticCode::DeadField,
+            Some(format!("card.steps[{idx}].{field}")),
+            format!(
+              "Field `{field}` on cover step '{}' is ignored because `cover` replaces the code pane",
+              step.id
+            ),
+            Some("Remove the ignored field from the cover step (or run `codecard validate --fix`)."),
+          )
+          .with_fixable(true),
+        );
+      }
+    }
+  }
+}
+
+/// Flags consecutive `sequence` steps whose resolved semantic and visual state is identical (`REDUNDANT_STEP`).
+fn check_redundant_steps(doc: &Document, out: &mut Vec<Diagnostic>) {
+  let Card::Sequence(seq) = &doc.card else {
+    return;
+  };
+  for idx in 1..seq.steps.len() {
+    let prev = &seq.steps[idx - 1];
+    let cur = &seq.steps[idx];
+    let same_resolved = prev.cover == cur.cover
+      && seq.resolved_code(idx - 1) == seq.resolved_code(idx)
+      && seq.resolved_filename(idx - 1) == seq.resolved_filename(idx)
+      && seq.resolved_language(idx - 1) == seq.resolved_language(idx)
+      && prev.title == cur.title
+      && prev.cursor == cur.cursor
+      && prev.focus == cur.focus
+      && prev.diff == cur.diff
+      && prev.fold == cur.fold
+      && prev.annotations == cur.annotations
+      && prev.values == cur.values
+      && prev.visual == cur.visual
+      && prev.terminal == cur.terminal
+      && prev.camera == cur.camera;
+    if same_resolved {
+      out.push(Diagnostic::warning(
+        DiagnosticCode::RedundantStep,
+        Some(format!("card.steps[{idx}]")),
+        format!(
+          "Step '{}' is visually and semantically identical to preceding step '{}'",
+          cur.id, prev.id
+        ),
+        Some("Change code, focus, cursor, annotations, values, visual state, title, or camera on this step — or merge the two steps."),
+      ));
+    }
+  }
+}
+
+/// Audits a rendered pure-vector SVG string for structural invariants:
+/// - zero `<foreignObject>` tags
+/// - valid finite positive root `<svg viewBox="minX minY w h">`
+/// - zero `NaN` / `Infinity` geometric or transform attribute values
+/// - zero duplicate DOM `id="..."` attributes
+#[must_use]
+pub fn audit_svg_invariants(svg: &str, path: &str) -> Vec<Diagnostic> {
+  let mut out = Vec::new();
+
+  // 1. Zero `<foreignObject>`.
+  if svg.to_ascii_lowercase().contains("<foreignobject") {
+    out.push(Diagnostic::error(
+      DiagnosticCode::RenderInvariantViolation,
+      Some(path.to_string()),
+      "Rendered SVG contains forbidden `<foreignObject>` element",
+      Some("All CodeCard SVG outputs must use pure SVG primitives with zero `<foreignObject>`."),
+    ));
+  }
+
+  // 2. Scan SVG opening tags for root `viewBox`, duplicate DOM `id`, and `NaN`/`Infinity` attributes.
+  let bytes = svg.as_bytes();
+  let mut i = 0usize;
+  let mut seen_ids: BTreeSet<String> = BTreeSet::new();
+  let mut found_root_svg = false;
+  let mut valid_viewbox = false;
+
+  while i < bytes.len() {
+    if bytes[i] != b'<' {
+      i += 1;
+      continue;
+    }
+    // Skip XML comments `<!-- ... -->`.
+    if svg[i..].starts_with("<!--") {
+      if let Some(end) = svg[i + 4..].find("-->") {
+        i += 4 + end + 3;
+      } else {
+        break;
+      }
+      continue;
+    }
+    // Skip closing tags `</...>` and XML declarations/PI `<?...?>` / `<!...>`.
+    if i + 1 < bytes.len() && matches!(bytes[i + 1], b'/' | b'?' | b'!') {
+      if let Some(end) = svg[i..].find('>') {
+        i += end + 1;
+      } else {
+        break;
+      }
+      continue;
+    }
+
+    // Parse tag name.
+    let name_start = i + 1;
+    let mut j = name_start;
+    while j < bytes.len() && !bytes[j].is_ascii_whitespace() && !matches!(bytes[j], b'>' | b'/') {
+      j += 1;
+    }
+    let tag_name = &svg[name_start..j];
+    let is_root_svg = !found_root_svg && tag_name == "svg";
+    if is_root_svg {
+      found_root_svg = true;
+    }
+
+    // Parse attributes up to closing `>`.
+    while j < bytes.len() {
+      while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+        j += 1;
+      }
+      if j >= bytes.len() || bytes[j] == b'>' {
+        j = (j + 1).min(bytes.len());
+        break;
+      }
+      if bytes[j] == b'/' {
+        j += 1;
+        continue;
+      }
+      let attr_start = j;
+      while j < bytes.len()
+        && !matches!(bytes[j], b'=' | b'>' | b'/' | b' ' | b'\t' | b'\n' | b'\r')
+      {
+        j += 1;
+      }
+      let attr_name = &svg[attr_start..j];
+      while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+        j += 1;
+      }
+      if j >= bytes.len() || bytes[j] != b'=' {
+        continue;
+      }
+      j += 1; // skip '='
+      while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+        j += 1;
+      }
+      if j >= bytes.len() || !matches!(bytes[j], b'"' | b'\'') {
+        continue;
+      }
+      let quote = bytes[j];
+      j += 1;
+      let val_start = j;
+      while j < bytes.len() && bytes[j] != quote {
+        j += 1;
+      }
+      let val = &svg[val_start..j];
+      if j < bytes.len() {
+        j += 1;
+      }
+
+      if attr_name == "id" && !val.is_empty() && !seen_ids.insert(val.to_string()) {
+        out.push(Diagnostic::error(
+          DiagnosticCode::RenderInvariantViolation,
+          Some(path.to_string()),
+          format!("Rendered SVG contains duplicate DOM id '{val}'"),
+          Some("Ensure every SVG element id within a rendered frame is unique."),
+        ));
+      }
+
+      if is_root_svg && attr_name == "viewBox" {
+        let nums: Vec<f32> = val
+          .split(|c: char| c.is_ascii_whitespace() || c == ',')
+          .filter(|s| !s.is_empty())
+          .filter_map(|s| s.parse::<f32>().ok())
+          .collect();
+        if nums.len() == 4 && nums.iter().all(|v| v.is_finite()) && nums[2] > 0.0 && nums[3] > 0.0 {
+          valid_viewbox = true;
+        }
+      }
+
+      if is_geometric_svg_attr(attr_name) && attr_has_non_finite_token(val) {
+        out.push(Diagnostic::error(
+          DiagnosticCode::RenderInvariantViolation,
+          Some(path.to_string()),
+          format!(
+            "Rendered SVG attribute `{attr_name}=\"{val}\"` contains non-finite NaN/Infinity value"
+          ),
+          Some("Inspect canvas/layout dimensions and transition parameters for NaN or Infinity."),
+        ));
+      }
+    }
+
+    // Skip `<style>...</style>` CSS body cleanly.
+    if tag_name.eq_ignore_ascii_case("style")
+      && let Some(end_style) = svg[j..].find("</style>")
+    {
+      j += end_style + "</style>".len();
+    }
+    i = j;
+  }
+
+  if !found_root_svg || !valid_viewbox {
+    out.push(Diagnostic::error(
+      DiagnosticCode::RenderInvariantViolation,
+      Some(path.to_string()),
+      "Rendered SVG is missing a valid positive finite `viewBox=\"minX minY width height\"`",
+      Some("Check canvas dimensions and preset geometry."),
+    ));
+  }
+
+  out
+}
+
+fn is_geometric_svg_attr(name: &str) -> bool {
+  matches!(
+    name,
+    "x"
+      | "y"
+      | "x1"
+      | "y1"
+      | "x2"
+      | "y2"
+      | "cx"
+      | "cy"
+      | "r"
+      | "rx"
+      | "ry"
+      | "width"
+      | "height"
+      | "viewBox"
+      | "d"
+      | "points"
+      | "transform"
+      | "opacity"
+      | "fill-opacity"
+      | "stroke-opacity"
+      | "font-size"
+      | "stroke-width"
+      | "dx"
+      | "dy"
+  )
+}
+
+fn attr_has_non_finite_token(val: &str) -> bool {
+  val.split(|c: char| !c.is_ascii_alphabetic()).any(|tok| {
+    tok.eq_ignore_ascii_case("nan")
+      || tok.eq_ignore_ascii_case("inf")
+      || tok.eq_ignore_ascii_case("infinity")
+  })
+}
+
+/// Renders every step (and sequence transition midpoints) of `doc` into pure SVG and
+/// audits all render invariants (`RENDER_INVARIANT_VIOLATION`).
+#[must_use]
+pub fn verify_document_render(doc: &Document, text_engine: &mut TextEngine) -> Vec<Diagnostic> {
+  let mut out = Vec::new();
+  if matches!(doc.card, Card::Sequence(_)) {
+    match crate::animate::build_storyboard(doc, text_engine, TextRenderMode::UsvgExact) {
+      Ok(sb) => {
+        let step_count = sb.steps.len();
+        let transitions: Vec<(usize, u64)> = sb
+          .steps
+          .iter()
+          .enumerate()
+          .skip(1)
+          .filter(|(_, s)| s.transition_ms > 0)
+          .map(|(idx, s)| {
+            let half = u64::from(s.transition_ms) / 2;
+            (idx, s.start_ms.saturating_sub(half))
+          })
+          .collect();
+        for idx in 0..step_count {
+          let path = format!("card.steps[{idx}]");
+          match sb.render_step_svg(
+            idx,
+            TextRenderMode::UsvgExact,
+            crate::render::SvgTarget::Web,
+          ) {
+            Ok(svg) => out.extend(audit_svg_invariants(&svg, &path)),
+            Err(err) => out.push(Diagnostic::error(
+              DiagnosticCode::RenderInvariantViolation,
+              Some(path),
+              format!("Step SVG render failed: {err}"),
+              Some("Check storyboard step layout and anchor consistency."),
+            )),
+          }
+        }
+        if !transitions.is_empty() {
+          let compiled = crate::animate::CompiledStoryboard::compile(sb);
+          for (idx, t_ms) in transitions {
+            let svg = compiled.render_svg_at(
+              t_ms,
+              TextRenderMode::UsvgExact,
+              crate::render::SvgTarget::Web,
+            );
+            out.extend(audit_svg_invariants(
+              &svg,
+              &format!("card.steps[{idx}].transition"),
+            ));
+          }
+        }
+      }
+      Err(err) => out.push(Diagnostic::error(
+        DiagnosticCode::RenderInvariantViolation,
+        Some("card.steps".to_string()),
+        format!("Storyboard compilation failed: {err}"),
+        Some("Resolve sequence layout or timeline errors before rendering."),
+      )),
+    }
+  } else {
+    match layout_document_step(doc, 0, text_engine, TextRenderMode::UsvgExact) {
+      Ok(layout) => {
+        let svg = crate::render::render_layout_svg(
+          &layout,
+          &doc.meta.title,
+          &doc.effective_alt(),
+          TextRenderMode::UsvgExact,
+          crate::render::SvgTarget::Web,
+        );
+        out.extend(audit_svg_invariants(&svg, "card"));
+      }
+      Err(err) => out.push(Diagnostic::error(
+        DiagnosticCode::RenderInvariantViolation,
+        Some("card".to_string()),
+        format!("Card layout failed: {err}"),
+        Some("Fix invalid canvas/card/theme configuration before rendering."),
+      )),
+    }
+  }
+  out
 }
 
 fn check_visual_panels(doc: &Document, out: &mut Vec<Diagnostic>) {
@@ -3336,6 +4011,228 @@ card:
     assert!(
       validate_source(&fixed_range, &mut engine).is_strict_ok(),
       "explicit end_occurrence must pass strictly"
+    );
+  }
+
+  #[test]
+  fn red_green_placeholder_content_and_allow_placeholders_opt_out() {
+    let mut engine = TextEngine::with_default_fonts();
+
+    // Red 1: Comment ellipsis truncation `// ...` and `<YOUR_API_KEY>`.
+    let with_stub = r#"version: "0.1"
+meta:
+  slug: "stub-card"
+  title: "Auth Setup"
+card:
+  kind: "single"
+  language: "rust"
+  code: |
+    fn connect() {
+      let key = "<YOUR_API_KEY>";
+      // ... rest of implementation
+      println!("{key}");
+    }
+"#;
+    let r_red = validate_source(with_stub, &mut engine);
+    assert!(!r_red.is_strict_ok());
+    assert!(
+      r_red
+        .diagnostics
+        .iter()
+        .any(|d| d.code == DiagnosticCode::PlaceholderContent),
+      "expected PLACEHOLDER_CONTENT, got: {:?}",
+      r_red.diagnostics
+    );
+
+    // Green 1a: Explicit `meta.allow_placeholders: true` opts out cleanly.
+    let allowed = with_stub.replace(
+      "  title: \"Auth Setup\"",
+      "  title: \"Auth Setup\"\n  allow_placeholders: true",
+    );
+    assert!(
+      validate_source(&allowed, &mut engine).is_strict_ok(),
+      "meta.allow_placeholders: true must suppress PLACEHOLDER_CONTENT"
+    );
+
+    // Green 1b: Replacing stub with real code (including JS spread `...items` & Rust `1..=5`!) passes strictly.
+    let real_js = r#"version: "0.1"
+meta:
+  slug: "real-spread"
+  title: "Array Spread"
+card:
+  kind: "single"
+  language: "js"
+  code: |
+    function merge(a, b) {
+      return [...a, ...b];
+    }
+"#;
+    assert!(
+      validate_source(real_js, &mut engine).is_strict_ok(),
+      "legitimate JS spread `...a` must never trigger PLACEHOLDER_CONTENT"
+    );
+  }
+
+  #[test]
+  fn red_green_dead_field_on_cover_redundant_step_and_safe_slug() {
+    let mut engine = TextEngine::with_default_fonts();
+
+    // Red 1: Unsafe `meta.slug` with path traversal / template braces.
+    let bad_slug = r#"version: "0.1"
+meta:
+  slug: "../bad/{{slug}}"
+  title: "Bad Slug"
+card:
+  kind: "single"
+  language: "rust"
+  code: |
+    fn main() {}
+"#;
+    let r_slug = validate_source(bad_slug, &mut engine);
+    assert!(!r_slug.ok);
+    assert!(
+      r_slug
+        .diagnostics
+        .iter()
+        .any(|d| d.code == DiagnosticCode::IrSchemaError && d.path.as_deref() == Some("meta.slug"))
+    );
+
+    // Red 2: `cover` step carrying ignored `code` and `focus` (`DEAD_FIELD`, fixable!).
+    let dead_cover = r#"version: "0.1"
+meta:
+  slug: "cover-dead"
+  title: "Cover Deck"
+canvas:
+  preset: "social-3x4"
+card:
+  kind: "sequence"
+  language: "rust"
+  steps:
+    - id: "cover"
+      duration_ms: 2000
+      cover:
+        title: "Rust Concurrency"
+      code: |
+        fn ignored() {}
+      focus:
+        items:
+          - target: { match: "fn ignored()" }
+    - id: "code_1"
+      duration_ms: 2400
+      code: |
+        fn real_code() {
+          println!("ok");
+        }
+"#;
+    let mut doc = Document::parse_with_diagnostics(dead_cover).expect("parse");
+    let r_dead = validate_document(&doc, &mut engine);
+    assert!(
+      r_dead
+        .diagnostics
+        .iter()
+        .any(|d| d.code == DiagnosticCode::DeadField && d.fixable),
+      "cover step with code/focus must emit fixable DEAD_FIELD: {:?}",
+      r_dead.diagnostics
+    );
+    let fixed = fix_document(&mut doc, &mut engine);
+    assert!(
+      fixed
+        .actions
+        .iter()
+        .any(|a| a.code == DiagnosticCode::DeadField),
+      "fix_document must strip DEAD_FIELD"
+    );
+    assert!(
+      fixed.report.is_strict_ok(),
+      "after fix_document cover deck must pass strictly: {:?}",
+      fixed.report.diagnostics
+    );
+
+    // Red 3 -> Green 3: Identical consecutive steps (`REDUNDANT_STEP`).
+    let redundant_seq = r#"version: "0.1"
+meta:
+  slug: "dup-steps"
+  title: "Redundant Steps"
+card:
+  kind: "sequence"
+  language: "rust"
+  steps:
+    - id: "s1"
+      title: "Same"
+      code: |
+        let x = 1;
+    - id: "s2"
+      title: "Same"
+"#;
+    let r_dup = validate_source(redundant_seq, &mut engine);
+    assert!(
+      r_dup
+        .diagnostics
+        .iter()
+        .any(|d| d.code == DiagnosticCode::RedundantStep),
+      "identical consecutive steps must emit REDUNDANT_STEP: {:?}",
+      r_dup.diagnostics
+    );
+    let distinct_seq = redundant_seq.replace(
+      "    - id: \"s2\"\n      title: \"Same\"",
+      "    - id: \"s2\"\n      title: \"Step 2\"",
+    );
+    assert!(validate_source(&distinct_seq, &mut engine).is_strict_ok());
+  }
+
+  #[test]
+  fn red_green_svg_render_invariants_and_source_hygiene_fix() {
+    let mut engine = TextEngine::with_default_fonts();
+
+    // Red: broken SVGs with `<foreignObject>`, `NaN`, duplicate `id`, invalid `viewBox`.
+    let bad_svg = r#"<svg viewBox="0 0 NaN 100"><foreignObject/><g id="dup"/><g id="dup"/><rect x="inf" y="0"/></svg>"#;
+    let inv = audit_svg_invariants(bad_svg, "test");
+    assert!(
+      inv.len() >= 4,
+      "expected >= 4 invariant errors, got: {inv:?}"
+    );
+    assert!(
+      inv
+        .iter()
+        .all(|d| d.code == DiagnosticCode::RenderInvariantViolation)
+    );
+
+    // Green: real SVG with JS `NaN`/`Infinity` inside text content (not geometric attributes!) passes cleanly.
+    let js_nan_card = r#"version: "0.1"
+meta:
+  slug: "js-nan"
+  title: "Number Checks"
+card:
+  kind: "single"
+  language: "js"
+  code: |
+    const ok = Number.isNaN(NaN) && !Number.isFinite(Infinity);
+"#;
+    let rep = validate_source_with_options(js_nan_card, &mut engine, true);
+    assert!(
+      rep.is_strict_ok(),
+      "JS code displaying NaN/Infinity text must pass --verify-render cleanly: {:?}",
+      rep.diagnostics
+    );
+
+    // Red -> Green: `fix_source_hygiene` repairs stray Markdown fences, YAML Tabs, and unquoted `version: 0.1`.
+    let messy = "```yaml\nversion: 0.1\nmeta:\n\tslug: \"fixed-doc\"\n  title: \"Fixed\"\ncard:\n  kind: \"single\"\n  language: \"makefile\"\n  code: |\n    build:\n    \tcargo test\n```\n";
+    let r_before = validate_source(messy, &mut engine);
+    assert!(!r_before.ok);
+    let (cleaned, actions) = fix_source_hygiene(messy);
+    assert!(
+      actions.len() >= 3,
+      "expected fence/tab/version fixes, got: {actions:?}"
+    );
+    assert!(
+      cleaned.contains("    \tcargo test"),
+      "tabs inside code block scalar must be preserved:\n{cleaned}"
+    );
+    let r_after = validate_source_with_options(&cleaned, &mut engine, true);
+    assert!(
+      r_after.is_strict_ok(),
+      "hygiene-fixed IR must pass strict + verify-render: {:?}",
+      r_after.diagnostics
     );
   }
 }

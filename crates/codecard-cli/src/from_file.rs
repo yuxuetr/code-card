@@ -268,6 +268,7 @@ pub fn extract_document(opts: &ExtractOptions) -> Result<Document, String> {
       watermark: None,
       alt: None,
       forbidden: Vec::new(),
+      allow_placeholders: false,
     },
     canvas,
     theme,

@@ -97,6 +97,7 @@ pub fn starter_document(
         watermark: None,
         alt: None,
         forbidden: Vec::new(),
+        allow_placeholders: false,
       },
       canvas: CanvasConfig {
         preset: preset.unwrap_or(CanvasPreset::Ppt16x9),
@@ -180,6 +181,7 @@ pub fn starter_document(
         watermark: None,
         alt: None,
         forbidden: Vec::new(),
+        allow_placeholders: false,
       },
       canvas: CanvasConfig {
         preset: preset.unwrap_or(CanvasPreset::A4Print),
@@ -271,6 +273,7 @@ pub fn starter_document(
         watermark: None,
         alt: None,
         forbidden: Vec::new(),
+        allow_placeholders: false,
       },
       canvas: CanvasConfig {
         preset: preset.unwrap_or(CanvasPreset::Ppt16x9),
@@ -322,6 +325,7 @@ pub fn starter_document(
         watermark: None,
         alt: None,
         forbidden: Vec::new(),
+        allow_placeholders: false,
       },
       canvas: CanvasConfig {
         preset: preset.unwrap_or(CanvasPreset::Video16x9),
@@ -455,6 +459,7 @@ pub fn starter_document(
         watermark: None,
         alt: None,
         forbidden: Vec::new(),
+        allow_placeholders: false,
       },
       canvas: CanvasConfig {
         preset: preset.unwrap_or(CanvasPreset::Ppt16x9),
@@ -789,6 +794,7 @@ pub fn starter_document(
         watermark: None,
         alt: None,
         forbidden: Vec::new(),
+        allow_placeholders: false,
       },
       canvas: CanvasConfig {
         preset: preset.unwrap_or(CanvasPreset::Ppt16x9),
@@ -1060,6 +1066,7 @@ pub fn starter_document(
         watermark: None,
         alt: None,
         forbidden: Vec::new(),
+        allow_placeholders: false,
       },
       canvas: CanvasConfig {
         preset: preset.unwrap_or(CanvasPreset::Ppt16x9),
@@ -1269,6 +1276,7 @@ pub fn starter_document(
         watermark: None,
         alt: None,
         forbidden: Vec::new(),
+        allow_placeholders: false,
       },
       canvas: CanvasConfig {
         preset: preset.unwrap_or(CanvasPreset::Ppt16x9),
@@ -1481,6 +1489,7 @@ pub fn starter_document(
         watermark: None,
         alt: None,
         forbidden: Vec::new(),
+        allow_placeholders: false,
       },
       canvas: CanvasConfig {
         preset: preset.unwrap_or(CanvasPreset::Ppt16x9),
@@ -1703,6 +1712,7 @@ pub fn starter_document(
         watermark: None,
         alt: None,
         forbidden: Vec::new(),
+        allow_placeholders: false,
       },
       canvas: CanvasConfig {
         preset: preset.unwrap_or(CanvasPreset::Ppt16x9),
@@ -2012,6 +2022,7 @@ pub fn starter_document(
         watermark: None,
         alt: None,
         forbidden: Vec::new(),
+        allow_placeholders: false,
       },
       canvas: CanvasConfig {
         preset: preset.unwrap_or(CanvasPreset::Ppt16x9),
@@ -2101,6 +2112,7 @@ pub fn starter_document(
         watermark: None,
         alt: None,
         forbidden: Vec::new(),
+        allow_placeholders: false,
       },
       canvas: CanvasConfig {
         preset: preset.unwrap_or(CanvasPreset::Ppt16x9),
@@ -2172,6 +2184,7 @@ pub fn starter_document(
         watermark: Some("@codecard · rust-tips".to_string()),
         alt: None,
         forbidden: Vec::new(),
+        allow_placeholders: false,
       },
       canvas: CanvasConfig {
         preset: preset.unwrap_or(CanvasPreset::Social3x4),
@@ -2322,6 +2335,7 @@ pub fn starter_document(
         watermark: None,
         alt: None,
         forbidden: Vec::new(),
+        allow_placeholders: false,
       },
       canvas: CanvasConfig {
         preset: preset.unwrap_or(CanvasPreset::Ppt16x9),

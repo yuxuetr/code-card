@@ -4030,6 +4030,7 @@ fn build_new_starter_document(
         watermark: None,
         alt: None,
         forbidden: Vec::new(),
+        allow_placeholders: false,
       },
       canvas: CanvasConfig {
         preset: CanvasPreset::Ppt16x9,
@@ -4065,6 +4066,7 @@ fn build_new_starter_document(
         watermark: None,
         alt: None,
         forbidden: Vec::new(),
+        allow_placeholders: false,
       },
       canvas: CanvasConfig {
         preset: CanvasPreset::Ppt16x9,
@@ -4119,6 +4121,7 @@ fn build_new_starter_document(
         watermark: None,
         alt: None,
         forbidden: Vec::new(),
+        allow_placeholders: false,
       },
       canvas: CanvasConfig {
         preset: CanvasPreset::Ppt16x9,
@@ -4154,6 +4157,7 @@ fn build_new_starter_document(
         watermark: None,
         alt: None,
         forbidden: Vec::new(),
+        allow_placeholders: false,
       },
       canvas: CanvasConfig {
         preset: CanvasPreset::Video16x9,

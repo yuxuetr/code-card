@@ -249,6 +249,7 @@ pub fn build_single_card_from_source(
       watermark: None,
       alt: None,
       forbidden: Vec::new(),
+      allow_placeholders: false,
     },
     canvas: CanvasConfig {
       preset,

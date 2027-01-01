@@ -1196,3 +1196,154 @@ impl JsonDupScanner<'_> {
     }
   }
 }
+
+/// Applies safe, lossless raw-text hygiene fixes before YAML/JSON parsing:
+/// 1. Strips stray opening/closing Markdown code fences (```` ```yaml ```` / ```` ``` ````)
+/// 2. Converts leading Tab (`\t`) indentation on YAML structural lines to 2 spaces
+///    (preserving Tabs inside `code: |` / `>` block scalars)
+/// 3. Quotes unquoted top-level numeric `version: 0.1` -> `version: "0.1"`
+#[must_use]
+pub fn fix_ir_source_hygiene(source: &str) -> (String, Vec<crate::lint::FixAction>) {
+  let has_trailing_nl = source.ends_with('\n');
+  let clean = source.strip_prefix('\u{feff}').unwrap_or(source);
+  let mut lines: Vec<String> = clean.lines().map(ToOwned::to_owned).collect();
+  let mut actions = Vec::new();
+
+  // 1. Strip stray opening/closing Markdown code fences.
+  let first_idx = lines.iter().position(|l| !l.trim().is_empty());
+  let mut stripped_open = false;
+  if let Some(idx) = first_idx
+    && lines[idx].trim_start().starts_with("```")
+  {
+    lines.remove(idx);
+    stripped_open = true;
+    actions.push(crate::lint::FixAction {
+      code: DiagnosticCode::IrSyntaxHygiene,
+      path: format!("line {}", idx + 1),
+      description: "Stripped stray opening Markdown code fence (```)".to_string(),
+    });
+  }
+  if let Some(last_idx) = lines.iter().rposition(|l| !l.trim().is_empty()) {
+    let line = &lines[last_idx];
+    let col0_fence = line.starts_with("```") && line.trim() == "```";
+    if col0_fence || (stripped_open && line.trim() == "```") {
+      lines.remove(last_idx);
+      actions.push(crate::lint::FixAction {
+        code: DiagnosticCode::IrSyntaxHygiene,
+        path: format!("line {}", last_idx + 1),
+        description: "Stripped stray closing Markdown code fence (```)".to_string(),
+      });
+    }
+  }
+
+  let joined_probe = lines.join("\n");
+  if detect_ir_format(&joined_probe) == IrFormat::Yaml {
+    let mut block_scalar_parent_indent: Option<usize> = None;
+    let mut flow_depth: usize = 0;
+    let mut tab_lines_fixed = 0usize;
+
+    for line in &mut lines {
+      let trimmed = line.trim();
+      if let Some(parent_indent) = block_scalar_parent_indent {
+        if trimmed.is_empty() {
+          continue;
+        }
+        let leading_spaces = line.bytes().take_while(|&b| b == b' ').count();
+        if leading_spaces > parent_indent {
+          continue;
+        }
+        block_scalar_parent_indent = None;
+      }
+      if trimmed.is_empty() || trimmed.starts_with('#') || trimmed == "---" || trimmed == "..." {
+        continue;
+      }
+
+      // 2. Replace leading Tabs outside block scalars with 2 spaces per Tab.
+      let leading_ws_len = line
+        .bytes()
+        .take_while(|&b| b == b' ' || b == b'\t')
+        .count();
+      if line.as_bytes()[..leading_ws_len].contains(&b'\t') {
+        let fixed_ws = line[..leading_ws_len].replace('\t', "  ");
+        *line = format!("{fixed_ws}{}", &line[leading_ws_len..]);
+        tab_lines_fixed += 1;
+      }
+
+      let indent = line.bytes().take_while(|&b| b == b' ').count();
+      let rest = &line[indent..];
+      if flow_depth > 0 {
+        flow_depth = update_flow_depth(flow_depth, rest);
+        continue;
+      }
+
+      // 3. Quote unquoted top-level numeric `version: 0.1` -> `version: "0.1"` and track block scalars at any indent.
+      if let Some((key, val_part)) = parse_yaml_mapping_line(rest) {
+        if indent == 0 && key == "version" {
+          let comment_split = strip_yaml_inline_comment(val_part);
+          let val_clean = comment_split.trim();
+          if !val_clean.is_empty()
+            && !val_clean.starts_with('"')
+            && !val_clean.starts_with('\'')
+            && val_clean
+              .chars()
+              .all(|c| c.is_ascii_digit() || c == '.' || c == '_')
+          {
+            let val_owned = val_clean.to_string();
+            let trailing_comment = val_part[comment_split.len()..].trim_start().to_string();
+            let new_line = if trailing_comment.is_empty() {
+              format!("version: \"{val_owned}\"")
+            } else {
+              format!("version: \"{val_owned}\" {trailing_comment}")
+            };
+            *line = new_line;
+            actions.push(crate::lint::FixAction {
+              code: DiagnosticCode::IrSyntaxHygiene,
+              path: "version".to_string(),
+              description: format!(
+                "Quoted numeric YAML `version: {val_owned}` as `version: \"{val_owned}\"`"
+              ),
+            });
+            continue;
+          }
+        }
+        let clean_val = strip_yaml_inline_comment(val_part).trim();
+        if is_yaml_block_scalar_header(clean_val) {
+          block_scalar_parent_indent = Some(indent);
+        } else if clean_val.starts_with('{') || clean_val.starts_with('[') {
+          flow_depth = update_flow_depth(0, clean_val);
+        }
+      } else if let Some(after_dash) = strip_yaml_list_marker(rest) {
+        let after_trimmed = after_dash.trim_start();
+        let key_indent = line.len().saturating_sub(after_trimmed.len());
+        if let Some((_, val_part)) = parse_yaml_mapping_line(after_trimmed) {
+          let clean_val = strip_yaml_inline_comment(val_part).trim();
+          if is_yaml_block_scalar_header(clean_val) {
+            block_scalar_parent_indent = Some(key_indent);
+          } else if clean_val.starts_with('{') || clean_val.starts_with('[') {
+            flow_depth = update_flow_depth(0, clean_val);
+          }
+        } else if after_trimmed.starts_with('{') || after_trimmed.starts_with('[') {
+          flow_depth = update_flow_depth(0, after_trimmed);
+        }
+      } else if rest.starts_with('{') || rest.starts_with('[') {
+        flow_depth = update_flow_depth(0, rest);
+      }
+    }
+
+    if tab_lines_fixed > 0 {
+      actions.push(crate::lint::FixAction {
+        code: DiagnosticCode::IrSyntaxHygiene,
+        path: "yaml".to_string(),
+        description: format!(
+          "Replaced leading Tab indentation with 2 spaces on {tab_lines_fixed} YAML line(s)"
+        ),
+      });
+    }
+  }
+
+  let mut out = lines.join("\n");
+  if has_trailing_nl && !out.is_empty() {
+    out.push('\n');
+  }
+  (out, actions)
+}
