@@ -349,6 +349,7 @@ pub fn starter_document(
           SequenceStep {
             id: "step_1".to_string(),
             title: Some("Step 1: Identify timing side channel".to_string()),
+            narration: None,
             at: Some("00:00.000".to_string()),
             duration_ms: Some(3000),
             transition: TransitionKind::Cut,
@@ -386,6 +387,7 @@ pub fn starter_document(
           SequenceStep {
             id: "step_2".to_string(),
             title: Some("Step 2: Switch to ConstantTimeEq".to_string()),
+            narration: None,
             at: Some("00:03.000".to_string()),
             duration_ms: Some(3500),
             transition: TransitionKind::MagicMove,
@@ -483,6 +485,7 @@ pub fn starter_document(
           SequenceStep {
             id: "expand_right".to_string(),
             title: Some("Step 1 · Expand right pointer".to_string()),
+            narration: None,
             at: Some("00:00.000".to_string()),
             duration_ms: Some(3000),
             transition: TransitionKind::Cut,
@@ -572,6 +575,7 @@ pub fn starter_document(
           SequenceStep {
             id: "shrink_left".to_string(),
             title: Some("Step 2 · Shrink left pointer while sum > limit".to_string()),
+            narration: None,
             at: Some("00:03.000".to_string()),
             duration_ms: Some(3200),
             transition: TransitionKind::MagicMove,
@@ -673,6 +677,7 @@ pub fn starter_document(
           SequenceStep {
             id: "update_best".to_string(),
             title: Some("Step 3 · Record optimal window length".to_string()),
+            narration: None,
             at: Some("00:06.200".to_string()),
             duration_ms: Some(3000),
             transition: TransitionKind::MagicMove,
@@ -818,6 +823,7 @@ pub fn starter_document(
           SequenceStep {
             id: "discard_left".to_string(),
             title: Some("Step 1 · nums[3] = 12 < 16, discard left half".to_string()),
+            narration: None,
             at: None,
             duration_ms: Some(2600),
             transition: TransitionKind::Cut,
@@ -915,6 +921,7 @@ pub fn starter_document(
           SequenceStep {
             id: "hit_target".to_string(),
             title: Some("Step 2 · Converge at mid = 4 and return".to_string()),
+            narration: None,
             at: None,
             duration_ms: Some(2800),
             transition: TransitionKind::MagicMove,
@@ -1090,6 +1097,7 @@ pub fn starter_document(
           SequenceStep {
             id: "row2_c3".to_string(),
             title: Some("Step 1 · Compute dp[2][3] from two predecessors".to_string()),
+            narration: None,
             at: None,
             duration_ms: Some(2800),
             transition: TransitionKind::Cut,
@@ -1176,6 +1184,7 @@ pub fn starter_document(
           SequenceStep {
             id: "row3_c4".to_string(),
             title: Some("Step 2 · Optimal solution dp[3][4] = 5".to_string()),
+            narration: None,
             at: None,
             duration_ms: Some(2800),
             transition: TransitionKind::MagicMove,
@@ -1300,6 +1309,7 @@ pub fn starter_document(
           SequenceStep {
             id: "stack_wait".to_string(),
             title: Some("Step 1 · Decreasing temperatures wait in stack".to_string()),
+            narration: None,
             at: None,
             duration_ms: Some(2600),
             transition: TransitionKind::Cut,
@@ -1387,6 +1397,7 @@ pub fn starter_document(
           SequenceStep {
             id: "stack_flush".to_string(),
             title: Some("Step 2 · 76° pops 4, 3, 2 in one sweep".to_string()),
+            narration: None,
             at: None,
             duration_ms: Some(2800),
             transition: TransitionKind::MagicMove,
@@ -1514,6 +1525,7 @@ pub fn starter_document(
           SequenceStep {
             id: "compare".to_string(),
             title: Some("Step 1 · Compare child i=3 (1) with parent p=1 (5)".to_string()),
+            narration: None,
             at: None,
             duration_ms: Some(2400),
             transition: TransitionKind::Cut,
@@ -1604,6 +1616,7 @@ pub fn starter_document(
           SequenceStep {
             id: "swapped".to_string(),
             title: Some("Step 2 · Swap heap[3] <-> heap[1], advance i=1".to_string()),
+            narration: None,
             at: None,
             duration_ms: Some(2600),
             transition: TransitionKind::MagicMove,
@@ -1737,6 +1750,7 @@ pub fn starter_document(
           SequenceStep {
             id: "relax_a".to_string(),
             title: Some("Step 1 · Pop A (d=0), relax A -> B (w=2) and A -> C (w=5)".to_string()),
+            narration: None,
             at: None,
             duration_ms: Some(2400),
             transition: TransitionKind::Cut,
@@ -1875,6 +1889,7 @@ pub fn starter_document(
           SequenceStep {
             id: "relax_b".to_string(),
             title: Some("Step 2 · Pop B (d=2), relax B -> D (dist[D] = 5)".to_string()),
+            narration: None,
             at: None,
             duration_ms: Some(2600),
             transition: TransitionKind::MagicMove,
@@ -2209,6 +2224,7 @@ pub fn starter_document(
           SequenceStep {
             id: "cover".to_string(),
             title: None,
+            narration: None,
             at: Some("00:00.000".to_string()),
             duration_ms: Some(2500),
             transition: TransitionKind::Cut,
@@ -2240,6 +2256,7 @@ pub fn starter_document(
           SequenceStep {
             id: "problem".to_string(),
             title: Some("Anti-Pattern · Guard held across .await".to_string()),
+            narration: None,
             at: Some("00:02.500".to_string()),
             duration_ms: Some(3200),
             transition: TransitionKind::Fade,
@@ -2277,6 +2294,7 @@ pub fn starter_document(
           SequenceStep {
             id: "solution".to_string(),
             title: Some("Fix · Scope lock and copy snapshot".to_string()),
+            narration: None,
             at: Some("00:05.700".to_string()),
             duration_ms: Some(3200),
             transition: TransitionKind::MagicMove,
@@ -2359,6 +2377,7 @@ pub fn starter_document(
           SequenceStep {
             id: "backend_schema".to_string(),
             title: Some("1. Define typed API response in Rust".to_string()),
+            narration: None,
             at: Some("00:00.000".to_string()),
             duration_ms: Some(3000),
             transition: TransitionKind::Cut,
@@ -2396,6 +2415,7 @@ pub fn starter_document(
           SequenceStep {
             id: "frontend_client".to_string(),
             title: Some("2. Consume endpoint in TypeScript".to_string()),
+            narration: None,
             at: Some("00:03.000".to_string()),
             duration_ms: Some(3000),
             transition: TransitionKind::MagicMove,
@@ -2433,6 +2453,7 @@ pub fn starter_document(
           SequenceStep {
             id: "smoke_verify".to_string(),
             title: Some("3. Verify end-to-end contract".to_string()),
+            narration: None,
             at: Some("00:06.000".to_string()),
             duration_ms: Some(3000),
             transition: TransitionKind::Fade,

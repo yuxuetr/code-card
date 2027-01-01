@@ -49,7 +49,8 @@ use crate::markdown::{MdArgs, MdAssetFormat, run_md};
 use crate::templates::StarterKind;
 use crate::trace::load_source_slice;
 use crate::video::{
-  CompositeLayout, OverlayPosition, VideoFormat, composite_overlay, render_video_source,
+  CompositeLayout, NarrationRenderOptions, OverlayPosition, VideoFormat, composite_overlay,
+  render_video_source_with_narration,
 };
 
 const SERVER_NAME: &str = "codecard";
@@ -360,7 +361,10 @@ fn tool_definitions() -> Value {
           "tts_json_path": { "type": "string", "description": "Optional TTS/ASR word or segment timestamp JSON." },
           "write_timeline": { "type": "boolean", "description": "When true with `path` and `srt_path`/`tts_json_path`, write synced `at`/`duration_ms` timings back to `path`." },
           "sfx": { "type": "string", "enum": ["none", "subtle", "mechanical"], "description": "Optional pure-Rust procedural royalty-free SFX track aligned to typewriter keystrokes and step switches." },
-          "burn_subtitles": { "type": "boolean", "description": "When true with `srt_path`/`tts_json_path`, burn pure-vector high-contrast subtitles into the bottom safe zone." },
+          "burn_subtitles": { "type": "boolean", "description": "When true with `srt_path`/`tts_json_path` or `step.narration`, burn pure-vector high-contrast subtitles into the bottom safe zone." },
+          "emit_srt_path": { "type": "string", "description": "Optional output `.srt` path synthesized from `step.narration` or bound cues." },
+          "emit_tts_manifest_path": { "type": "string", "description": "Optional output TTS manifest JSON path synthesized from `step.narration`." },
+          "tts_cmd": { "type": "string", "description": "Optional external TTS command run per narration cue (`{text}`, `{out}`, `{step_id}`, `{index}`) and muxed via ffmpeg." },
           "theme": { "type": "string", "enum": theme_ids, "description": "Optional theme preset override." },
           "backdrop": { "type": "string", "enum": backdrop_ids, "description": "Optional built-in gradient backdrop override." },
           "strict": { "type": "boolean", "description": "Fail render if any lint warning exists." },
@@ -1373,7 +1377,17 @@ fn tool_video(engine: &mut TextEngine, args: &Value) -> Value {
         .unwrap_or(false);
       let preview_ms_arg = args.get("preview_ms").and_then(Value::as_u64);
 
-      let summary = match render_video_source(
+      let emit_srt_path = args
+        .get("emit_srt_path")
+        .and_then(Value::as_str)
+        .map(PathBuf::from);
+      let emit_tts_manifest_path = args
+        .get("emit_tts_manifest_path")
+        .and_then(Value::as_str)
+        .map(PathBuf::from);
+      let tts_cmd = args.get("tts_cmd").and_then(Value::as_str);
+
+      let summary = match render_video_source_with_narration(
         &source,
         format,
         &out_path,
@@ -1384,6 +1398,11 @@ fn tool_video(engine: &mut TextEngine, args: &Value) -> Value {
         write_timeline_path,
         sfx,
         burn_subtitles,
+        NarrationRenderOptions {
+          emit_srt: emit_srt_path.as_deref(),
+          emit_tts_manifest: emit_tts_manifest_path.as_deref(),
+          tts_cmd,
+        },
         DEFAULT_FRAME_BATCH_SIZE,
         strict,
         theme_policy,

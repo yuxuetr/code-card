@@ -2924,6 +2924,7 @@ impl StudioWorkspace {
           SequenceStep {
             id: new_id,
             title: Some(format!("Step {step_num}")),
+            narration: None,
             at: None,
             duration_ms: Some(3000),
             transition: TransitionKind::MagicMove,
@@ -4176,6 +4177,7 @@ fn build_new_starter_document(
           SequenceStep {
             id: "step-1".to_owned(),
             title: Some("Initial implementation".to_owned()),
+            narration: None,
             at: None,
             duration_ms: Some(2200),
             transition: TransitionKind::Cut,
@@ -4199,6 +4201,7 @@ fn build_new_starter_document(
           SequenceStep {
             id: "step-2".to_owned(),
             title: Some("Explicit error propagation".to_owned()),
+            narration: None,
             at: None,
             duration_ms: Some(2600),
             transition: TransitionKind::MagicMove,

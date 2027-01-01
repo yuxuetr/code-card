@@ -484,6 +484,14 @@ fn resolve_step_timings(steps: &[crate::ir::SequenceStep]) -> Vec<(u64, u64)> {
       && next_at > start_ms
     {
       next_at - start_ms
+    } else if let Some(narration) = step
+      .narration
+      .as_deref()
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+    {
+      super::timeline::estimate_narration_duration_ms(narration)
+        .max(u64::from(step.transition_ms).saturating_add(400))
     } else {
       DEFAULT_STEP_DURATION_MS
     };

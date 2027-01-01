@@ -1611,6 +1611,10 @@ pub struct SequenceStep {
   pub id: String,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub title: Option<String>,
+  /// Optional spoken narration script for this step (drives auto-pacing, `.srt` export,
+  /// `--burn-subtitles`, and optional external `--tts-cmd` voiceover synthesis).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub narration: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub at: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]

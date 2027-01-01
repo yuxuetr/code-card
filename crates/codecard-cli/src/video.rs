@@ -13,11 +13,12 @@ use std::time::Instant;
 
 use clap::{Subcommand, ValueEnum};
 use codecard_core::animate::{
-  CompiledStoryboard, DEFAULT_FRAME_BATCH_SIZE, PreparedSubtitle, SfxPreset, VideoRenderStats,
-  apply_schedule_to_document, apply_schedule_to_storyboard, bind_cues_to_document,
-  build_storyboard, export_animated_svg_with_subtitles, export_apng, export_png_sequence,
-  format_timestamp_ms, prepare_subtitles, stream_straight_rgba_frames, synthesize_storyboard_sfx,
-  video_frame_dimensions,
+  CompiledStoryboard, DEFAULT_FRAME_BATCH_SIZE, PreparedSubtitle, SfxPreset, TimelineCue,
+  VideoRenderStats, apply_schedule_to_document, apply_schedule_to_storyboard,
+  bind_cues_to_document, build_storyboard, cues_from_narration, export_animated_svg_with_subtitles,
+  export_apng, export_png_sequence, export_srt, export_tts_manifest_json, format_timestamp_ms,
+  prepare_subtitles, schedule_from_document, stream_straight_rgba_frames,
+  synthesize_storyboard_sfx, video_frame_dimensions,
 };
 use codecard_core::ir::Document;
 use codecard_core::lint::validate_document;
@@ -215,9 +216,18 @@ pub enum VideoCommand {
     /// Procedural royalty-free SFX track aligned to typewriter keystrokes & step switches (`none`, `subtle`, `mechanical`).
     #[arg(long, value_enum, default_value_t = CliSfxPreset::None)]
     sfx: CliSfxPreset,
-    /// Burn active `--srt` / `--tts-json` captions into the bottom safe zone as pure-vector high-contrast pills.
+    /// Burn active `--srt` / `--tts-json` / `step.narration` captions into the bottom safe zone as pure-vector high-contrast pills.
     #[arg(long)]
     burn_subtitles: bool,
+    /// Export synchronized SubRip (`.srt`) subtitles generated from `step.narration` or bound external cues.
+    #[arg(long)]
+    emit_srt: Option<PathBuf>,
+    /// Export machine-readable TTS manifest JSON (`cues` with `start_ms`/`end_ms`/`text`) for external TTS engines.
+    #[arg(long)]
+    emit_tts_manifest: Option<PathBuf>,
+    /// Optional external TTS synthesis command run per narration cue (`{text}`, `{out}`, `{step_id}`, `{index}` + `CODECARD_TTS_*` env vars) and muxed via `ffmpeg`.
+    #[arg(long)]
+    tts_cmd: Option<String>,
     /// Parallel frame batch size (default 16; keeps peak RAM < 150 MB at 1080p).
     #[arg(long, default_value_t = DEFAULT_FRAME_BATCH_SIZE)]
     batch_size: usize,
@@ -362,11 +372,19 @@ pub fn run_video(
       write_timeline,
       sfx,
       burn_subtitles,
+      emit_srt,
+      emit_tts_manifest,
+      tts_cmd,
       batch_size,
       strict,
       json: as_json,
     } => {
-      let summary = render_video_file(
+      let narration_opts = NarrationRenderOptions {
+        emit_srt: emit_srt.as_deref(),
+        emit_tts_manifest: emit_tts_manifest.as_deref(),
+        tts_cmd: tts_cmd.as_deref(),
+      };
+      let summary = render_video_file_with_narration(
         &input,
         format,
         &output,
@@ -377,6 +395,7 @@ pub fn run_video(
         write_timeline,
         sfx.into(),
         burn_subtitles,
+        narration_opts,
         batch_size,
         strict,
         theme_policy,
@@ -458,7 +477,16 @@ pub fn run_video(
   }
 }
 
-/// Core shared video renderer consumed by both CLI `codecard video render` and MCP `codecard_video`.
+/// Optional narration/subtitle export and external TTS synthesis options.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NarrationRenderOptions<'a> {
+  pub emit_srt: Option<&'a Path>,
+  pub emit_tts_manifest: Option<&'a Path>,
+  pub tts_cmd: Option<&'a str>,
+}
+
+/// Core shared video renderer helper for tests with default narration options.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn render_video_file(
   input: &Path,
@@ -477,13 +505,53 @@ pub fn render_video_file(
   backdrop_override: Option<codecard_core::ir::Backdrop>,
   engine: &mut TextEngine,
 ) -> Result<serde_json::Value, String> {
+  render_video_file_with_narration(
+    input,
+    format,
+    output,
+    fps_override,
+    scale,
+    srt_path,
+    tts_json_path,
+    write_timeline,
+    sfx,
+    burn_subtitles,
+    NarrationRenderOptions::default(),
+    batch_size,
+    strict,
+    theme_policy,
+    backdrop_override,
+    engine,
+  )
+}
+
+/// Renders an IR file with optional `.srt` / TTS manifest emission and external `--tts-cmd` muxing.
+#[allow(clippy::too_many_arguments)]
+pub fn render_video_file_with_narration(
+  input: &Path,
+  format: VideoFormat,
+  output: &Path,
+  fps_override: Option<u16>,
+  scale: f32,
+  srt_path: Option<&Path>,
+  tts_json_path: Option<&Path>,
+  write_timeline: bool,
+  sfx: SfxPreset,
+  burn_subtitles: bool,
+  narration_opts: NarrationRenderOptions<'_>,
+  batch_size: usize,
+  strict: bool,
+  theme_policy: crate::ThemePolicy,
+  backdrop_override: Option<codecard_core::ir::Backdrop>,
+  engine: &mut TextEngine,
+) -> Result<serde_json::Value, String> {
   let raw = read_input(input)?;
   let write_back = if write_timeline && input != Path::new("-") {
     Some(input)
   } else {
     None
   };
-  render_video_source(
+  render_video_source_with_narration(
     &raw,
     format,
     output,
@@ -494,6 +562,7 @@ pub fn render_video_file(
     write_back,
     sfx,
     burn_subtitles,
+    narration_opts,
     batch_size,
     strict,
     theme_policy,
@@ -514,7 +583,7 @@ fn companion_sfx_wav_path(output: &Path, slug: &str) -> PathBuf {
 
 /// Renders a raw IR YAML/JSON string into a video file or transparent PNG sequence.
 #[allow(clippy::too_many_arguments)]
-pub fn render_video_source(
+pub fn render_video_source_with_narration(
   raw_ir: &str,
   format: VideoFormat,
   output: &Path,
@@ -525,6 +594,7 @@ pub fn render_video_source(
   write_timeline_path: Option<&Path>,
   sfx: SfxPreset,
   burn_subtitles: bool,
+  narration_opts: NarrationRenderOptions<'_>,
   batch_size: usize,
   strict: bool,
   theme_policy: crate::ThemePolicy,
@@ -532,12 +602,21 @@ pub fn render_video_source(
   engine: &mut TextEngine,
 ) -> Result<serde_json::Value, String> {
   let started = Instant::now();
-  if burn_subtitles && srt_path.is_none() && tts_json_path.is_none() {
+  let mut doc = Document::parse_with_diagnostics(raw_ir).map_err(|r| format_report_human(&r))?;
+  let has_step_narration = matches!(
+    &doc.card,
+    codecard_core::ir::Card::Sequence(seq)
+      if seq
+        .steps
+        .iter()
+        .any(|s| s.narration.as_deref().is_some_and(|n| !n.trim().is_empty()))
+  );
+  if burn_subtitles && srt_path.is_none() && tts_json_path.is_none() && !has_step_narration {
     return Err(
-      "`--burn-subtitles` requires `--srt <file.srt>` or `--tts-json <words.json>`".to_string(),
+      "`--burn-subtitles` requires `--srt <file.srt>`, `--tts-json <words.json>`, or `step.narration` text"
+        .to_string(),
     );
   }
-  let mut doc = Document::parse_with_diagnostics(raw_ir).map_err(|r| format_report_human(&r))?;
   let mut persist_doc = if write_timeline_path.is_some() {
     Some(doc.clone())
   } else {
@@ -568,6 +647,8 @@ pub fn render_video_source(
   let mut timeline_written = false;
   let mut bound_steps: Option<Vec<serde_json::Value>> = None;
   let mut prepared_subtitles: Vec<PreparedSubtitle> = Vec::new();
+  let mut active_cues: Vec<TimelineCue> = Vec::new();
+  let mut resolved_schedule = schedule_from_document(&doc).ok();
 
   if srt_path.is_some() || tts_json_path.is_some() {
     let cues = load_external_cues(srt_path, tts_json_path)
@@ -598,15 +679,7 @@ pub fn render_video_source(
         })
         .collect(),
     );
-    if burn_subtitles {
-      prepared_subtitles = prepare_subtitles(
-        &cues,
-        storyboard.canvas_width,
-        storyboard.canvas_height,
-        text_mode,
-        engine,
-      );
-    }
+    active_cues = cues;
     if let (Some(target_path), Some(mut target_doc)) = (write_timeline_path, persist_doc.take()) {
       apply_schedule_to_document(&mut target_doc, &schedule).map_err(|e| e.to_string())?;
       let serialized = match detect_ir_format(raw_ir) {
@@ -621,6 +694,91 @@ pub fn render_video_source(
       })?;
       timeline_written = true;
     }
+    resolved_schedule = Some(schedule);
+  } else if has_step_narration {
+    let (schedule, cues) = cues_from_narration(&doc).map_err(|e| e.to_string())?;
+    apply_schedule_to_storyboard(&mut storyboard, &schedule).map_err(|e| e.to_string())?;
+    bound_steps = Some(
+      schedule
+        .steps
+        .iter()
+        .map(|st| {
+          json!({
+            "step_index": st.step_index,
+            "step_id": st.step_id,
+            "at": format_timestamp_ms(st.start_ms),
+            "start_ms": st.start_ms,
+            "duration_ms": st.duration_ms,
+          })
+        })
+        .collect(),
+    );
+    active_cues = cues;
+    if let (Some(target_path), Some(mut target_doc)) = (write_timeline_path, persist_doc.take()) {
+      apply_schedule_to_document(&mut target_doc, &schedule).map_err(|e| e.to_string())?;
+      let serialized = match detect_ir_format(raw_ir) {
+        IrFormat::Json => target_doc.to_json_pretty().map_err(|e| e.to_string())?,
+        IrFormat::Yaml => target_doc.to_yaml().map_err(|e| e.to_string())?,
+      };
+      fs::write(target_path, serialized).map_err(|e| {
+        format!(
+          "failed to write synced timeline to '{}': {e}",
+          target_path.display()
+        )
+      })?;
+      timeline_written = true;
+    }
+    resolved_schedule = Some(schedule);
+  }
+
+  if burn_subtitles && !active_cues.is_empty() {
+    prepared_subtitles = prepare_subtitles(
+      &active_cues,
+      storyboard.canvas_width,
+      storyboard.canvas_height,
+      text_mode,
+      engine,
+    );
+  }
+
+  let mut emitted_srt_path: Option<String> = None;
+  if let Some(srt_out) = narration_opts.emit_srt {
+    if active_cues.is_empty() {
+      return Err(
+        "`--emit-srt` requires `step.narration`, `--srt`, or `--tts-json` cues".to_string(),
+      );
+    }
+    if let Some(parent) = srt_out.parent().filter(|p| !p.as_os_str().is_empty()) {
+      fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let srt_text = export_srt(&active_cues, false);
+    fs::write(srt_out, srt_text.as_bytes())
+      .map_err(|e| format!("failed to write SRT '{}': {e}", srt_out.display()))?;
+    emitted_srt_path = Some(srt_out.display().to_string());
+  }
+
+  let mut emitted_manifest_path: Option<String> = None;
+  if let Some(manifest_out) = narration_opts.emit_tts_manifest {
+    if active_cues.is_empty() {
+      return Err(
+        "`--emit-tts-manifest` requires `step.narration`, `--srt`, or `--tts-json` cues"
+          .to_string(),
+      );
+    }
+    if let Some(parent) = manifest_out.parent().filter(|p| !p.as_os_str().is_empty()) {
+      fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let sched_ref = resolved_schedule
+      .as_ref()
+      .ok_or_else(|| "cannot emit TTS manifest for non-sequence card".to_string())?;
+    let manifest_text = export_tts_manifest_json(&doc, sched_ref, &active_cues);
+    fs::write(manifest_out, manifest_text.as_bytes()).map_err(|e| {
+      format!(
+        "failed to write TTS manifest '{}': {e}",
+        manifest_out.display()
+      )
+    })?;
+    emitted_manifest_path = Some(manifest_out.display().to_string());
   }
 
   let sfx_result = synthesize_storyboard_sfx(&storyboard, sfx);
@@ -659,6 +817,9 @@ pub fn render_video_source(
       "sfx_events": sfx_event_count,
       "sfx_wav": sfx_wav_out,
       "burned_subtitles": burned_subtitle_count,
+      "narration_cues": active_cues.len(),
+      "emitted_srt": emitted_srt_path,
+      "emitted_tts_manifest": emitted_manifest_path,
       "stats": VideoRenderStats {
         width: storyboard.canvas_width.round() as u32,
         height: storyboard.canvas_height.round() as u32,
@@ -839,6 +1000,23 @@ pub fn render_video_source(
     (None, _) => (None, None),
   };
 
+  let mut temp_tts_wav: Option<PathBuf> = None;
+  let mut tts_synthesized_cues = 0usize;
+  if let Some(tts_cmd) = narration_opts.tts_cmd
+    && !active_cues.is_empty()
+    && format != VideoFormat::Gif
+  {
+    let mixed = synthesize_and_mix_tts_audio(
+      tts_cmd,
+      &active_cues,
+      temp_sfx_wav.as_deref(),
+      compiled.storyboard.total_duration_ms,
+    )?;
+    tts_synthesized_cues = active_cues.len();
+    temp_tts_wav = Some(mixed);
+  }
+
+  let mux_audio_wav = temp_tts_wav.as_deref().or(temp_sfx_wav.as_deref());
   let (width, height) = video_frame_dimensions(&compiled, scale, true);
   let encode_res = encode_via_ffmpeg_stdin(
     &compiled,
@@ -849,10 +1027,13 @@ pub fn render_video_source(
     width,
     height,
     format,
-    temp_sfx_wav.as_deref(),
+    mux_audio_wav,
     output,
   );
   if let Some(ref tmp_wav) = temp_sfx_wav {
+    let _ = fs::remove_file(tmp_wav);
+  }
+  if let Some(ref tmp_wav) = temp_tts_wav {
     let _ = fs::remove_file(tmp_wav);
   }
   let stats = encode_res?;
@@ -865,7 +1046,7 @@ pub fn render_video_source(
     "slug": doc.meta.slug,
     "format": format.as_str(),
     "has_alpha": format.has_alpha(),
-    "has_audio": temp_sfx_wav.is_some(),
+    "has_audio": temp_tts_wav.is_some() || temp_sfx_wav.is_some(),
     "output": output.display().to_string(),
     "bytes": file_bytes,
     "fallback_png_seq": false,
@@ -876,9 +1057,136 @@ pub fn render_video_source(
     "sfx_events": sfx_event_count,
     "sfx_wav": companion_sfx_wav.as_ref().map(|p| p.display().to_string()),
     "burned_subtitles": burned_subtitle_count,
+    "narration_cues": active_cues.len(),
+    "tts_cues_synthesized": tts_synthesized_cues,
+    "emitted_srt": emitted_srt_path,
+    "emitted_tts_manifest": emitted_manifest_path,
     "stats": stats,
     "elapsed_ms": (elapsed_ms * 100.0).round() / 100.0,
   }))
+}
+
+fn shell_quote_single(s: &str) -> String {
+  format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+fn synthesize_and_mix_tts_audio(
+  cmd_template: &str,
+  cues: &[TimelineCue],
+  sfx_wav: Option<&Path>,
+  total_duration_ms: u64,
+) -> Result<PathBuf, String> {
+  let unique = std::time::SystemTime::now()
+    .duration_since(std::time::UNIX_EPOCH)
+    .map_or(0, |d| d.as_nanos());
+  let work_dir = std::env::temp_dir().join(format!("codecard-tts-{}-{unique}", std::process::id()));
+  fs::create_dir_all(&work_dir).map_err(|e| {
+    format!(
+      "failed to create temp TTS dir '{}': {e}",
+      work_dir.display()
+    )
+  })?;
+
+  let mut clip_paths: Vec<(PathBuf, u64)> = Vec::with_capacity(cues.len());
+  for (idx, cue) in cues.iter().enumerate() {
+    let out_clip = work_dir.join(format!("cue-{idx:03}.wav"));
+    let step_id = cue.step_id.as_deref().unwrap_or("step");
+    let rendered_cmd = cmd_template
+      .replace("{out}", &out_clip.display().to_string())
+      .replace("{step_id}", step_id)
+      .replace("{index}", &(idx + 1).to_string())
+      .replace("{text}", &shell_quote_single(&cue.text));
+
+    #[cfg(target_os = "windows")]
+    let mut proc_cmd = {
+      let mut c = ProcessCommand::new("cmd");
+      c.args(["/C", &rendered_cmd]);
+      c
+    };
+    #[cfg(not(target_os = "windows"))]
+    let mut proc_cmd = {
+      let mut c = ProcessCommand::new("sh");
+      c.args(["-c", &rendered_cmd]);
+      c
+    };
+
+    let status = proc_cmd
+      .env("CODECARD_TTS_TEXT", &cue.text)
+      .env("CODECARD_TTS_OUT", &out_clip)
+      .env("CODECARD_TTS_STEP_ID", step_id)
+      .env("CODECARD_TTS_INDEX", (idx + 1).to_string())
+      .env("CODECARD_TTS_START_MS", cue.start_ms.to_string())
+      .env("CODECARD_TTS_DURATION_MS", cue.duration_ms().to_string())
+      .output()
+      .map_err(|e| format!("failed to invoke --tts-cmd for cue {}: {e}", idx + 1))?;
+
+    if !status.status.success() || !out_clip.is_file() {
+      let stderr = String::from_utf8_lossy(&status.stderr);
+      let _ = fs::remove_dir_all(&work_dir);
+      return Err(format!(
+        "--tts-cmd failed on cue {} ('{}'): {}",
+        idx + 1,
+        step_id,
+        stderr.trim()
+      ));
+    }
+    clip_paths.push((out_clip, cue.start_ms));
+  }
+
+  let mixed_wav = std::env::temp_dir().join(format!(
+    "codecard-tts-mix-{}-{unique}.wav",
+    std::process::id()
+  ));
+  let mut ff = ProcessCommand::new("ffmpeg");
+  ff.args(["-y", "-hide_banner", "-loglevel", "error"]);
+  for (clip, _) in &clip_paths {
+    ff.arg("-i").arg(clip);
+  }
+  let mut input_count = clip_paths.len();
+  if let Some(sfx_path) = sfx_wav {
+    ff.arg("-i").arg(sfx_path);
+    input_count += 1;
+  }
+
+  let mut filter_parts = Vec::new();
+  let mut mix_labels = Vec::new();
+  for (i, (_, start_ms)) in clip_paths.iter().enumerate() {
+    filter_parts.push(format!(
+      "[{i}:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,adelay={start_ms}|{start_ms}[c{i}]"
+    ));
+    mix_labels.push(format!("[c{i}]"));
+  }
+  if sfx_wav.is_some() {
+    let sfx_idx = clip_paths.len();
+    filter_parts.push(format!(
+      "[{sfx_idx}:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,volume=0.45[sfx]"
+    ));
+    mix_labels.push("[sfx]".to_string());
+  }
+  let total_secs = (total_duration_ms.max(600) as f64) / 1000.0;
+  filter_parts.push(format!(
+    "{}amix=inputs={input_count}:duration=longest:normalize=0,atrim=0:{total_secs:.3}[aout]",
+    mix_labels.join("")
+  ));
+
+  let mix_out = ff
+    .args(["-filter_complex", &filter_parts.join(";"), "-map", "[aout]"])
+    .args(["-c:a", "pcm_s16le", "-ar", "44100"])
+    .arg(&mixed_wav)
+    .output()
+    .map_err(|e| format!("failed to run ffmpeg for TTS audio mixing: {e}"))?;
+
+  let _ = fs::remove_dir_all(&work_dir);
+
+  if !mix_out.status.success() {
+    let _ = fs::remove_file(&mixed_wav);
+    return Err(format!(
+      "ffmpeg failed to mix TTS narration audio: {}",
+      String::from_utf8_lossy(&mix_out.stderr).trim()
+    ));
+  }
+
+  Ok(mixed_wav)
 }
 
 #[derive(Debug)]
@@ -1963,6 +2271,130 @@ mod tests {
     assert_eq!(pip_res["layout"], "pip");
     assert_eq!(pip_res["has_audio"], true);
     assert!(pip_out.exists() && fs::metadata(&pip_out).expect("meta").len() > 5_000);
+
+    let _ = fs::remove_dir_all(&tmp);
+  }
+
+  #[test]
+  fn cli_video_narration_emits_srt_manifest_burned_svg_and_optional_tts_mux() {
+    let tmp = std::env::temp_dir().join(format!("codecard-narration-vid-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("mkdir");
+
+    let ir_path = tmp.join("narration.codecard.yaml");
+    fs::write(
+      &ir_path,
+      r#"version: "0.1"
+meta:
+  slug: "narration-video"
+  title: "Narration-Driven Video Loop"
+canvas:
+  preset: "video-16x9"
+card:
+  kind: "sequence"
+  language: "rust"
+  fps: 30
+  steps:
+    - id: "step_lock"
+      title: "1. Copy snapshot inside scope"
+      narration: "先在局部作用域内拷贝快照并立即释放互斥锁。"
+      code: |
+        let snap = { let g = mu.lock()?; g.clone() };
+        tx.send(snap).await?;
+      focus:
+        items:
+          - target: { match: "let snap =" }
+    - id: "step_await"
+      title: "2. Await without holding lock"
+      narration: "Now safely await async I/O without holding the guard."
+      focus:
+        items:
+          - target: { match: "tx.send(snap).await?;" }
+"#,
+    )
+    .expect("write ir");
+
+    let svg_out = tmp.join("narration.anim.svg");
+    let srt_out = tmp.join("narration.srt");
+    let manifest_out = tmp.join("narration.tts.json");
+    let mut engine = TextEngine::with_default_fonts();
+    let policy = crate::ThemePolicy::resolve(None).expect("policy");
+
+    let svg_res = render_video_file_with_narration(
+      &ir_path,
+      VideoFormat::SvgAnim,
+      &svg_out,
+      None,
+      1.0,
+      None,
+      None,
+      false,
+      SfxPreset::None,
+      true,
+      NarrationRenderOptions {
+        emit_srt: Some(&srt_out),
+        emit_tts_manifest: Some(&manifest_out),
+        tts_cmd: None,
+      },
+      DEFAULT_FRAME_BATCH_SIZE,
+      true,
+      policy,
+      None,
+      &mut engine,
+    )
+    .expect("render narration svg-anim");
+
+    assert_eq!(svg_res["ok"], true);
+    assert_eq!(svg_res["burned_subtitles"], 2);
+    assert_eq!(svg_res["narration_cues"], 2);
+
+    let srt_raw = fs::read_to_string(&srt_out).expect("read srt");
+    let parsed_srt = codecard_core::animate::parse_srt(&srt_raw).expect("parse emitted srt");
+    assert_eq!(parsed_srt.len(), 2);
+    assert!(parsed_srt[0].text.contains("拷贝快照"));
+
+    let manifest_raw = fs::read_to_string(&manifest_out).expect("read manifest");
+    let parsed_tts =
+      codecard_core::animate::parse_tts_json(&manifest_raw).expect("parse emitted manifest");
+    assert_eq!(parsed_tts.len(), 2);
+
+    let svg_raw = fs::read_to_string(&svg_out).expect("read svg");
+    assert!(svg_raw.contains("拷贝快照"));
+    assert!(!svg_raw.contains("<foreignObject"));
+
+    // If ffmpeg is installed, also verify `--tts-cmd` external audio synthesis & muxing into `.mp4`!
+    if detect_ffmpeg().is_some() {
+      let mp4_out = tmp.join("narration.mp4");
+      let mp4_res = render_video_file_with_narration(
+        &ir_path,
+        VideoFormat::Mp4,
+        &mp4_out,
+        Some(4),
+        0.5,
+        None,
+        None,
+        false,
+        SfxPreset::Subtle,
+        true,
+        NarrationRenderOptions {
+          emit_srt: None,
+          emit_tts_manifest: None,
+          tts_cmd: Some(
+            "ffmpeg -y -hide_banner -loglevel error -f lavfi -i sine=frequency=520:duration=0.4 -c:a pcm_s16le \"{out}\"",
+          ),
+        },
+        4,
+        true,
+        policy,
+        None,
+        &mut engine,
+      )
+      .expect("render narration mp4 with tts-cmd");
+      assert_eq!(mp4_res["ok"], true);
+      assert_eq!(mp4_res["has_audio"], true);
+      assert_eq!(mp4_res["tts_cues_synthesized"], 2);
+      assert!(probe_has_audio_stream(&mp4_out));
+    }
 
     let _ = fs::remove_dir_all(&tmp);
   }

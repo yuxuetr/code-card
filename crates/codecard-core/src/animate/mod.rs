@@ -52,6 +52,7 @@ pub use svg_anim::{export_animated_svg, export_animated_svg_with_subtitles};
 pub use timeline::{
   MIN_READABLE_STEP_MS, StepTiming, TimelineCue, TimelineError, TimelineSchedule,
   apply_schedule_to_document, apply_schedule_to_storyboard, bind_cues_to_document,
-  compute_total_frames, format_timestamp_ms, parse_srt, parse_tts_json, schedule_from_document,
-  validate_schedule,
+  compute_total_frames, cues_from_narration, estimate_narration_duration_ms, export_srt,
+  export_tts_manifest_json, format_srt_timestamp_ms, format_timestamp_ms, parse_srt,
+  parse_tts_json, schedule_from_document, validate_schedule,
 };

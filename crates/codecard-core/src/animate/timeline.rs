@@ -615,6 +615,199 @@ pub fn apply_schedule_to_document(
   Ok(())
 }
 
+/// Estimates natural spoken dwell duration in milliseconds for a bilingual (CJK + Latin)
+/// step narration script, enforcing a readable minimum floor (`>= 1200ms` when non-empty).
+#[must_use]
+pub fn estimate_narration_duration_ms(narration: &str) -> u64 {
+  let trimmed = narration.trim();
+  if trimmed.is_empty() {
+    return MIN_READABLE_STEP_MS;
+  }
+
+  let mut cjk_chars = 0u64;
+  let mut latin_words = 0u64;
+  let mut in_latin_word = false;
+  let mut pause_ms = 0u64;
+
+  for ch in trimmed.chars() {
+    if is_cjk_char(ch) {
+      cjk_chars += 1;
+      in_latin_word = false;
+    } else if ch.is_alphanumeric() || ch == '\'' || ch == '-' {
+      if !in_latin_word {
+        latin_words += 1;
+        in_latin_word = true;
+      }
+    } else {
+      in_latin_word = false;
+      match ch {
+        '。' | '！' | '？' | '.' | '!' | '?' | '；' | ';' => pause_ms += 220,
+        '，' | '、' | ',' | ':' | '：' => pause_ms += 100,
+        _ => {}
+      }
+    }
+  }
+
+  // ~4.2 CJK chars/sec (240 ms/char), ~2.5 English words/sec (400 ms/word), + 450 ms breathing room.
+  let raw_ms = cjk_chars
+    .saturating_mul(240)
+    .saturating_add(latin_words.saturating_mul(400))
+    .saturating_add(pause_ms)
+    .saturating_add(450);
+
+  raw_ms.clamp(MIN_READABLE_STEP_MS.max(1200), 60_000)
+}
+
+fn is_cjk_char(ch: char) -> bool {
+  let cp = ch as u32;
+  matches!(
+    cp,
+    0x3040..=0x30FF
+      | 0x3400..=0x4DBF
+      | 0x4E00..=0x9FFF
+      | 0xAC00..=0xD7AF
+      | 0xF900..=0xFAFF
+  )
+}
+
+/// Formats milliseconds into canonical SubRip (`.srt`) timestamp syntax (`"HH:MM:SS,mmm"`).
+#[must_use]
+pub fn format_srt_timestamp_ms(ms: u64) -> String {
+  let hours = ms / 3_600_000;
+  let minutes = (ms / 60_000) % 60;
+  let secs = (ms / 1_000) % 60;
+  let rem = ms % 1_000;
+  format!("{hours:02}:{minutes:02}:{secs:02},{rem:03}")
+}
+
+/// Derives a validated [`TimelineSchedule`] and matching narration [`TimelineCue`]s directly
+/// from `SequenceStep.narration` scripts (respecting explicit `at`/`duration_ms` overrides).
+pub fn cues_from_narration(
+  doc: &Document,
+) -> Result<(TimelineSchedule, Vec<TimelineCue>), TimelineError> {
+  let Card::Sequence(seq) = &doc.card else {
+    return Err(TimelineError::NotSequence);
+  };
+  if seq.steps.is_empty() {
+    return Err(TimelineError::NotSequence);
+  }
+
+  let explicit_ats: Vec<Option<u64>> = seq
+    .steps
+    .iter()
+    .map(|s| s.at.as_deref().and_then(parse_timestamp_ms))
+    .collect();
+
+  let mut step_timings = Vec::with_capacity(seq.steps.len());
+  let mut cues = Vec::new();
+  let mut cursor_ms = 0u64;
+
+  for (idx, step) in seq.steps.iter().enumerate() {
+    let start_ms = explicit_ats[idx].unwrap_or(cursor_ms);
+    let transition_ms = effective_transition_ms(idx, step);
+    let narration = step
+      .narration
+      .as_deref()
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+      .map(ToOwned::to_owned);
+
+    let duration_ms = if let Some(dur) = step.duration_ms {
+      u64::from(dur)
+    } else if let Some(next_at) = explicit_ats.get(idx + 1).copied().flatten()
+      && next_at > start_ms
+    {
+      next_at - start_ms
+    } else if let Some(ref text) = narration {
+      estimate_narration_duration_ms(text).max(u64::from(transition_ms).saturating_add(400))
+    } else {
+      DEFAULT_STEP_DURATION_MS
+    };
+
+    if let Some(ref text) = narration {
+      cues.push(TimelineCue {
+        index: cues.len() + 1,
+        step_id: Some(step.id.clone()),
+        start_ms,
+        end_ms: start_ms.saturating_add(duration_ms),
+        text: text.clone(),
+      });
+    }
+
+    step_timings.push(StepTiming {
+      step_index: idx,
+      step_id: step.id.clone(),
+      start_ms,
+      duration_ms,
+      transition_ms,
+      bound_cue_text: narration,
+    });
+    cursor_ms = start_ms.saturating_add(duration_ms);
+  }
+
+  let schedule = validate_schedule(seq.fps, step_timings);
+  Ok((schedule, cues))
+}
+
+/// Serializes normalized [`TimelineCue`]s into standard SubRip (`.srt`) format.
+///
+/// When `include_step_tags` is `true`, prefixes each cue with `[step:<id>]` for lossless
+/// re-binding via [`parse_srt`] + [`bind_cues_to_document`].
+#[must_use]
+pub fn export_srt(cues: &[TimelineCue], include_step_tags: bool) -> String {
+  use std::fmt::Write as _;
+
+  let mut out = String::new();
+  for (idx, cue) in cues.iter().enumerate() {
+    let _ = writeln!(out, "{}", idx + 1);
+    let _ = writeln!(
+      out,
+      "{} --> {}",
+      format_srt_timestamp_ms(cue.start_ms),
+      format_srt_timestamp_ms(cue.end_ms)
+    );
+    if include_step_tags && let Some(ref step_id) = cue.step_id {
+      let _ = writeln!(out, "[step:{step_id}] {}", cue.text);
+    } else {
+      let _ = writeln!(out, "{}", cue.text);
+    }
+    out.push('\n');
+  }
+  out
+}
+
+/// Exports a machine-readable TTS synthesis manifest JSON aligned to `schedule` & `cues`,
+/// directly consumable by external TTS engines (`edge-tts`, `say`, OpenAI TTS, Piper, CosyVoice)
+/// and round-trip parseable by [`parse_tts_json`].
+#[must_use]
+pub fn export_tts_manifest_json(
+  doc: &Document,
+  schedule: &TimelineSchedule,
+  cues: &[TimelineCue],
+) -> String {
+  let cue_rows: Vec<serde_json::Value> = cues
+    .iter()
+    .map(|c| {
+      serde_json::json!({
+        "index": c.index,
+        "id": c.step_id,
+        "start_ms": c.start_ms,
+        "end_ms": c.end_ms,
+        "duration_ms": c.duration_ms(),
+        "text": c.text,
+      })
+    })
+    .collect();
+  serde_json::to_string_pretty(&serde_json::json!({
+    "slug": doc.meta.slug,
+    "title": doc.meta.title,
+    "fps": schedule.fps,
+    "total_duration_ms": schedule.total_duration_ms,
+    "cues": cue_rows,
+  }))
+  .unwrap_or_else(|_| "{}".to_string())
+}
+
 /// Formats milliseconds into canonical CodeCard IR timestamp syntax (`"MM:SS.mmm"` or `"HH:MM:SS.mmm"`).
 #[must_use]
 pub fn format_timestamp_ms(ms: u64) -> String {
@@ -818,5 +1011,67 @@ mod tests {
     assert_eq!(sb.total_duration_ms, 8_000);
     assert_eq!(sb.steps[1].start_ms, 2_000);
     assert_eq!(sb.steps[2].duration_ms, 3_000);
+  }
+
+  #[test]
+  fn narration_estimates_bilingual_pacing_and_roundtrips_srt_and_tts_manifest() {
+    let en_ms =
+      estimate_narration_duration_ms("Lock the mutex briefly, clone the snapshot, then drop.");
+    let zh_ms =
+      estimate_narration_duration_ms("在局部作用域内拷贝快照并立即释放锁，避免跨越异步挂起点。");
+    assert!(
+      (3_500..=7_000).contains(&en_ms),
+      "unexpected en_ms: {en_ms}"
+    );
+    assert!(
+      (5_500..=10_000).contains(&zh_ms),
+      "unexpected zh_ms: {zh_ms}"
+    );
+    assert!(estimate_narration_duration_ms("Hi") >= 1_200);
+
+    let yaml = r#"version: "0.1"
+meta:
+  slug: "narration-demo"
+  title: "Narration-Driven Pacing"
+card:
+  kind: "sequence"
+  language: "rust"
+  steps:
+    - id: "lock_scope"
+      title: "Step 1 · Snapshot inside block"
+      narration: "先在局部作用域内拷贝快照并立即释放互斥锁。"
+      code: |
+        let snap = { let g = mu.lock()?; g.clone() };
+        tx.send(snap).await?;
+      focus:
+        items:
+          - target: { match: "let snap =" }
+    - id: "send_async"
+      title: "Step 2 · Await without holding lock"
+      narration: "Now safely await async I/O without holding the MutexGuard."
+      focus:
+        items:
+          - target: { match: "tx.send(snap).await?;" }
+"#;
+    let doc = Document::parse(yaml).expect("parse narration doc");
+    let (sched, cues) = cues_from_narration(&doc).expect("cues_from_narration");
+    assert!(sched.is_valid(), "schedule errors: {:?}", sched.diagnostics);
+    assert_eq!(cues.len(), 2);
+    assert_eq!(cues[0].start_ms, 0);
+    assert_eq!(cues[1].start_ms, cues[0].end_ms);
+    assert!(cues[0].duration_ms() >= 4_000);
+    assert!(cues[1].duration_ms() >= 3_500);
+
+    let srt = export_srt(&cues, true);
+    assert!(srt.contains("00:00:00,000 -->"));
+    let parsed_back = parse_srt(&srt).expect("round-trip SRT parse");
+    assert_eq!(parsed_back.len(), 2);
+    assert_eq!(parsed_back[0].step_id.as_deref(), Some("lock_scope"));
+    assert_eq!(parsed_back[1].text, cues[1].text);
+
+    let manifest = export_tts_manifest_json(&doc, &sched, &cues);
+    let parsed_tts = parse_tts_json(&manifest).expect("round-trip TTS JSON parse");
+    assert_eq!(parsed_tts.len(), 2);
+    assert_eq!(parsed_tts[1].step_id.as_deref(), Some("send_async"));
   }
 }

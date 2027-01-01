@@ -449,6 +449,7 @@ fn extract_git_sequence(
     steps.push(SequenceStep {
       id: format!("step-{}-{short_sha}", idx + 1),
       title: Some(subject),
+      narration: None,
       at: None,
       duration_ms: Some(3000),
       transition: if idx == 0 {

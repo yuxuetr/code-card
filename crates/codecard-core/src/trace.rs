@@ -309,6 +309,7 @@ pub fn compile_trace_jsonl(
       steps.push(SequenceStep {
         id: "cover".to_string(),
         title: None,
+        narration: None,
         at: None,
         duration_ms: Some(2400),
         transition: TransitionKind::Cut,
@@ -353,6 +354,7 @@ pub fn compile_trace_jsonl(
       steps.push(SequenceStep {
         id: item.id,
         title: item.title,
+        narration: None,
         at: None,
         duration_ms: Some(item.duration_ms),
         transition,

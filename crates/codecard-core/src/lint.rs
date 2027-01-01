@@ -1038,6 +1038,9 @@ fn check_forbidden_terms(doc: &Document, out: &mut Vec<Diagnostic>) {
         if let Some(title) = step.title.as_deref() {
           scan(&format!("card.steps[{idx}].title"), title);
         }
+        if let Some(narration) = step.narration.as_deref() {
+          scan(&format!("card.steps[{idx}].narration"), narration);
+        }
         scan_focus(
           &format!("card.steps[{idx}].focus"),
           step.focus.as_ref(),
@@ -1297,6 +1300,9 @@ fn check_placeholder_content(doc: &Document, out: &mut Vec<Diagnostic>) {
         if let Some(title) = step.title.as_deref() {
           scan(&format!("card.steps[{idx}].title"), title);
         }
+        if let Some(narration) = step.narration.as_deref() {
+          scan(&format!("card.steps[{idx}].narration"), narration);
+        }
         if let Some(code) = step.code.as_deref() {
           scan(&format!("card.steps[{idx}].code"), code);
         }
@@ -1464,6 +1470,7 @@ fn check_redundant_steps(doc: &Document, out: &mut Vec<Diagnostic>) {
       && seq.resolved_filename(idx - 1) == seq.resolved_filename(idx)
       && seq.resolved_language(idx - 1) == seq.resolved_language(idx)
       && prev.title == cur.title
+      && prev.narration == cur.narration
       && prev.cursor == cur.cursor
       && prev.focus == cur.focus
       && prev.diff == cur.diff
@@ -4233,6 +4240,51 @@ card:
       r_after.is_strict_ok(),
       "hygiene-fixed IR must pass strict + verify-render: {:?}",
       r_after.diagnostics
+    );
+  }
+
+  #[test]
+  fn red_green_step_narration_enforces_forbidden_terms_and_placeholder_checks() {
+    let mut engine = TextEngine::with_default_fonts();
+    let bad_narration = r#"version: "0.1"
+meta:
+  slug: "narration-lint"
+  title: "Narration Lint"
+  forbidden:
+    - "SECRET_TOKEN"
+card:
+  kind: "sequence"
+  language: "rust"
+  steps:
+    - id: "s1"
+      title: "Step 1"
+      narration: "Never expose SECRET_TOKEN in logs."
+      code: |
+        let a = 1;
+    - id: "s2"
+      title: "Step 2"
+      narration: "Explain <YOUR_TOPIC> next."
+      code: |
+        let a = 2;
+"#;
+    let r_bad = validate_source(bad_narration, &mut engine);
+    assert!(r_bad.diagnostics.iter().any(|d| {
+      d.code == DiagnosticCode::ForbiddenTerm
+        && d.path.as_deref() == Some("card.steps[0].narration")
+    }));
+    assert!(r_bad.diagnostics.iter().any(|d| {
+      d.code == DiagnosticCode::PlaceholderContent
+        && d.path.as_deref() == Some("card.steps[1].narration")
+    }));
+
+    let clean = bad_narration
+      .replace("Never expose SECRET_TOKEN", "Never expose credentials")
+      .replace("<YOUR_TOPIC>", "error handling");
+    let r_clean = validate_source_with_options(&clean, &mut engine, true);
+    assert!(
+      r_clean.is_strict_ok(),
+      "clean narration doc must pass strictly: {:?}",
+      r_clean.diagnostics
     );
   }
 }
