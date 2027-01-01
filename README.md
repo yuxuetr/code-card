@@ -3,6 +3,8 @@
 **AI-Native Declarative Code Card & Code Animation Engine (Pure Rust)**
 
 > 解决 AI 生成技术 PPT、技术 PDF 与技术视频时，代码卡片“不生成、画错字、乱换行、缺字体、静动态割裂”的工程痛点。
+>
+> **在线零安装试玩（`< 4.0 MiB` 纯 Rust WASM 沙盒）**：[CodeCard Online Playground](https://yuxuetr.github.io/code-card/) · [交互式算法课件展示廊](https://yuxuetr.github.io/code-card/showcase/)（支持 `trace.jsonl` 浏览器直编、2× PNG 下载、URL 压缩分享与离线 `.html` 导出）
 
 ---
 
