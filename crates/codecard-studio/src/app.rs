@@ -3925,16 +3925,22 @@ mod tests {
       assert!(html.contains(r#"data-testid="studio-visual-editor""#));
       assert!(html.contains(r#"data-testid="studio-visual-meta""#));
       assert!(html.contains(r#"data-testid="studio-visual-content""#));
-      assert!(html.contains(r#"data-testid="studio-code-editor-wrap""#));
-      assert!(html.contains(r#"data-testid="studio-code-editor-gutter""#));
-      assert!(html.contains(r#"data-testid="studio-line-range-badge""#));
+      if sample == BuiltInSample::SocialCarousel {
+        assert!(html.contains(r#"data-testid="studio-cover-editor""#));
+        assert!(html.contains(r#"data-testid="studio-seq-progress-badge""#));
+        assert!(html.contains(r#"data-testid="studio-step-cover-toggle""#));
+      } else {
+        assert!(html.contains(r#"data-testid="studio-code-editor-wrap""#));
+        assert!(html.contains(r#"data-testid="studio-code-editor-gutter""#));
+        assert!(html.contains(r#"data-testid="studio-line-range-badge""#));
+        assert!(html.contains(r#"data-testid="studio-line-picker""#));
+        assert!(html.contains(r#"data-testid="studio-focus-range-picker""#));
+        assert!(html.contains(r#"data-testid="studio-focus-start-input""#));
+        assert!(html.contains(r#"data-testid="studio-focus-end-input""#));
+        assert!(html.contains(r#"data-testid="studio-add-focus-btn""#));
+        assert!(html.contains(r#"data-testid="studio-add-ann-btn""#));
+      }
       assert!(html.contains(r#"data-testid="studio-visual-focus""#));
-      assert!(html.contains(r#"data-testid="studio-line-picker""#));
-      assert!(html.contains(r#"data-testid="studio-focus-range-picker""#));
-      assert!(html.contains(r#"data-testid="studio-focus-start-input""#));
-      assert!(html.contains(r#"data-testid="studio-focus-end-input""#));
-      assert!(html.contains(r#"data-testid="studio-add-focus-btn""#));
-      assert!(html.contains(r#"data-testid="studio-add-ann-btn""#));
       assert!(html.contains(r#"data-testid="studio-visual-annotations""#));
       assert!(html.contains(r#"data-testid="studio-visual-terminal""#));
       assert!(html.contains(r#"data-testid="studio-center-panel""#));
@@ -3953,7 +3959,8 @@ mod tests {
       assert!(html.contains(r#"data-testid="studio-padding-slider""#));
       assert!(html.contains(r#"data-testid="studio-font-size-control""#));
       assert!(html.contains(r#"data-testid="studio-canvas-inspector""#));
-      if sample != BuiltInSample::DiffAuth {
+      if sample != BuiltInSample::DiffAuth && sample != BuiltInSample::SocialCarousel {
+        assert!(html.contains(r#"data-testid="studio-visual-values""#));
         assert!(html.contains(r#"data-testid="studio-visual-folds""#));
         assert!(html.contains(r#"data-testid="studio-visual-diff-marks""#));
       }

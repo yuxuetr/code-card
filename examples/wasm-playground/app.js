@@ -77,6 +77,164 @@ card:
         badge: "1"
         label: "Zero temp files — stream RGBA straight into FFmpeg stdin"
 `,
+  carousel: `version: "0.1"
+meta:
+  slug: "social-carousel-demo"
+  title: "Rust Async Pitfall in 3 Slides"
+  watermark: "@codecard · 3:4 Carousel"
+canvas:
+  preset: "social-3x4"
+  transparent: false
+  backdrop: "midnight"
+theme:
+  preset: "tokyo-night"
+  chrome: "macos"
+card:
+  kind: "sequence"
+  filename: "src/worker.rs"
+  language: "rust"
+  progress_badge: true
+  steps:
+    - id: "cover"
+      duration_ms: 2400
+      cover:
+        eyebrow: "RUST ASYNC · #01"
+        title: "Why std::sync::Mutex Breaks tokio::spawn"
+        subtitle: "Drop the lock guard before .await in 3 lines"
+        tags: ["Rust", "Tokio", "Concurrency"]
+        tone: "accent"
+    - id: "fix"
+      duration_ms: 3000
+      transition: "fade"
+      transition_ms: 450
+      title: "Fix · Scope lock & snapshot"
+      code: |
+        async fn push(st: &State, v: u64) {
+          let snap = {
+            let mut g = st.cnt.lock().unwrap();
+            *g += v;
+            *g
+          };
+          st.tx.send(snap).await.ok();
+        }
+      focus:
+        mode: "spotlight"
+        items:
+          - target: { range: { start_match: "let snap = {", end_match: "};" } }
+            tone: "success"
+            badge: "✓"
+            label: "Guard drops cleanly before .await"
+`,
+  trace: `version: "0.1"
+meta:
+  slug: "algorithm-value-lens"
+  title: "Sliding Window · Live Value Lenses"
+canvas:
+  preset: "ppt-16x9"
+  transparent: true
+theme:
+  preset: "tokyo-night"
+  chrome: "macos"
+card:
+  kind: "sequence"
+  filename: "src/window.rs"
+  language: "rust"
+  progress_badge: true
+  steps:
+    - id: "expand"
+      duration_ms: 2600
+      title: "Expand right pointer"
+      code: |
+        pub fn max_window(nums: &[i32], limit: i32) -> usize {
+          let (mut left, mut sum, mut best) = (0, 0, 0);
+          for right in 0..nums.len() {
+            sum += nums[right];
+            while sum > limit {
+              sum -= nums[left];
+              left += 1;
+            }
+            best = best.max(right - left + 1);
+          }
+          best
+        }
+      focus:
+        mode: "spotlight"
+        items:
+          - target: { match: "sum += nums[right];" }
+            tone: "warning"
+      values:
+        - target: { match: "sum += nums[right];" }
+          text: "sum = 9 (> 7)"
+          tone: "warning"
+          changed: true
+    - id: "shrink"
+      duration_ms: 2800
+      transition: "magic-move"
+      transition_ms: 550
+      title: "Shrink left pointer"
+      focus:
+        mode: "spotlight"
+        items:
+          - target: { match: "sum -= nums[left];" }
+            tone: "success"
+      values:
+        - target: { match: "sum -= nums[left];" }
+          text: "sum = 6 (<= 7)"
+          tone: "success"
+          changed: true
+        - target: { match: "left += 1;" }
+          text: "left = 1"
+          tone: "accent"
+          changed: true
+`,
+  tabs: `version: "0.1"
+meta:
+  slug: "multi-tab-demo"
+  title: "Multi-File IDE Tabs · Rust -> TypeScript"
+canvas:
+  preset: "ppt-16x9"
+  transparent: true
+theme:
+  preset: "dracula"
+  chrome: "tabs"
+card:
+  kind: "sequence"
+  filename: "src/schema.rs"
+  language: "rust"
+  progress_badge: true
+  steps:
+    - id: "rust"
+      duration_ms: 2600
+      filename: "src/schema.rs"
+      language: "rust"
+      code: |
+        #[derive(Serialize)]
+        pub struct OrderStatus {
+          pub order_id: String,
+          pub state: &'static str,
+        }
+      focus:
+        mode: "spotlight"
+        items:
+          - target: { match: "pub struct OrderStatus" }
+            tone: "accent"
+    - id: "ts"
+      duration_ms: 2600
+      transition: "magic-move"
+      transition_ms: 550
+      filename: "web/client.ts"
+      language: "typescript"
+      code: |
+        export async function fetchOrder(id: string): Promise<OrderStatus> {
+          const res = await fetch(\`/api/orders/\${id}\`);
+          return res.json();
+        }
+      focus:
+        mode: "spotlight"
+        items:
+          - target: { match: "await fetch" }
+            tone: "info"
+`,
   diff: `version: "0.1"
 meta:
   slug: "auth-constant-time"
@@ -158,6 +316,7 @@ const timelineBar = document.getElementById("timeline-bar");
 const timelineSlider = document.getElementById("timeline-slider");
 const timelineReadout = document.getElementById("timeline-readout");
 const downloadBtn = document.getElementById("download-svg");
+const downloadAnimBtn = document.getElementById("download-anim-svg");
 
 let latestSvg = "";
 
@@ -263,11 +422,13 @@ async function main() {
 
     if (res.step_count > 1 && res.total_duration_ms > 0) {
       timelineBar.hidden = false;
+      if (downloadAnimBtn) downloadAnimBtn.hidden = false;
       timelineSlider.max = String(res.total_duration_ms);
       timelineSlider.value = "0";
       timelineReadout.textContent = `0.00s / ${formatMs(res.total_duration_ms)}`;
     } else {
       timelineBar.hidden = true;
+      if (downloadAnimBtn) downloadAnimBtn.hidden = true;
     }
   }
 
@@ -323,6 +484,20 @@ async function main() {
     a.click();
     URL.revokeObjectURL(url);
   });
+
+  if (downloadAnimBtn) {
+    downloadAnimBtn.addEventListener("click", () => {
+      const anim = engine.exportAnimatedSvg(irInput.value);
+      if (!anim.ok || !anim.svg) return;
+      const blob = new Blob([anim.svg], { type: "image/svg+xml;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "codecard-animated.svg";
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+  }
 }
 
 main();

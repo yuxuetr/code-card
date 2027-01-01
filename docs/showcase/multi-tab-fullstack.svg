@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280.0 720.0" role="img" aria-label="全栈特性演进：Rust 契约 -&gt; TS 调用 -&gt; Shell 验收">
+  <title>全栈特性演进：Rust 契约 -&gt; TS 调用 -&gt; Shell 验收</title>
+  <desc>全栈特性演进：Rust 契约 -&gt; TS 调用 -&gt; Shell 验收 (3-step rust code sequence)</desc>
+  <defs>
+    <clipPath id="card-clip"><rect x="32.0" y="195.0" width="1216.0" height="329.0" rx="12.0" ry="12.0"/></clipPath>
+  </defs>
+  <g id="shadow">
+    <rect x="30.5" y="197.6" width="1219.0" height="331.1" rx="12.8" ry="12.8" fill="#0a0b10" fill-opacity="0.160"/>
+    <rect x="28.0" y="202.8" width="1224.0" height="334.6" rx="14.0" ry="14.0" fill="#0a0b10" fill-opacity="0.110"/>
+    <rect x="24.0" y="210.6" width="1232.0" height="340.2" rx="16.0" ry="16.0" fill="#0a0b10" fill-opacity="0.060"/>
+  </g>
+  <rect x="32.0" y="195.0" width="1216.0" height="329.0" rx="12.0" ry="12.0" fill="#282a36"/>
+  <g clip-path="url(#card-clip)">
+    <rect x="32.0" y="195.0" width="1216.0" height="42.0" fill="#21222c"/>
+    <line x1="32.0" y1="237.0" x2="1248.0" y2="237.0" stroke="#44475a" stroke-width="1"/>
+    <circle cx="52.0" cy="216.0" r="5.5" fill="#ff5f56"/>
+    <circle cx="70.0" cy="216.0" r="5.5" fill="#ffbd2e"/>
+    <circle cx="88.0" cy="216.0" r="5.5" fill="#27c93f"/>
+    <g id="chrome-tabs">
+      <text x="120.00" y="223.65" font-size="12.20" xml:space="preserve" fill-opacity="0.82"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#b4bad6">src/schema.rs</tspan></text>
+      <rect class="chrome-tab-active" x="218.0" y="202.0" width="102.3" height="35.0" rx="6" ry="6" fill="#282a36" stroke="#44475a" stroke-width="0.9"/>
+      <line x1="219.0" y1="237.0" x2="319.3" y2="237.0" stroke="#282a36" stroke-width="2.0"/>
+      <rect x="222.0" y="202.5" width="94.3" height="2.5" rx="1.2" fill="#bd93f9"/>
+      <text x="230.02" y="223.65" font-size="12.20" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#f8f8f2" font-weight="700">web/client.ts</tspan></text>
+      <text x="336.32" y="223.65" font-size="12.20" xml:space="preserve" fill-opacity="0.82"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#b4bad6">scripts/verify.sh</tspan></text>
+    </g>
+    <rect x="1160.0" y="206.0" width="74.0" height="20.0" rx="5" fill="#282a36" stroke="#44475a" stroke-width="0.9"/>
+    <text x="1167.99" y="220.00" font-size="11.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#b4bad6" font-weight="700">typescript</tspan></text>
+    <rect x="32.0" y="237.0" width="1216.0" height="74.0" fill="#232530"/>
+    <line x1="32.0" y1="311.0" x2="1248.0" y2="311.0" stroke="#44475a" stroke-width="1" stroke-opacity="0.7"/>
+    <text x="52.00" y="270.09" font-size="21.84" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#f8f8f2" font-weight="700">全栈特性演进：Rust 契约 -&gt; TS 调用 -&gt; Shell 验收</tspan></text>
+    <text x="52.00" y="292.41" font-size="16.38" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#b4bad6">2. 前端调用端自动切换 TypeScript 高亮</tspan></text>
+    <g id="progress-badge" opacity="1.000">
+      <rect x="1159.7" y="261.1" width="68.3" height="25.9" rx="12.9" ry="12.9" fill="#bd93f9" fill-opacity="0.172" stroke="#bd93f9" stroke-opacity="0.55" stroke-width="1.1"/>
+      <text x="1169.69" y="278.71" font-size="13.86" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#d2b6f8" font-weight="700">02 / 03</tspan></text>
+    </g>
+    <rect x="36.0" y="355.0" width="1208.0" height="36.0" rx="4" fill="#8be9fd" fill-opacity="0.140"/>
+    <rect x="36.0" y="355.0" width="4" height="36.0" rx="2" fill="#8be9fd"/>
+    <rect x="1212.0" y="362.0" width="22.0" height="22.0" rx="11.0" fill="#8be9fd"/>
+    <text x="1218.50" y="377.86" font-size="14.28" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f172a" font-weight="700">2</tspan></text>
+    <text x="69.2" y="348.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#8e98c6" fill-opacity="0.40">1</text>
+    <text x="99.20" y="348.56" font-size="21.00" xml:space="preserve" fill-opacity="0.40"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#ff79c6" font-weight="700">export</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#f8f8f2"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#ff79c6" font-weight="700">async</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#f8f8f2"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#ff79c6" font-weight="700">function</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#f8f8f2"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#50fa7b">fetchOrder</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#ced4e6">(</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#f8f8f2">id</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#ff79c6">:</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#f8f8f2"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#8be9fd">string</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#ced4e6">)</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#ff79c6">:</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#f8f8f2"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#8be9fd">Promise</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#ced4e6">&lt;</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#8be9fd">OrderStatus</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#ced4e6">&gt;</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#f8f8f2"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#ced4e6">{</tspan></text>
+    <text x="69.2" y="380.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#8e98c6">2</text>
+    <text x="99.20" y="380.56" font-size="21.00" xml:space="preserve"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#f8f8f2">  </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#8be9fd">const</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#f8f8f2"> res </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#ff79c6">=</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#f8f8f2"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#ff79c6" font-weight="700">await</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#f8f8f2"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#50fa7b">fetch</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#f8f8f2">(</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#f1fa8c">`/api/orders/${id}`</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#f8f8f2">)</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#ced4e6">;</tspan></text>
+    <g class="codecard-callout" data-entity-kind="focus-label" data-entity-id="ts_client:2" data-callout-placement="inline" data-base-x="99.2" data-base-y="398.0">
+      <path d="M 118.4 398.5 L 123.2 393.0 L 128.0 398.5 Z" fill="#8be9fd" fill-opacity="0.9"/>
+      <rect x="99.2" y="398.0" width="310.6" height="35.0" rx="6" fill="#3d5260" stroke="#8be9fd" stroke-opacity="0.78" stroke-width="1.2"/>
+      <rect x="107.2" y="405.5" width="20.0" height="20.0" rx="10.0" fill="#8be9fd"/>
+      <text x="112.79" y="420.26" font-size="14.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f172a" font-weight="700">2</tspan></text>
+      <text x="137.20" y="418.04" font-size="15.96" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#99ecfd">活动标签自动平滑动至 web/client.ts</tspan></text>
+    </g>
+    <text x="69.2" y="467.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#8e98c6" fill-opacity="0.40">3</text>
+    <text x="99.20" y="467.56" font-size="21.00" xml:space="preserve" fill-opacity="0.40"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#f8f8f2">  </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#ff79c6" font-weight="700">return</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#f8f8f2"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#50fa7b">res.json</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#f8f8f2">()</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#ced4e6">;</tspan></text>
+    <text x="69.2" y="499.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#8e98c6" fill-opacity="0.40">4</text>
+    <text x="99.20" y="499.56" font-size="21.00" xml:space="preserve" fill-opacity="0.40"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#ced4e6">}</tspan></text>
+  </g>
+  <rect x="32.0" y="195.0" width="1216.0" height="329.0" rx="12.0" ry="12.0" fill="none" stroke="#44475a" stroke-width="1.2"/>
+</svg>

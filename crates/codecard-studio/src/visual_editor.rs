@@ -725,11 +725,20 @@ pub fn VisualCardEditor(
           let lang_opts = language_options_for(&seq.language);
           let line_start_str = seq.line_start.to_string();
           let seq_fps = seq.fps;
+          let seq_progress_badge = seq.progress_badge;
           let total_steps = seq.steps.len();
           let step = seq.steps.get(active_step);
           let step_id = step.map(|s| s.id.clone()).unwrap_or_default();
           let step_title = step.and_then(|s| s.title.clone()).unwrap_or_default();
           let step_filename = step.and_then(|s| s.filename.clone()).unwrap_or_default();
+          let step_lang_override = step.and_then(|s| s.language.clone()).unwrap_or_default();
+          let step_lang_opts = language_options_for(if step_lang_override.is_empty() {
+            &seq.language
+          } else {
+            &step_lang_override
+          });
+          let step_cover = step.and_then(|s| s.cover.clone());
+          let step_is_cover = step_cover.is_some();
           let step_duration = step.and_then(|s| s.duration_ms).unwrap_or(3000);
           let step_transition = step.map_or(TransitionKind::MagicMove, |s| s.transition);
           let step_transition_ms = step.map_or(650, |s| s.transition_ms);
@@ -740,17 +749,21 @@ pub fn VisualCardEditor(
             .and_then(|s| s.camera.as_ref())
             .and_then(|c| c.zoom)
             .unwrap_or(1.15);
-          let inherits_code = step.is_some_and(|s| s.code.is_none());
-          let effective_code = seq
-            .steps
-            .iter()
-            .take(active_step + 1)
-            .rev()
-            .find_map(|s| s.code.as_deref())
-            .unwrap_or("")
-            .to_owned();
+          let inherits_code = step.is_some_and(|s| s.code.is_none() && s.cover.is_none());
+          let effective_code = if step_is_cover {
+            String::new()
+          } else {
+            seq
+              .steps
+              .iter()
+              .take(active_step + 1)
+              .rev()
+              .find_map(|s| s.code.as_deref())
+              .unwrap_or("")
+              .to_owned()
+          };
           let seq_line_start = seq.line_start;
-          let seq_lang = seq.language.clone();
+          let seq_lang = seq.resolved_language(active_step).to_owned();
           let (seq_s, seq_e, seq_n) =
             highlight::compute_line_range(&effective_code, seq_line_start);
           let seq_range_text = loc.line_range_badge(seq_s, seq_e, seq_n);
@@ -761,10 +774,16 @@ pub fn VisualCardEditor(
             .enumerate()
             .map(|(i, s)| {
               let heading = s
-                .title
-                .as_deref()
-                .filter(|t| !t.trim().is_empty())
-                .map_or_else(|| s.id.clone(), ToOwned::to_owned);
+                .cover
+                .as_ref()
+                .map(|c| c.title.clone())
+                .or_else(|| {
+                  s.title
+                    .as_deref()
+                    .filter(|t| !t.trim().is_empty())
+                    .map(ToOwned::to_owned)
+                })
+                .unwrap_or_else(|| s.id.clone());
               let dur_s = f64::from(s.duration_ms.unwrap_or(3000)) / 1000.0;
               let cam_tag = if s
                 .camera
@@ -775,13 +794,15 @@ pub fn VisualCardEditor(
               } else {
                 ""
               };
-              let inh_tag = if s.code.is_none() {
+              let kind_tag = if s.cover.is_some() {
+                loc.t(" · cover", " · 封面")
+              } else if s.code.is_none() {
                 loc.t(" · inherit", " · 继承")
               } else {
                 ""
               };
               let meta = format!(
-                "{} · {dur_s:.1}s{cam_tag}{inh_tag}",
+                "{} · {dur_s:.1}s{cam_tag}{kind_tag}",
                 transition_id(s.transition)
               );
               (i, heading, meta, i == active_step)
@@ -825,6 +846,19 @@ pub fn VisualCardEditor(
                     },
                     {loc.t("+ Step", "+ 步骤")}
                   }
+                }
+              }
+
+              div {
+                class: "studio-kv",
+                span { class: "studio-kv-key", {loc.t("Carousel Progress Badge (01 / 0N)", "连载页码进度徽章 (01 / 0N)")} }
+                Switch {
+                  checked: seq_progress_badge,
+                  size: SwitchSize::Sm,
+                  "data-testid": "studio-seq-progress-badge",
+                  on_checked_change: move |checked: bool| {
+                    let _ = workspace.write().set_sequence_progress_badge(checked);
+                  },
                 }
               }
 
@@ -964,6 +998,48 @@ pub fn VisualCardEditor(
                 class: "studio-form-row-2",
                 label {
                   class: "studio-form-field",
+                  span { class: "studio-form-label", {loc.t("Step File Override", "单步文件名（多文件 Tab）")} }
+                  input {
+                    class: "studio-form-input studio-form-mono",
+                    r#type: "text",
+                    placeholder: loc.t("Inherit shared file", "默认继承共享文件名"),
+                    value: "{step_filename}",
+                    oninput: move |ev: FormEvent| {
+                      let _ = workspace.write().set_active_step_filename(ev.value());
+                    },
+                  }
+                }
+                label {
+                  class: "studio-form-field",
+                  span { class: "studio-form-label", {loc.t("Step Language", "单步语法高亮")} }
+                  NativeSelect {
+                    size: NativeSelectSize::Sm,
+                    "data-testid": "studio-step-lang-select",
+                    "aria-label": loc.t("Step language override", "单步语法高亮覆盖"),
+                    on_value_change: move |val: String| {
+                      let _ = workspace.write().set_active_step_language(val);
+                    },
+                    NativeSelectOption {
+                      value: String::new(),
+                      selected: step_lang_override.is_empty(),
+                      {format!("{} ({})", loc.t("Inherit", "继承"), seq_lang)}
+                    }
+                    for (id, lbl) in step_lang_opts {
+                      NativeSelectOption {
+                        key: "step-lang-{id}",
+                        value: id.clone(),
+                        selected: !step_lang_override.is_empty()
+                          && step_lang_override.eq_ignore_ascii_case(&id),
+                        "{lbl}"
+                      }
+                    }
+                  }
+                }
+              }
+              div {
+                class: "studio-form-row-2",
+                label {
+                  class: "studio-form-field",
                   span { class: "studio-form-label", {loc.t("Step Subtitle", "步骤副标题")} }
                   input {
                     class: "studio-form-input",
@@ -976,16 +1052,15 @@ pub fn VisualCardEditor(
                     },
                   }
                 }
-                label {
-                  class: "studio-form-field",
-                  span { class: "studio-form-label", {loc.t("Step File Override", "单步文件名覆盖")} }
-                  input {
-                    class: "studio-form-input studio-form-mono",
-                    r#type: "text",
-                    placeholder: loc.t("Inherit shared file", "默认继承共享文件名"),
-                    value: "{step_filename}",
-                    oninput: move |ev: FormEvent| {
-                      let _ = workspace.write().set_active_step_filename(ev.value());
+                div {
+                  class: "studio-kv",
+                  span { class: "studio-form-label", {loc.t("Cover Slide Step", "排版封面页步骤")} }
+                  Switch {
+                    checked: step_is_cover,
+                    size: SwitchSize::Sm,
+                    "data-testid": "studio-step-cover-toggle",
+                    on_checked_change: move |checked: bool| {
+                      let _ = workspace.write().set_active_step_cover_enabled(checked);
                     },
                   }
                 }
@@ -1113,48 +1188,172 @@ pub fn VisualCardEditor(
                 }
               }
 
-              div {
-                class: "studio-form-label-row",
-                span {
-                  class: "studio-form-label",
-                  if inherits_code {
-                    {loc.t("Step Code (Inherited — edit to customize)", "步骤代码（已继承前步 — 直接编辑即可自定义）")}
-                  } else {
-                    {loc.t("Step Code", "步骤代码")}
-                  }
-                }
-                div {
-                  class: "flex items-center gap-1.5",
-                  span {
-                    class: "studio-line-range-badge",
-                    "data-testid": "studio-line-range-badge",
-                    "{seq_range_text}"
-                  }
-                  if !inherits_code && active_step > 0 {
-                    Button {
-                      variant: ButtonVariant::Ghost,
-                      size: ButtonSize::Xs,
-                      onclick: move |_| {
-                        let _ = workspace.write().set_active_step_inherit_code(true);
-                      },
-                      {loc.t("Inherit Prev", "恢复继承")}
+              if let Some(cover) = step_cover {
+                {
+                  let cov_eyebrow = cover.eyebrow.unwrap_or_default();
+                  let cov_title = cover.title;
+                  let cov_sub = cover.subtitle.unwrap_or_default();
+                  let cov_tags = cover.tags.join(", ");
+                  let cov_tone = cover.tone;
+                  rsx! {
+                    div {
+                      class: "studio-item-list",
+                      "data-testid": "studio-cover-editor",
+                      div {
+                        class: "studio-form-row-2",
+                        label {
+                          class: "studio-form-field",
+                          span { class: "studio-form-label", {loc.t("Cover Eyebrow", "顶部标签眉题")} }
+                          input {
+                            class: "studio-form-input",
+                            r#type: "text",
+                            placeholder: loc.t("RUST PLAYBOOK · #01", "RUST 避坑指南 · #01"),
+                            value: "{cov_eyebrow}",
+                            oninput: move |ev: FormEvent| {
+                              let val = ev.value();
+                              let _ = workspace.write().update_active_step_cover(
+                                Some("cover.eyebrow"),
+                                "Edit Cover Eyebrow",
+                                |c| {
+                                  c.eyebrow = if val.trim().is_empty() { None } else { Some(val) };
+                                },
+                              );
+                            },
+                          }
+                        }
+                        label {
+                          class: "studio-form-field",
+                          span { class: "studio-form-label", {loc.t("Cover Tone", "封面主题色")} }
+                          NativeSelect {
+                            size: NativeSelectSize::Sm,
+                            "aria-label": loc.t("Cover tone", "封面主题色"),
+                            on_value_change: move |val: String| {
+                              if let Some(t) = parse_tone(&val) {
+                                let _ = workspace.write().update_active_step_cover(
+                                  None,
+                                  "Change Cover Tone",
+                                  |c| c.tone = t,
+                                );
+                              }
+                            },
+                            for (id, _, t) in TONE_OPTIONS {
+                              NativeSelectOption {
+                                key: "cov-tone-{id}",
+                                value: id.to_owned(),
+                                selected: cov_tone == t,
+                                "{loc.tone_label(t)}"
+                              }
+                            }
+                          }
+                        }
+                      }
+                      label {
+                        class: "studio-form-field",
+                        span { class: "studio-form-label", {loc.t("Cover Headline", "封面大标题")} }
+                        input {
+                          class: "studio-form-input",
+                          "data-testid": "studio-cover-title-input",
+                          r#type: "text",
+                          value: "{cov_title}",
+                          oninput: move |ev: FormEvent| {
+                            let val = ev.value();
+                            let _ = workspace.write().update_active_step_cover(
+                              Some("cover.title"),
+                              "Edit Cover Headline",
+                              |c| c.title = val,
+                            );
+                          },
+                        }
+                      }
+                      label {
+                        class: "studio-form-field",
+                        span { class: "studio-form-label", {loc.t("Cover Subtitle", "封面副标题")} }
+                        input {
+                          class: "studio-form-input",
+                          r#type: "text",
+                          value: "{cov_sub}",
+                          oninput: move |ev: FormEvent| {
+                            let val = ev.value();
+                            let _ = workspace.write().update_active_step_cover(
+                              Some("cover.subtitle"),
+                              "Edit Cover Subtitle",
+                              |c| {
+                                c.subtitle = if val.trim().is_empty() { None } else { Some(val) };
+                              },
+                            );
+                          },
+                        }
+                      }
+                      label {
+                        class: "studio-form-field",
+                        span { class: "studio-form-label", {loc.t("Cover Tags (comma-separated)", "封面标签（逗号分隔）")} }
+                        input {
+                          class: "studio-form-input",
+                          r#type: "text",
+                          placeholder: "Rust, Tokio, Async",
+                          value: "{cov_tags}",
+                          oninput: move |ev: FormEvent| {
+                            let tags: Vec<String> = ev
+                              .value()
+                              .split([',', '，'])
+                              .map(|s| s.trim().to_owned())
+                              .filter(|s| !s.is_empty())
+                              .collect();
+                            let _ = workspace.write().update_active_step_cover(
+                              Some("cover.tags"),
+                              "Edit Cover Tags",
+                              |c| c.tags = tags,
+                            );
+                          },
+                        }
+                      }
                     }
                   }
                 }
-              }
-              HighlightedCodeEditor {
-                value: effective_code,
-                language: seq_lang,
-                line_start: seq_line_start,
-                theme_preset,
-                dark_chrome,
-                tab_size,
-                focused_lines: focused_for_editor,
-                compact: true,
-                testid: "studio-input-code".to_owned(),
-                on_input: move |val: String| {
-                  let _ = workspace.write().set_active_step_code(Some(val));
-                },
+              } else {
+                div {
+                  class: "studio-form-label-row",
+                  span {
+                    class: "studio-form-label",
+                    if inherits_code {
+                      {loc.t("Step Code (Inherited — edit to customize)", "步骤代码（已继承前步 — 直接编辑即可自定义）")}
+                    } else {
+                      {loc.t("Step Code", "步骤代码")}
+                    }
+                  }
+                  div {
+                    class: "flex items-center gap-1.5",
+                    span {
+                      class: "studio-line-range-badge",
+                      "data-testid": "studio-line-range-badge",
+                      "{seq_range_text}"
+                    }
+                    if !inherits_code && active_step > 0 {
+                      Button {
+                        variant: ButtonVariant::Ghost,
+                        size: ButtonSize::Xs,
+                        onclick: move |_| {
+                          let _ = workspace.write().set_active_step_inherit_code(true);
+                        },
+                        {loc.t("Inherit Prev", "恢复继承")}
+                      }
+                    }
+                  }
+                }
+                HighlightedCodeEditor {
+                  value: effective_code,
+                  language: seq_lang,
+                  line_start: seq_line_start,
+                  theme_preset,
+                  dark_chrome,
+                  tab_size,
+                  focused_lines: focused_for_editor,
+                  compact: true,
+                  testid: "studio-input-code".to_owned(),
+                  on_input: move |val: String| {
+                    let _ = workspace.write().set_active_step_code(Some(val));
+                  },
+                }
               }
             }
           }
@@ -1459,6 +1658,26 @@ pub fn VisualCardEditor(
                       picker_end.set(None);
                     },
                     {loc.t("+ Fold", "+ 折叠")}
+                  }
+                }
+                if pane_snap.supports_values {
+                  Button {
+                    variant: ButtonVariant::Ghost,
+                    size: ButtonSize::Xs,
+                    "data-testid": "studio-add-value-btn",
+                    title: loc.t(
+                      "Attach a Live Value Lens pill (e.g. sum = 9) to the selected line",
+                      "在所选代码行尾挂载实时变量追踪气泡（例如 sum = 9）",
+                    ),
+                    onclick: move |_| {
+                      let target_line = sel_range.map_or(0, |(a, _)| a);
+                      let _ = workspace.write().add_value_lens_for_line(
+                        active_scope,
+                        target_line,
+                        new_focus_tone(),
+                      );
+                    },
+                    {loc.t("+ Value", "+ 变量值")}
                   }
                 }
               }
@@ -1907,6 +2126,144 @@ pub fn VisualCardEditor(
                           |a| a.label = val,
                         );
                       },
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // 4.2. Live Value Lenses (`values`) interactive list.
+      if pane_snap.supports_values {
+        div {
+          class: "studio-section",
+          "data-testid": "studio-visual-values",
+          div {
+            class: "flex items-center justify-between gap-2",
+            div {
+              class: "studio-section-title",
+              {format!("{} ({})", loc.t("Live Value Lenses", "执行追踪气泡"), pane_snap.values.len())}
+            }
+            Button {
+              variant: ButtonVariant::Outline,
+              size: ButtonSize::Xs,
+              onclick: move |_| {
+                let target_line = sel_range.map_or(0, |(a, _)| a);
+                let _ = workspace.write().add_value_lens_for_line(
+                  active_scope,
+                  target_line,
+                  new_focus_tone(),
+                );
+              },
+              {loc.t("+ Add", "+ 添加")}
+            }
+          }
+          if pane_snap.values.is_empty() {
+            span {
+              class: "text-xs text-muted-foreground",
+              {loc.t("Attach debugger-style runtime state pills (e.g. left=1, sum=6) to any line end.", "选中任意代码行后点击「+ 变量值」，即可在行尾显示调试器风格的实时变量气泡。")}
+            }
+          } else {
+            div {
+              class: "studio-item-list",
+              for (val_idx, lens) in pane_snap.values.iter().enumerate() {
+                {
+                  let anchor_desc = format_anchor_summary(&lens.target);
+                  let val_status =
+                    resolve_anchor_badge(&lens.target, &pane_snap.lines, pane_snap.line_start);
+                  let cur_text = lens.text.clone();
+                  let cur_tone = lens.tone;
+                  let cur_changed = lens.changed;
+                  rsx! {
+                    div {
+                      key: "val-item-{val_idx}",
+                      class: "studio-author-card",
+                      "data-testid": "studio-value-item-{val_idx}",
+                      div {
+                        class: "flex items-center justify-between gap-1",
+                        div {
+                          class: "flex items-center gap-1 min-w-0",
+                          span { class: "studio-anchor-chip", "{anchor_desc}" }
+                          match &val_status {
+                            Ok(loc_str) => rsx! {
+                              span { class: "studio-anchor-status is-ok", "✓ {loc_str}" }
+                            },
+                            Err(_) => rsx! {
+                              span { class: "studio-anchor-status is-err", {loc.t("! No match", "! 未匹配")} }
+                            },
+                          }
+                        }
+                        Button {
+                          variant: ButtonVariant::Ghost,
+                          size: ButtonSize::Xs,
+                          onclick: move |_| {
+                            let _ = workspace.write().remove_value_lens(active_scope, val_idx);
+                          },
+                          "×"
+                        }
+                      }
+                      input {
+                        class: "studio-form-input studio-form-mono",
+                        r#type: "text",
+                        placeholder: "sum = 9 (> 7)",
+                        value: "{cur_text}",
+                        oninput: move |ev: FormEvent| {
+                          let val = ev.value();
+                          let key = format!("val.{val_idx}.text");
+                          let _ = workspace.write().update_value_lens(
+                            active_scope,
+                            val_idx,
+                            Some(&key),
+                            "Edit Value Lens Text",
+                            |v| v.text = val,
+                          );
+                        },
+                      }
+                      div {
+                        class: "studio-form-row-2",
+                        NativeSelect {
+                          size: NativeSelectSize::Sm,
+                          "aria-label": loc.t("Value lens tone", "变量气泡色系"),
+                          on_value_change: move |val: String| {
+                            if let Some(t) = parse_tone(&val) {
+                              let _ = workspace.write().update_value_lens(
+                                active_scope,
+                                val_idx,
+                                None,
+                                "Change Value Lens Tone",
+                                |v| v.tone = t,
+                              );
+                            }
+                          },
+                          for (id, _, t) in TONE_OPTIONS {
+                            NativeSelectOption {
+                              key: "vt-{val_idx}-{id}",
+                              value: id.to_owned(),
+                              selected: cur_tone == t,
+                              "{loc.tone_label(t)}"
+                            }
+                          }
+                        }
+                        div {
+                          class: "studio-kv",
+                          span { class: "studio-form-label", {loc.t("Changed Pulse", "变更脉冲")} }
+                          Switch {
+                            checked: cur_changed,
+                            size: SwitchSize::Sm,
+                            on_checked_change: move |checked: bool| {
+                              let _ = workspace.write().update_value_lens(
+                                active_scope,
+                                val_idx,
+                                None,
+                                "Toggle Value Changed Pulse",
+                                |v| v.changed = checked,
+                              );
+                            },
+                          }
+                        }
+                      }
                     }
                   }
                 }

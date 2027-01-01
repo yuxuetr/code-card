@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280.0 720.0" role="img" aria-label="线上故障复盘：连接池耗尽根因定位">
+  <title>线上故障复盘：连接池耗尽根因定位</title>
+  <desc>线上故障复盘：连接池耗尽根因定位 (ansi code card)</desc>
+  <defs>
+    <clipPath id="card-clip"><rect x="32.0" y="116.0" width="1216.0" height="487.6" rx="12.0" ry="12.0"/></clipPath>
+  </defs>
+  <g id="shadow">
+    <rect x="30.5" y="118.6" width="1219.0" height="489.7" rx="12.8" ry="12.8" fill="#080810" fill-opacity="0.160"/>
+    <rect x="28.0" y="123.8" width="1224.0" height="493.2" rx="14.0" ry="14.0" fill="#080810" fill-opacity="0.110"/>
+    <rect x="24.0" y="131.6" width="1232.0" height="498.8" rx="16.0" ry="16.0" fill="#080810" fill-opacity="0.060"/>
+  </g>
+  <rect x="32.0" y="116.0" width="1216.0" height="487.6" rx="12.0" ry="12.0" fill="#1e1e2e"/>
+  <g clip-path="url(#card-clip)">
+    <rect x="32.0" y="116.0" width="1216.0" height="40.0" fill="#181825"/>
+    <line x1="32.0" y1="156.0" x2="1248.0" y2="156.0" stroke="#45475a" stroke-width="1"/>
+    <text x="46.0" y="140.5" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="13" font-weight="700" fill="#a6e3a1">&gt;_</text>
+    <text x="110.00" y="140.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#e6ecff" font-weight="700">kubectl logs deploy/checkout-api -n prod</tspan></text>
+    <rect x="1194.6" y="126.0" width="39.4" height="20.0" rx="5" fill="#1e1e2e" stroke="#45475a" stroke-width="0.9"/>
+    <text x="1202.61" y="140.00" font-size="11.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#a6adc8" font-weight="700">ansi</tspan></text>
+    <rect x="32.0" y="156.0" width="1216.0" height="74.0" fill="#1a1a28"/>
+    <line x1="32.0" y1="230.0" x2="1248.0" y2="230.0" stroke="#45475a" stroke-width="1" stroke-opacity="0.7"/>
+    <text x="52.00" y="189.09" font-size="21.84" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#e6ecff" font-weight="700">线上故障复盘：连接池耗尽根因定位</tspan></text>
+    <text x="52.00" y="211.41" font-size="16.38" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#a6adc8">ANSI 终端日志聚光灯高亮阻塞点 + Outbox 修复前后指标对比</tspan></text>
+    <rect x="36.0" y="306.0" width="1208.0" height="36.0" rx="4" fill="#f38ba8" fill-opacity="0.160"/>
+    <rect x="36.0" y="306.0" width="4" height="36.0" rx="2" fill="#f38ba8"/>
+    <rect x="1212.0" y="313.0" width="22.0" height="22.0" rx="11.0" fill="#f38ba8"/>
+    <text x="1219.92" y="328.86" font-size="14.28" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f172a" font-weight="700">1</tspan></text>
+    <rect x="36.0" y="393.0" width="1208.0" height="36.0" rx="4" fill="#f9e2af" fill-opacity="0.140"/>
+    <rect x="36.0" y="393.0" width="4" height="36.0" rx="2" fill="#f9e2af"/>
+    <rect x="1212.0" y="400.0" width="22.0" height="22.0" rx="11.0" fill="#f9e2af"/>
+    <text x="1218.50" y="415.86" font-size="14.28" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f172a" font-weight="700">2</tspan></text>
+    <text x="81.8" y="267.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#898fae" fill-opacity="0.40">412</text>
+    <text x="111.80" y="267.56" font-size="21.00" xml:space="preserve" fill-opacity="0.40"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">[14:02:11.084] INFO  http.req method=POST path=/v1/checkout</tspan></text>
+    <text x="81.8" y="299.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#898fae" fill-opacity="0.40">413</text>
+    <text x="111.80" y="299.56" font-size="21.00" xml:space="preserve" fill-opacity="0.40"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">[14:02:11.209] WARN  db.pool active=32/32 wait_queue=148</tspan></text>
+    <text x="81.8" y="331.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#898fae">414</text>
+    <text x="111.80" y="331.56" font-size="21.00" xml:space="preserve"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">[14:02:14.210] ERROR pool::acquire timeout after 3000ms (max_conns=32)</tspan></text>
+    <g class="codecard-callout" data-entity-kind="focus-label" data-entity-id="1" data-callout-placement="inline" data-base-x="111.8" data-base-y="349.0">
+      <path d="M 131.0 349.5 L 135.8 344.0 L 140.6 349.5 Z" fill="#f38ba8" fill-opacity="0.9"/>
+      <rect x="111.8" y="349.0" width="313.5" height="35.0" rx="6" fill="#4b3548" stroke="#f38ba8" stroke-opacity="0.78" stroke-width="1.2"/>
+      <rect x="119.8" y="356.5" width="20.0" height="20.0" rx="10.0" fill="#f38ba8"/>
+      <text x="126.78" y="371.26" font-size="14.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f172a" font-weight="700">1</tspan></text>
+      <text x="149.80" y="369.04" font-size="15.96" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#f499b2">32 个数据库连接全部打满，排队超时</tspan></text>
+    </g>
+    <text x="81.8" y="418.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#898fae">415</text>
+    <text x="111.80" y="418.56" font-size="21.00" xml:space="preserve"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">[14:02:14.211] HINT  txn held 2.9s awaiting external webhook POST</tspan></text>
+    <g class="codecard-callout" data-entity-kind="focus-label" data-entity-id="2" data-callout-placement="inline" data-base-x="111.8" data-base-y="436.0">
+      <path d="M 131.0 436.5 L 135.8 431.0 L 140.6 436.5 Z" fill="#f9e2af" fill-opacity="0.9"/>
+      <rect x="111.8" y="436.0" width="365.2" height="35.0" rx="6" fill="#4c4749" stroke="#f9e2af" stroke-opacity="0.78" stroke-width="1.2"/>
+      <rect x="119.8" y="443.5" width="20.0" height="20.0" rx="10.0" fill="#f9e2af"/>
+      <text x="125.39" y="458.26" font-size="14.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f172a" font-weight="700">2</tspan></text>
+      <text x="149.80" y="456.04" font-size="15.96" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#fae5b9">根因：数据库事务内同步等待外部 Webhook</tspan></text>
+    </g>
+    <text x="81.8" y="505.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#898fae" fill-opacity="0.40">416</text>
+    <text x="111.80" y="505.56" font-size="21.00" xml:space="preserve" fill-opacity="0.40"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">[14:02:14.212] ERROR HTTP 503 Service Unavailable req_id=9f2c1a</tspan></text>
+    <rect x="32.0" y="530.0" width="1216.0" height="73.6" fill="#141420"/>
+    <line x1="32.0" y1="530.0" x2="1248.0" y2="530.0" stroke="#45475a" stroke-width="1"/>
+    <text x="50.00" y="557.88" font-size="17.64" xml:space="preserve"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#a6e3a1" font-weight="700">$ </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#e6ecff" font-weight="700">fix: 先提交事务再由 Outbox 异步投递 Webhook</tspan></text>
+    <rect x="1170.3" y="540.0" width="63.7" height="20.0" rx="10" fill="#a6e3a1"/>
+    <text x="1177.30" y="554.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f172a" font-weight="700">✓ exit 0</tspan></text>
+    <text x="50.00" y="583.88" font-size="17.64" xml:space="preserve"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">✓ p99 延迟 3120ms -&gt; 24ms · 活跃连接回落至 4/32</tspan></text>
+  </g>
+  <rect x="32.0" y="116.0" width="1216.0" height="487.6" rx="12.0" ry="12.0" fill="none" stroke="#45475a" stroke-width="1.2"/>
+</svg>

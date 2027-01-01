@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1440" viewBox="0 0 1080.0 1440.0" role="img" aria-label="3 页看懂 Rust 异步死锁与避坑指南">
+  <title>3 页看懂 Rust 异步死锁与避坑指南</title>
+  <desc>3 页看懂 Rust 异步死锁与避坑指南 (3-step rust code sequence)</desc>
+  <defs>
+    <clipPath id="card-clip"><rect x="32.0" y="221.0" width="1016.0" height="960.0" rx="12.0" ry="12.0"/></clipPath>
+    <linearGradient id="canvas-backdrop-grad" x1="0.0%" y1="0.0%" x2="100.0%" y2="100.0%">
+      <stop offset="0.0%" stop-color="#0f172a"/>
+      <stop offset="55.0%" stop-color="#1e1b4b"/>
+      <stop offset="100.0%" stop-color="#312e81"/>
+    </linearGradient>
+  </defs>
+  <rect id="canvas-backdrop" x="0" y="0" width="1080.0" height="1440.0" fill="url(#canvas-backdrop-grad)"/>
+  <g id="shadow">
+    <rect x="30.5" y="223.6" width="1019.0" height="962.1" rx="12.8" ry="12.8" fill="#090d16" fill-opacity="0.160"/>
+    <rect x="28.0" y="228.8" width="1024.0" height="965.6" rx="14.0" ry="14.0" fill="#090d16" fill-opacity="0.110"/>
+    <rect x="24.0" y="236.6" width="1032.0" height="971.2" rx="16.0" ry="16.0" fill="#090d16" fill-opacity="0.060"/>
+  </g>
+  <rect x="32.0" y="221.0" width="1016.0" height="960.0" rx="12.0" ry="12.0" fill="#1a1b26"/>
+  <g clip-path="url(#card-clip)">
+    <g id="cover-slide">
+      <rect x="32.0" y="221.0" width="1016.0" height="6.0" fill="#7aa2f7"/>
+      <rect x="104.0" y="530.7" width="194.3" height="31.9" rx="16.0" ry="16.0" fill="#7aa2f7" fill-opacity="0.161" stroke="#7aa2f7" stroke-opacity="0.55" stroke-width="1.1"/>
+      <text x="116.00" y="552.71" font-size="17.92" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#8aadf8" font-weight="700">RUST 并发避坑 · #01</tspan></text>
+      <text x="104.00" y="634.98" font-size="56.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#e2e8ff" font-weight="700">为什么 tokio::spawn 拒绝 </tspan></text>
+      <text x="104.00" y="705.98" font-size="56.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#e2e8ff" font-weight="700">std::sync::Mutex？</tspan></text>
+      <rect x="104.0" y="740.6" width="72.0" height="4.0" rx="2" fill="#7aa2f7"/>
+      <text x="104.00" y="790.26" font-size="24.64" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#9aa5ce">3 行局部作用域重构，彻底解决 Future !Send 编译报错</tspan></text>
+      <rect x="104.0" y="825.6" width="67.9" height="35.0" rx="8" ry="8" fill="#161721" stroke="#363c58" stroke-width="1"/>
+      <text x="117.00" y="849.54" font-size="19.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#e2e8ff" font-weight="700">Rust</tspan></text>
+      <rect x="181.9" y="825.6" width="76.7" height="35.0" rx="8" ry="8" fill="#161721" stroke="#363c58" stroke-width="1"/>
+      <text x="194.91" y="849.54" font-size="19.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#e2e8ff" font-weight="700">Tokio</tspan></text>
+      <rect x="268.6" y="825.6" width="102.0" height="35.0" rx="8" ry="8" fill="#161721" stroke="#363c58" stroke-width="1"/>
+      <text x="281.58" y="849.54" font-size="19.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#e2e8ff" font-weight="700">异步并发</tspan></text>
+    </g>
+    <g id="progress-badge" opacity="1.000">
+      <rect x="906.7" y="251.0" width="69.3" height="27.0" rx="13.5" ry="13.5" fill="#7aa2f7" fill-opacity="0.161" stroke="#7aa2f7" stroke-opacity="0.55" stroke-width="1.1"/>
+      <text x="916.69" y="269.60" font-size="15.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#8aadf8" font-weight="700">01 / 03</tspan></text>
+    </g>
+  </g>
+  <rect x="32.0" y="221.0" width="1016.0" height="960.0" rx="12.0" ry="12.0" fill="none" stroke="#363c58" stroke-width="1.2"/>
+  <g id="watermark" opacity="0.88">
+    <text x="879.08" y="1207.00" font-size="14.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#f8fafc">@codecard · rust-async</tspan></text>
+  </g>
+</svg>

@@ -146,10 +146,16 @@ impl UiLocale {
       (Self::En, BuiltInSample::PdfSplit) => "PDF Print · Split Comparison",
       (Self::En, BuiltInSample::DiffAuth) => "Diff · Constant-Time Auth",
       (Self::En, BuiltInSample::VideoSequence) => "Video 1080p · 3-Step Sequence",
+      (Self::En, BuiltInSample::SocialCarousel) => "Social 3:4 · Cover + Carousel",
+      (Self::En, BuiltInSample::AlgorithmTrace) => "Algorithm · Live Value Lenses",
+      (Self::En, BuiltInSample::MultiTabFlow) => "IDE Tabs · Multi-File Fullstack",
       (Self::Zh, BuiltInSample::PptSingle) => "PPT 16:9 · 单卡聚光灯",
       (Self::Zh, BuiltInSample::PdfSplit) => "PDF 印刷 · 双栏对比",
       (Self::Zh, BuiltInSample::DiffAuth) => "Diff · 常量时间鉴权",
       (Self::Zh, BuiltInSample::VideoSequence) => "视频 1080p · 3 步分镜",
+      (Self::Zh, BuiltInSample::SocialCarousel) => "社媒 3:4 · 封面与连载组图",
+      (Self::Zh, BuiltInSample::AlgorithmTrace) => "算法追踪 · 实时变量气泡",
+      (Self::Zh, BuiltInSample::MultiTabFlow) => "IDE 标签页 · 多文件全栈演进",
     }
   }
 

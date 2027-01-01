@@ -19,11 +19,11 @@ use codecard_core::config::UserConfig;
 use codecard_core::diagnostics::{Diagnostic, ValidationReport};
 use codecard_core::ir::{
   Anchor, AnchorRange, Annotation, AnnotationOverride, AnnotationPlacement, Backdrop, CameraMode,
-  CameraSpec, CanvasConfig, CanvasPreset, Card, ChromeStyle, CodePane, DiffCard, DiffMark,
-  DiffMarkKind, DiffView, Document, FocusItem, FocusMode, FocusSpec, FoldRange, GradientStop,
-  LinearGradientBackdrop, Meta, OffsetOverride, Overrides, SequenceCard, SequenceStep, ShadowStyle,
-  SingleCard, SplitCard, SplitLayout, TerminalDock, ThemeConfig, ThemePreset, Tone, TransitionKind,
-  ViewportOverride, WrapMode,
+  CameraSpec, CanvasConfig, CanvasPreset, Card, ChromeStyle, CodePane, CoverSpec, DiffCard,
+  DiffMark, DiffMarkKind, DiffView, Document, FocusItem, FocusMode, FocusSpec, FoldRange,
+  GradientStop, LinearGradientBackdrop, Meta, OffsetOverride, Overrides, SequenceCard,
+  SequenceStep, ShadowStyle, SingleCard, SplitCard, SplitLayout, TerminalDock, ThemeConfig,
+  ThemePreset, Tone, TransitionKind, ValueLens, ViewportOverride, WrapMode,
 };
 use codecard_core::lint::{FixResult, fix_document, validate_document};
 use codecard_core::render::export::{RenderedPixmap, render_svg_to_pixmap_with_fontdb};
@@ -43,6 +43,9 @@ const SAMPLE_PPT: &str = include_str!("../../../fixtures/ppt-tokio-mutex.codecar
 const SAMPLE_PDF: &str = include_str!("../../../fixtures/pdf-lock-comparison.codecard.yaml");
 const SAMPLE_DIFF: &str = include_str!("../../../fixtures/diff-auth-constant-time.codecard.yaml");
 const SAMPLE_VIDEO: &str = include_str!("../../../fixtures/video-auth-refactor.codecard.json");
+const SAMPLE_CAROUSEL: &str = include_str!("../../../fixtures/social-carousel-rust.codecard.yaml");
+const SAMPLE_TRACE: &str = include_str!("../../../fixtures/algorithm-sliding-window.codecard.yaml");
+const SAMPLE_TABS: &str = include_str!("../../../fixtures/multi-tab-fullstack.codecard.yaml");
 
 const MAX_HISTORY_ENTRIES: usize = 64;
 const SELF_WRITE_GUARD_WINDOW: Duration = Duration::from_millis(600);
@@ -114,14 +117,20 @@ pub enum BuiltInSample {
   PdfSplit,
   DiffAuth,
   VideoSequence,
+  SocialCarousel,
+  AlgorithmTrace,
+  MultiTabFlow,
 }
 
 impl BuiltInSample {
-  pub const ALL: [Self; 4] = [
+  pub const ALL: [Self; 7] = [
     Self::PptSingle,
     Self::PdfSplit,
     Self::DiffAuth,
     Self::VideoSequence,
+    Self::SocialCarousel,
+    Self::AlgorithmTrace,
+    Self::MultiTabFlow,
   ];
 
   #[must_use]
@@ -131,6 +140,9 @@ impl BuiltInSample {
       Self::PdfSplit => "pdf",
       Self::DiffAuth => "diff",
       Self::VideoSequence => "video",
+      Self::SocialCarousel => "carousel",
+      Self::AlgorithmTrace => "trace",
+      Self::MultiTabFlow => "tabs",
     }
   }
 
@@ -141,6 +153,9 @@ impl BuiltInSample {
       "pdf" | "split" | "pdf-split" => Some(Self::PdfSplit),
       "diff" | "diff-auth" => Some(Self::DiffAuth),
       "video" | "sequence" | "video-sequence" => Some(Self::VideoSequence),
+      "carousel" | "social" | "social-3x4" | "social-carousel" => Some(Self::SocialCarousel),
+      "trace" | "algorithm" | "algorithm-trace" | "values" => Some(Self::AlgorithmTrace),
+      "tabs" | "multi-tab" | "multi-tab-flow" => Some(Self::MultiTabFlow),
       _ => None,
     }
   }
@@ -152,6 +167,9 @@ impl BuiltInSample {
       Self::PdfSplit => "PDF Print · Split Comparison",
       Self::DiffAuth => "Diff · Constant-Time Auth",
       Self::VideoSequence => "Video 1080p · 3-Step Sequence",
+      Self::SocialCarousel => "Social 3:4 · Cover + Carousel",
+      Self::AlgorithmTrace => "Algorithm · Live Value Lenses",
+      Self::MultiTabFlow => "IDE Tabs · Multi-File Fullstack",
     }
   }
 
@@ -162,6 +180,9 @@ impl BuiltInSample {
       Self::PdfSplit => SAMPLE_PDF,
       Self::DiffAuth => SAMPLE_DIFF,
       Self::VideoSequence => SAMPLE_VIDEO,
+      Self::SocialCarousel => SAMPLE_CAROUSEL,
+      Self::AlgorithmTrace => SAMPLE_TRACE,
+      Self::MultiTabFlow => SAMPLE_TABS,
     }
   }
 
@@ -172,6 +193,9 @@ impl BuiltInSample {
       Self::PdfSplit => "pdf-lock-comparison.codecard.yaml",
       Self::DiffAuth => "diff-auth-constant-time.codecard.yaml",
       Self::VideoSequence => "video-auth-refactor.codecard.json",
+      Self::SocialCarousel => "social-carousel-rust.codecard.yaml",
+      Self::AlgorithmTrace => "algorithm-sliding-window.codecard.yaml",
+      Self::MultiTabFlow => "multi-tab-fullstack.codecard.yaml",
     }
   }
 }
@@ -387,7 +411,7 @@ pub enum EditorPaneScope {
   SplitRight,
 }
 
-/// Snapshot of lines, focus spec, annotations, folds, and diff marks for an active Visual Editor pane.
+/// Snapshot of lines, focus spec, annotations, folds, diff marks, and live value lenses for an active Visual Editor pane.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PaneAuthoringSnapshot {
   pub line_start: u32,
@@ -398,6 +422,8 @@ pub struct PaneAuthoringSnapshot {
   pub supports_fold: bool,
   pub diff_marks: Vec<DiffMark>,
   pub supports_diff_marks: bool,
+  pub values: Vec<ValueLens>,
+  pub supports_values: bool,
 }
 
 /// Extracts up to 6 distinct candidate inline code tokens (calls, paths, identifiers) from one
@@ -1624,6 +1650,8 @@ impl StudioWorkspace {
         supports_fold: true,
         diff_marks: c.diff.clone(),
         supports_diff_marks: true,
+        values: c.values.clone(),
+        supports_values: true,
       },
       Card::Split(s) => {
         let pane = match scope {
@@ -1639,6 +1667,8 @@ impl StudioWorkspace {
           supports_fold: true,
           diff_marks: pane.diff.clone(),
           supports_diff_marks: true,
+          values: pane.values.clone(),
+          supports_values: true,
         }
       }
       Card::Diff(d) => {
@@ -1657,27 +1687,36 @@ impl StudioWorkspace {
           supports_fold: false,
           diff_marks: Vec::new(),
           supports_diff_marks: false,
+          values: Vec::new(),
+          supports_values: false,
         }
       }
       Card::Sequence(seq) => {
         let idx = self.active_step.min(seq.steps.len().saturating_sub(1));
-        let eff_code = seq
-          .steps
-          .iter()
-          .take(idx + 1)
-          .rev()
-          .find_map(|s| s.code.as_deref())
-          .unwrap_or("");
         let step = seq.steps.get(idx);
+        let is_cover = step.is_some_and(|s| s.cover.is_some());
+        let eff_code = if is_cover {
+          ""
+        } else {
+          seq
+            .steps
+            .iter()
+            .take(idx + 1)
+            .rev()
+            .find_map(|s| s.code.as_deref())
+            .unwrap_or("")
+        };
         PaneAuthoringSnapshot {
           line_start: seq.line_start,
           lines: split_lines(eff_code),
           focus: step.and_then(|s| s.focus.clone()),
           annotations: step.map(|s| s.annotations.clone()).unwrap_or_default(),
           folds: step.map(|s| s.fold.clone()).unwrap_or_default(),
-          supports_fold: true,
+          supports_fold: !is_cover,
           diff_marks: step.map(|s| s.diff.clone()).unwrap_or_default(),
-          supports_diff_marks: true,
+          supports_diff_marks: !is_cover,
+          values: step.map(|s| s.values.clone()).unwrap_or_default(),
+          supports_values: !is_cover,
         }
       }
     }
@@ -2039,6 +2078,72 @@ impl StudioWorkspace {
     })
   }
 
+  /// Appends a Live Value Lens (`values[]`) anchored to 0-based `line_idx` on `scope`.
+  pub fn add_value_lens_for_line(
+    &mut self,
+    scope: EditorPaneScope,
+    line_idx: usize,
+    tone: Tone,
+  ) -> Result<(), String> {
+    let snap = self.pane_authoring_snapshot(scope);
+    if !snap.supports_values || snap.lines.is_empty() {
+      return Err("live value lenses require a code pane".to_owned());
+    }
+    let clamped = line_idx.min(snap.lines.len().saturating_sub(1));
+    let target = synthesize_line_anchor(&snap.lines, snap.line_start, clamped, clamped);
+    let step_idx = self.active_step;
+    self.mutate_document("Add Value Lens", |doc| {
+      if let Some(values) = values_slot_mut(doc, scope, step_idx) {
+        values.push(ValueLens {
+          target,
+          text: "val = 0".to_owned(),
+          tone,
+          changed: true,
+        });
+      }
+    })
+  }
+
+  /// Updates an existing Live Value Lens (`values[val_idx]`) on `scope`.
+  pub fn update_value_lens(
+    &mut self,
+    scope: EditorPaneScope,
+    val_idx: usize,
+    coalesce_key: Option<&str>,
+    action_label: &str,
+    mutate_lens: impl FnOnce(&mut ValueLens),
+  ) -> Result<(), String> {
+    let step_idx = self.active_step;
+    let apply = |doc: &mut Document| {
+      if let Some(values) = values_slot_mut(doc, scope, step_idx)
+        && let Some(lens) = values.get_mut(val_idx)
+      {
+        mutate_lens(lens);
+      }
+    };
+    if let Some(key) = coalesce_key {
+      self.mutate_document_coalesced(key, action_label, apply)
+    } else {
+      self.mutate_document(action_label, apply)
+    }
+  }
+
+  /// Removes Live Value Lens `val_idx` on `scope` with atomic Undo/Redo.
+  pub fn remove_value_lens(
+    &mut self,
+    scope: EditorPaneScope,
+    val_idx: usize,
+  ) -> Result<(), String> {
+    let step_idx = self.active_step;
+    self.mutate_document("Remove Value Lens", |doc| {
+      if let Some(values) = values_slot_mut(doc, scope, step_idx)
+        && val_idx < values.len()
+      {
+        values.remove(val_idx);
+      }
+    })
+  }
+
   /// Updates an existing annotation by index on `scope`.
   pub fn update_annotation(
     &mut self,
@@ -2365,6 +2470,100 @@ impl StudioWorkspace {
         seq.fps = fps;
       }
     })
+  }
+
+  /// Toggles the `01 / 0N` carousel progress badge on a `Card::Sequence`.
+  pub fn set_sequence_progress_badge(&mut self, enabled: bool) -> Result<(), String> {
+    self.mutate_document("Toggle Progress Badge", |doc| {
+      if let Card::Sequence(ref mut seq) = doc.card {
+        seq.progress_badge = enabled;
+      }
+    })
+  }
+
+  /// Sets or clears the per-step `language` override on the active `sequence` step.
+  pub fn set_active_step_language(&mut self, language: String) -> Result<(), String> {
+    let idx = self.active_step;
+    let next = opt_non_empty(language.trim().to_owned());
+    self.mutate_document("Change Step Language", |doc| {
+      if let Card::Sequence(ref mut seq) = doc.card
+        && let Some(step) = seq.steps.get_mut(idx)
+      {
+        step.language = next;
+      }
+    })
+  }
+
+  /// Toggles whether the active `sequence` step is a typographic cover slide (`cover`) or code step.
+  pub fn set_active_step_cover_enabled(&mut self, enabled: bool) -> Result<(), String> {
+    let idx = self.active_step;
+    let default_title = self.doc.meta.title.clone();
+    self.mutate_document(
+      if enabled {
+        "Convert Step to Cover Slide"
+      } else {
+        "Convert Step to Code Slide"
+      },
+      |doc| {
+        if let Card::Sequence(ref mut seq) = doc.card {
+          let has_prev_code = seq
+            .steps
+            .iter()
+            .take(idx)
+            .any(|s| s.cover.is_none() && s.code.is_some());
+          if let Some(step) = seq.steps.get_mut(idx) {
+            if enabled {
+              let title = step
+                .title
+                .clone()
+                .filter(|t| !t.trim().is_empty())
+                .unwrap_or(default_title);
+              step.cover = Some(CoverSpec {
+                eyebrow: Some("SERIES · #01".to_owned()),
+                title,
+                subtitle: Some("Swipe to explore the code walkthrough".to_owned()),
+                tags: vec!["CodeCard".to_owned()],
+                tone: Tone::Accent,
+              });
+              step.code = None;
+              step.focus = None;
+              step.diff.clear();
+              step.fold.clear();
+              step.annotations.clear();
+              step.values.clear();
+            } else {
+              step.cover = None;
+              if step.code.is_none() && !has_prev_code {
+                step.code = Some("// Write step code here\n".to_owned());
+              }
+            }
+          }
+        }
+      },
+    )
+  }
+
+  /// Mutates fields on the active `sequence` step's [`CoverSpec`] with optional Undo coalescing.
+  pub fn update_active_step_cover(
+    &mut self,
+    coalesce_key: Option<&str>,
+    action_label: &str,
+    mutate_cover: impl FnOnce(&mut CoverSpec),
+  ) -> Result<(), String> {
+    let idx = self.active_step;
+    let apply = |doc: &mut Document| {
+      if let Card::Sequence(ref mut seq) = doc.card
+        && let Some(step) = seq.steps.get_mut(idx)
+        && let Some(cover) = step.cover.as_mut()
+      {
+        mutate_cover(cover);
+      }
+    };
+    if let Some(key) = coalesce_key {
+      self.mutate_document_coalesced(key, action_label, apply)
+    } else {
+      self.mutate_document(action_label, apply)
+    }
   }
 
   /// Appends/inserts a new storyboard step after `after_index` (inheriting previous code).
@@ -3228,6 +3427,22 @@ fn diff_marks_slot_mut(
     },
     Card::Diff(_) => None,
     Card::Sequence(seq) => seq.steps.get_mut(active_step).map(|s| &mut s.diff),
+  }
+}
+
+fn values_slot_mut(
+  doc: &mut Document,
+  scope: EditorPaneScope,
+  active_step: usize,
+) -> Option<&mut Vec<ValueLens>> {
+  match &mut doc.card {
+    Card::Single(c) => Some(&mut c.values),
+    Card::Split(s) => match scope {
+      EditorPaneScope::SplitRight => Some(&mut s.right.values),
+      _ => Some(&mut s.left.values),
+    },
+    Card::Diff(_) => None,
+    Card::Sequence(seq) => seq.steps.get_mut(active_step).map(|s| &mut s.values),
   }
 }
 
@@ -4129,5 +4344,79 @@ mod tests {
         .len(),
       1
     );
+  }
+
+  #[test]
+  fn v06_creative_editors_cover_progress_badge_step_lang_and_values_support_undo() {
+    // 1. Live Value Lenses CRUD + Undo on Single card.
+    let mut ws = StudioWorkspace::from_sample(BuiltInSample::PptSingle).expect("load ppt");
+    ws.add_value_lens_for_line(EditorPaneScope::Primary, 1, Tone::Warning)
+      .expect("add value lens");
+    assert_eq!(
+      ws.pane_authoring_snapshot(EditorPaneScope::Primary)
+        .values
+        .len(),
+      1
+    );
+    ws.update_value_lens(
+      EditorPaneScope::Primary,
+      0,
+      Some("val.0.text"),
+      "Edit Value Lens",
+      |v| {
+        v.text = "payload = 42".to_owned();
+        v.changed = true;
+      },
+    )
+    .expect("update value lens");
+    assert!(ws.preview.svg.contains("payload = 42"));
+    ws.remove_value_lens(EditorPaneScope::Primary, 0)
+      .expect("remove value lens");
+    assert!(
+      ws.pane_authoring_snapshot(EditorPaneScope::Primary)
+        .values
+        .is_empty()
+    );
+    ws.undo().expect("undo remove value lens");
+    assert_eq!(
+      ws.pane_authoring_snapshot(EditorPaneScope::Primary)
+        .values
+        .len(),
+      1
+    );
+
+    // 2. Social Carousel Cover + Progress Badge + Per-Step Language Override + Undo.
+    let mut seq_ws =
+      StudioWorkspace::from_sample(BuiltInSample::SocialCarousel).expect("load social carousel");
+    assert!(seq_ws.preview.svg.contains("progress-badge"));
+    assert!(seq_ws.preview.svg.contains("id=\"cover-slide\""));
+
+    seq_ws
+      .set_sequence_progress_badge(false)
+      .expect("disable progress badge");
+    assert!(!seq_ws.preview.svg.contains("progress-badge"));
+    seq_ws.undo().expect("undo progress badge");
+    assert!(seq_ws.preview.svg.contains("progress-badge"));
+
+    seq_ws
+      .update_active_step_cover(None, "Edit Cover Title", |c| {
+        c.title = "Custom Cover Headline".to_owned();
+      })
+      .expect("edit cover title");
+    assert!(seq_ws.preview.svg.contains("Custom Cover Headline"));
+
+    seq_ws.select_step(1).expect("select step 1");
+    seq_ws
+      .set_active_step_language("typescript".to_owned())
+      .expect("set step language");
+    if let Card::Sequence(ref seq) = seq_ws.doc.card {
+      assert_eq!(seq.steps[1].language.as_deref(), Some("typescript"));
+    } else {
+      panic!("expected sequence card");
+    }
+    seq_ws.undo().expect("undo step language");
+    if let Card::Sequence(ref seq) = seq_ws.doc.card {
+      assert_eq!(seq.steps[1].language, None);
+    }
   }
 }

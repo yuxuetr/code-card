@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280.0 720.0" role="img" aria-label="Prompt 工程对比：模糊指令 vs 契约化提示词">
+  <title>Prompt 工程对比：模糊指令 vs 契约化提示词</title>
+  <desc>Prompt 工程对比：模糊指令 vs 契约化提示词 (split comparison: Before · 模糊提示词 vs After · 契约化提示词)</desc>
+  <defs>
+    <clipPath id="card-clip"><rect x="32.0" y="108.0" width="1216.0" height="465.0" rx="12.0" ry="12.0"/></clipPath>
+    <linearGradient id="canvas-backdrop-grad" x1="0.0%" y1="0.0%" x2="100.0%" y2="100.0%">
+      <stop offset="0.0%" stop-color="#0ea5e9"/>
+      <stop offset="52.0%" stop-color="#2563eb"/>
+      <stop offset="100.0%" stop-color="#1e1b4b"/>
+    </linearGradient>
+  </defs>
+  <rect id="canvas-backdrop" x="0" y="0" width="1280.0" height="720.0" fill="url(#canvas-backdrop-grad)"/>
+  <g id="shadow">
+    <rect x="30.5" y="110.6" width="1219.0" height="467.1" rx="12.8" ry="12.8" fill="#090d16" fill-opacity="0.160"/>
+    <rect x="28.0" y="115.8" width="1224.0" height="470.6" rx="14.0" ry="14.0" fill="#090d16" fill-opacity="0.110"/>
+    <rect x="24.0" y="123.6" width="1232.0" height="476.2" rx="16.0" ry="16.0" fill="#090d16" fill-opacity="0.060"/>
+  </g>
+  <rect x="32.0" y="108.0" width="1216.0" height="465.0" rx="12.0" ry="12.0" fill="#1a1b26"/>
+  <g clip-path="url(#card-clip)">
+    <rect x="32.0" y="108.0" width="1216.0" height="40.0" fill="#161721"/>
+    <line x1="32.0" y1="148.0" x2="1248.0" y2="148.0" stroke="#363c58" stroke-width="1"/>
+    <circle cx="52.0" cy="128.0" r="5.5" fill="#ff5f56"/>
+    <circle cx="70.0" cy="128.0" r="5.5" fill="#ffbd2e"/>
+    <circle cx="88.0" cy="128.0" r="5.5" fill="#27c93f"/>
+    <rect x="1158.5" y="118.0" width="75.5" height="20.0" rx="5" fill="#1a1b26" stroke="#363c58" stroke-width="0.9"/>
+    <text x="1166.47" y="132.00" font-size="11.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#9aa5ce" font-weight="700">markdown</tspan></text>
+    <rect x="32.0" y="148.0" width="1216.0" height="67.0" fill="#171823"/>
+    <line x1="32.0" y1="215.0" x2="1248.0" y2="215.0" stroke="#363c58" stroke-width="1" stroke-opacity="0.7"/>
+    <text x="52.00" y="178.08" font-size="18.56" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#e2e8ff" font-weight="700">Prompt 工程对比：模糊指令 vs 契约化提示词</tspan></text>
+    <text x="52.00" y="197.25" font-size="13.92" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#9aa5ce">用明确角色、核查清单与 JSON 输出契约大幅降低 AI 评审噪音</tspan></text>
+    <rect x="32.0" y="215.0" width="535.0" height="34.0" fill="#f7768e" fill-opacity="0.144"/>
+    <rect x="32.0" y="215.0" width="3.5" height="34.0" fill="#f7768e"/>
+    <line x1="32.0" y1="249.0" x2="567.0" y2="249.0" stroke="#363c58" stroke-width="1"/>
+    <text x="48.00" y="236.50" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#f8869c" font-weight="700">Before · 模糊提示词</tspan></text>
+    <text x="449.50" y="236.50" font-size="11.50" xml:space="preserve" fill-opacity="0.85"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#9aa5ce">naive.prompt.md</tspan></text>
+    <rect x="36.0" y="288.0" width="527.0" height="31.0" rx="4" fill="#f7768e" fill-opacity="0.160"/>
+    <rect x="36.0" y="288.0" width="4" height="31.0" rx="2" fill="#f7768e"/>
+    <rect x="531.0" y="292.5" width="22.0" height="22.0" rx="11.0" fill="#f7768e"/>
+    <text x="539.95" y="307.63" font-size="12.14" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f172a" font-weight="700">!</tspan></text>
+    <text x="56.00" y="282.93" font-size="17.85" xml:space="preserve"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">帮我 Review 这段 Rust PR 代码，</tspan></text>
+    <text x="56.00" y="309.93" font-size="17.85" xml:space="preserve"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">看看有没有什么问题。</tspan></text>
+    <g class="codecard-callout" data-entity-kind="focus-label" data-entity-id="left:!" data-callout-placement="inline" data-base-x="56.0" data-base-y="326.0">
+      <path d="M 75.2 326.5 L 80.0 321.0 L 84.8 326.5 Z" fill="#f7768e" fill-opacity="0.9"/>
+      <rect x="56.0" y="326.0" width="294.2" height="31.0" rx="6" fill="#482e3c" stroke="#f7768e" stroke-opacity="0.78" stroke-width="1.2"/>
+      <rect x="64.0" y="331.5" width="20.0" height="20.0" rx="10.0" fill="#f7768e"/>
+      <text x="71.89" y="345.74" font-size="12.48" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f172a" font-weight="700">!</tspan></text>
+      <text x="94.00" y="343.94" font-size="13.57" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#f592a8">缺乏边界与输出协议，极易产出空泛点评</tspan></text>
+    </g>
+    <text x="56.00" y="414.93" font-size="17.85" xml:space="preserve"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">如果可以的话给点优化建议，</tspan></text>
+    <text x="56.00" y="441.93" font-size="17.85" xml:space="preserve"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">确保代码质量达到生产标准。</tspan></text>
+    <line x1="567.0" y1="215.0" x2="567.0" y2="573.0" stroke="#363c58" stroke-width="1"/>
+    <rect x="567.0" y="215.0" width="681.0" height="34.0" fill="#9ece6a" fill-opacity="0.126"/>
+    <rect x="567.0" y="215.0" width="3.5" height="34.0" fill="#9ece6a"/>
+    <line x1="567.0" y1="249.0" x2="1248.0" y2="249.0" stroke="#363c58" stroke-width="1"/>
+    <text x="583.00" y="236.50" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#aad47c" font-weight="700">After · 契约化提示词</tspan></text>
+    <text x="1109.80" y="236.50" font-size="11.50" xml:space="preserve" fill-opacity="0.85"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#9aa5ce">contract.prompt.md</tspan></text>
+    <rect x="571.0" y="450.0" width="673.0" height="31.0" rx="4" fill="#9ece6a" fill-opacity="0.140"/>
+    <rect x="571.0" y="450.0" width="4" height="31.0" rx="2" fill="#9ece6a"/>
+    <rect x="1211.3" y="454.5" width="22.7" height="22.0" rx="11.0" fill="#9ece6a"/>
+    <text x="1217.29" y="469.63" font-size="12.14" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f172a" font-weight="700">✓</tspan></text>
+    <text x="591.00" y="282.93" font-size="17.85" xml:space="preserve"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#a9b1d6">#</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> Role</tspan></text>
+    <text x="591.00" y="309.93" font-size="17.85" xml:space="preserve"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">资深 Rust 并发与安全审计专家。</tspan></text>
+    <text x="591.00" y="363.93" font-size="17.85" xml:space="preserve"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#a9b1d6">#</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> 必查门禁</tspan></text>
+    <text x="591.00" y="390.93" font-size="17.85" xml:space="preserve"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">1</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#a9b1d6">.</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> 是否在 </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#a9b1d6">`</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">.await</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#a9b1d6">`</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> 跨挂起点持有 </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#a9b1d6">`</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">std::sync::MutexGuard</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#a9b1d6">`</tspan></text>
+    <text x="591.00" y="417.93" font-size="17.85" xml:space="preserve"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">2</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#a9b1d6">.</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> 生产路径是否存在未处理 </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#a9b1d6">`</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">unwrap()</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#a9b1d6">`</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> / </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#a9b1d6">`</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">expect()</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#a9b1d6">`</tspan></text>
+    <text x="591.00" y="471.93" font-size="17.85" xml:space="preserve"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#a9b1d6">#</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> 输出契约 (Strict JSON)</tspan></text>
+    <g class="codecard-callout" data-entity-kind="focus-label" data-entity-id="right:✓" data-callout-placement="inline" data-base-x="591.0" data-base-y="488.0">
+      <path d="M 610.2 488.5 L 615.0 483.0 L 619.8 488.5 Z" fill="#9ece6a" fill-opacity="0.9"/>
+      <rect x="591.0" y="488.0" width="234.0" height="31.0" rx="6" fill="#364134" stroke="#9ece6a" stroke-opacity="0.78" stroke-width="1.2"/>
+      <rect x="599.0" y="493.5" width="20.0" height="20.0" rx="10.0" fill="#9ece6a"/>
+      <text x="603.49" y="507.74" font-size="12.48" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f172a" font-weight="700">✓</tspan></text>
+      <text x="629.00" y="505.94" font-size="13.57" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#aad47c">结构化输出可直接接入 CI 门禁</tspan></text>
+    </g>
+    <text x="591.00" y="549.93" font-size="17.85" xml:space="preserve"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#a9b1d6">`</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">{ severity, file, line, fix }</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#a9b1d6">`</tspan></text>
+  </g>
+  <rect x="32.0" y="108.0" width="1216.0" height="465.0" rx="12.0" ry="12.0" fill="none" stroke="#363c58" stroke-width="1.2"/>
+  <g id="watermark" opacity="0.88">
+    <text x="1047.28" y="599.00" font-size="12.49" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#f8fafc">@codecard · prompt-engineering</tspan></text>
+  </g>
+</svg>

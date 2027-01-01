@@ -73,6 +73,9 @@ export async function loadCodeCardWasm(wasmInput) {
         callWithString(exports.codecard_render_sequence_frame, source, timeMs >>> 0),
       );
     },
+    exportAnimatedSvg(source) {
+      return JSON.parse(callWithString(exports.codecard_export_animated_svg, source));
+    },
     registerFont(fontBytes) {
       const bytes = fontBytes instanceof Uint8Array ? fontBytes : new Uint8Array(fontBytes);
       const { ptr, len } = writeBytes(bytes);

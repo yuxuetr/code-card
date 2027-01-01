@@ -64,6 +64,38 @@ assert.equal(frame.ok, true);
 assert.equal(frame.step_count, 3);
 assert.ok(frame.svg.startsWith("<svg ") && !frame.svg.includes("foreignObject"));
 
+const animSvg = engine.exportAnimatedSvg(seqJson);
+assert.equal(animSvg.ok, true);
+assert.ok(animSvg.svg.includes("@keyframes cc-step-0"), "Animated SVG must contain CSS keyframes");
+assert.ok(!animSvg.svg.includes("<script"), "Animated SVG must contain zero <script>");
+assert.ok(!animSvg.svg.includes("<foreignObject"), "Animated SVG must contain zero <foreignObject>");
+
+// v0.6 creative fixtures: 3:4 social carousel cover, live value lenses, multi-file IDE tabs.
+const carouselYaml = readFileSync(
+  join(here, "../../fixtures/social-carousel-rust.codecard.yaml"),
+  "utf8",
+);
+const carouselCover = engine.renderSvg(carouselYaml, 0);
+assert.equal(carouselCover.ok, true);
+assert.ok(carouselCover.svg.includes('id="cover-slide"'));
+assert.ok(carouselCover.svg.includes('id="progress-badge"'));
+
+const traceYaml = readFileSync(
+  join(here, "../../fixtures/algorithm-sliding-window.codecard.yaml"),
+  "utf8",
+);
+const traceRendered = engine.renderSvg(traceYaml, 1);
+assert.equal(traceRendered.ok, true);
+assert.ok(traceRendered.svg.includes('class="value-lens"'));
+
+const tabsYaml = readFileSync(
+  join(here, "../../fixtures/multi-tab-fullstack.codecard.yaml"),
+  "utf8",
+);
+const tabsRendered = engine.renderSvg(tabsYaml, 1);
+assert.equal(tabsRendered.ok, true);
+assert.ok(tabsRendered.svg.includes("web/client.ts"));
+
 console.log(
-  `wasm_smoke_test.mjs: PASS (${mib.toFixed(2)} MiB, ${info.themes.length} themes, ${info.backdrops.length} backdrops, ${info.syntax_count} syntaxes, 0 'unsafe-eval', SVG + Gradient + Watermark + Magic Move verified)`,
+  `wasm_smoke_test.mjs: PASS (${mib.toFixed(2)} MiB, ${info.themes.length} themes, ${info.backdrops.length} backdrops, ${info.syntax_count} syntaxes, 0 'unsafe-eval', SVG + Animated SVG + Carousel + Value Lenses + IDE Tabs verified)`,
 );
