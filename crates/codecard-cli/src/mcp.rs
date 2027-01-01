@@ -453,13 +453,18 @@ fn tool_definitions() -> Value {
     }),
     json!({
       "name": "codecard_trace",
-      "description": "Compiles a real execution trace (`trace.jsonl`, via `path` or inline `trace_jsonl`) into a verified CodeCard IR with auto-diffed `changed: true` visual cells, `a -> b` Value Lenses, and semantic `match` anchors (`action: \"import\"`), or returns the `trace.jsonl` schema and Python/JS/Rust emitter snippets (`action: \"schema\"`).",
+      "description": "Compiles a real execution trace (`trace.jsonl`, via `action: \"import\"`), records an unmodified Python script via stdlib `sys.settrace` (`action: \"record\"`), or returns the `trace.jsonl` schema and Python/JS/Rust emitter snippets (`action: \"schema\"`).",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "action": { "type": "string", "enum": ["import", "schema"], "description": "Action to perform (default `import`)." },
-          "path": { "type": "string", "description": "Local path to a `trace.jsonl` file." },
-          "trace_jsonl": { "type": "string", "description": "Inline `trace.jsonl` text." },
+          "action": { "type": "string", "enum": ["import", "record", "schema"], "description": "Action to perform (default `import`)." },
+          "path": { "type": "string", "description": "Local path to a `trace.jsonl` file (`import`)." },
+          "trace_jsonl": { "type": "string", "description": "Inline `trace.jsonl` text (`import`)." },
+          "script_path": { "type": "string", "description": "Local Python `.py` script path to trace unmodified (`record`)." },
+          "fn_name": { "type": "string", "description": "Function name in `script_path` to invoke and trace (`record`)." },
+          "args_json": { "type": "string", "description": "JSON array/object arguments passed to `fn_name` (`record`)." },
+          "watch": { "type": "array", "items": { "type": "string" }, "description": "Scalar local variable names to emit as Value Lenses (`record`)." },
+          "visual": { "type": "array", "items": { "type": "string" }, "description": "Visual widget bindings like `array:nums(lo,mid,hi)` or `tree:heap(i,p)` (`record`)." },
           "source_path": { "type": "string", "description": "Optional local source code file (auto-infers filename & language)." },
           "source_code": { "type": "string", "description": "Optional inline source code string." },
           "lines": { "type": "string", "description": "Optional 1-based line slice on `source_path` (e.g. `1..=25` or `5:22`)." },
@@ -1727,13 +1732,59 @@ fn tool_trace(engine: &mut TextEngine, args: &Value) -> Value {
   if action == "schema" {
     return tool_ok(codecard_core::trace::trace_schema_spec());
   }
-  if action != "import" {
+  if action != "import" && action != "record" {
     return tool_err(format!(
-      "unknown action '{action}' for `codecard_trace` (expected `import` or `schema`)"
+      "unknown action '{action}' for `codecard_trace` (expected `import`, `record`, or `schema`)"
     ));
   }
 
-  let trace_raw = if let Some(path_str) = args.get("path").and_then(Value::as_str) {
+  let trace_raw = if action == "record" {
+    let Some(script_str) = args.get("script_path").and_then(Value::as_str) else {
+      return tool_err("`script_path` is required for `codecard_trace` with `action: \"record\"`");
+    };
+    let watch: Vec<String> = args
+      .get("watch")
+      .and_then(Value::as_array)
+      .map(|a| {
+        a.iter()
+          .filter_map(Value::as_str)
+          .map(ToOwned::to_owned)
+          .collect()
+      })
+      .unwrap_or_default();
+    let visuals: Vec<String> = args
+      .get("visual")
+      .and_then(Value::as_array)
+      .map(|a| {
+        a.iter()
+          .filter_map(Value::as_str)
+          .map(ToOwned::to_owned)
+          .collect()
+      })
+      .unwrap_or_default();
+    let rec_opts = crate::trace::PythonRecordOptions {
+      script: PathBuf::from(script_str),
+      fn_name: args
+        .get("fn_name")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned),
+      args: args
+        .get("args_json")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned),
+      watch,
+      visuals,
+      python_bin: None,
+      title: args
+        .get("title")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned),
+    };
+    match crate::trace::record_python_trace(&rec_opts) {
+      Ok(raw) => raw,
+      Err(e) => return tool_err(e),
+    }
+  } else if let Some(path_str) = args.get("path").and_then(Value::as_str) {
     match fs::read_to_string(path_str) {
       Ok(s) => s,
       Err(e) => return tool_err(format!("failed to read trace '{path_str}': {e}")),
@@ -1807,8 +1858,12 @@ fn tool_trace(engine: &mut TextEngine, args: &Value) -> Value {
     max_steps: args
       .get("max_steps")
       .and_then(Value::as_u64)
-      .map(|v| v as usize),
-    dedup: args.get("dedup").and_then(Value::as_bool).unwrap_or(false),
+      .map(|v| v as usize)
+      .or_else(|| (action == "record").then_some(8)),
+    dedup: args
+      .get("dedup")
+      .and_then(Value::as_bool)
+      .unwrap_or(action == "record"),
     with_cover: args
       .get("with_cover")
       .and_then(Value::as_bool)

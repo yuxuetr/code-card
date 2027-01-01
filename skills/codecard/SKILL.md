@@ -164,7 +164,13 @@ Whenever the user asks to explain an algorithm, LeetCode problem, DP recurrence,
      -o algo.codecard.yaml --json
    ```
    *(MCP: call the 11th tool **`codecard_trace`** with `action: "schema"` or `action: "import"`, passing `path` or inline `trace_jsonl` + optional `source_path` / `dedup` / `max_steps` / `with_cover`.)*
-3. **Polish teaching notes & strict-validate**: Refine step `title` and `visual.note` invariants, then run `codecard validate algo.codecard.yaml --strict --json` (checks all 15 gates including `VISUAL_OUT_OF_BOUNDS` and `VISUAL_DENSITY_EXCEEDED`).
+3. **Zero-instrumentation Python recording (recommended for Python algorithms)**:
+   ```bash
+   codecard trace record algo.py --fn binary_search --args '[[1,3,5,7,9,11], 7]' \
+     --watch lo,mid,hi --visual 'array:nums(lo,mid,hi)' --max-steps 6 -o algo.codecard.yaml
+   ```
+   Runs `algo.py` unmodified via Python stdlib `sys.settrace` (or MCP `codecard_trace` with `action: "record"`), extracts exact source lines, records post-execution snapshots, and compiles a strict-valid `.codecard.yaml` guaranteed to pass `--source-root`.
+4. **Polish teaching notes & strict-validate**: Refine step `title` and `visual.note` invariants, then run `codecard validate algo.codecard.yaml --strict --verify-render --json` (checks all 24 gates including `VISUAL_OUT_OF_BOUNDS`, `VISUAL_DENSITY_EXCEEDED`, `AMBIGUOUS_ANCHOR`, and `RENDER_INVARIANT_VIOLATION`).
 4. **Trees & Graphs — Built-In `tree`/`graph` vs `SpecDraw`**:
    - Use `codecard` `visual` for all **8** deterministic structures (`array`, `matrix`, `stack`, `queue`, `map`, `list`, `tree` `<= 15` level-order slots / depth `<= 4` for Binary Heaps & BSTs, and `graph` `<= 10` nodes / `<= 20` edges for Dijkstra / BFS / TopoSort with intra-frame swap flight & relaxation pulses).
    - For large graphs (`> 10` nodes), arbitrary deep trees (`> 4` levels), or system architecture diagrams, draw the topology in `SpecDraw` (`.specdraw.yaml`) and combine via `codecard video composite --base graph.specdraw.yaml --overlay algo.webm --layout split-h` or `codecard pptx inject deck.pptx algo.codecard.yaml --specdraw graph.specdraw.yaml`.
