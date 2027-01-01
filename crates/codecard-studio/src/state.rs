@@ -21,9 +21,11 @@ use codecard_core::ir::{
   Anchor, AnchorRange, Annotation, AnnotationOverride, AnnotationPlacement, Backdrop, CameraMode,
   CameraSpec, CanvasConfig, CanvasPreset, Card, ChromeStyle, CodePane, CoverSpec, DiffCard,
   DiffMark, DiffMarkKind, DiffView, Document, FocusItem, FocusMode, FocusSpec, FoldRange,
-  GradientStop, LinearGradientBackdrop, Meta, OffsetOverride, Overrides, SequenceCard,
-  SequenceStep, ShadowStyle, SingleCard, SplitCard, SplitLayout, TerminalDock, ThemeConfig,
-  ThemePreset, Tone, TransitionKind, ValueLens, ViewportOverride, WrapMode,
+  GradientStop, LinearGradientBackdrop, MapEntry, MatrixCoord, Meta, MetaBadge, OffsetOverride,
+  Overrides, PointerPosition, SequenceCard, SequenceStep, ShadowStyle, SingleCard, SplitCard,
+  SplitLayout, TerminalDock, ThemeConfig, ThemePreset, Tone, TransitionKind, ValueLens,
+  ViewportOverride, VisualArray, VisualList, VisualMap, VisualMatrix, VisualPanel, VisualPlacement,
+  VisualPointer, VisualQueue, VisualRange, VisualStack, VisualWidget, WrapMode,
 };
 use codecard_core::lint::{FixResult, fix_document, validate_document};
 use codecard_core::render::export::{RenderedPixmap, render_svg_to_pixmap_with_fontdb};
@@ -35,6 +37,7 @@ use codecard_core::text::{
   CodeFontPolicy, DEFAULT_CODE_FONT_FAMILY, FontBundle, FontRole, TextEngine, TextRenderMode,
 };
 use codecard_core::theme::ResolvedBackdrop;
+use codecard_core::trace::{TraceCompileOptions, compile_trace_jsonl};
 use codecard_core::{IR_VERSION, IrFormat, detect_ir_format};
 
 use crate::fonts::build_custom_font_face_css;
@@ -45,6 +48,9 @@ const SAMPLE_DIFF: &str = include_str!("../../../fixtures/diff-auth-constant-tim
 const SAMPLE_VIDEO: &str = include_str!("../../../fixtures/video-auth-refactor.codecard.json");
 const SAMPLE_CAROUSEL: &str = include_str!("../../../fixtures/social-carousel-rust.codecard.yaml");
 const SAMPLE_TRACE: &str = include_str!("../../../fixtures/algorithm-sliding-window.codecard.yaml");
+const SAMPLE_BSEARCH: &str =
+  include_str!("../../../fixtures/algorithm-binary-search.codecard.yaml");
+const SAMPLE_KNAPSACK: &str = include_str!("../../../fixtures/algorithm-dp-knapsack.codecard.yaml");
 const SAMPLE_TABS: &str = include_str!("../../../fixtures/multi-tab-fullstack.codecard.yaml");
 
 const MAX_HISTORY_ENTRIES: usize = 64;
@@ -107,6 +113,34 @@ pub enum PathOpenKind {
     shown_lines: usize,
     truncated: bool,
   },
+  /// Compiled a `trace.jsonl` algorithm execution trace into a multi-step CodeCard sequence.
+  ImportedTrace {
+    original_steps: usize,
+    emitted_steps: usize,
+    semantic_anchors: usize,
+  },
+}
+
+/// Kind selector for creating a new deterministic data-structure widget inside `visual.items[]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VisualWidgetKind {
+  Array,
+  Matrix,
+  Stack,
+  Queue,
+  Map,
+  List,
+}
+
+impl VisualWidgetKind {
+  pub const ALL: [Self; 6] = [
+    Self::Array,
+    Self::Matrix,
+    Self::Stack,
+    Self::Queue,
+    Self::Map,
+    Self::List,
+  ];
 }
 
 /// Built-in golden samples bundled with Desktop Studio.
@@ -119,17 +153,21 @@ pub enum BuiltInSample {
   VideoSequence,
   SocialCarousel,
   AlgorithmTrace,
+  AlgorithmBinarySearch,
+  AlgorithmDpKnapsack,
   MultiTabFlow,
 }
 
 impl BuiltInSample {
-  pub const ALL: [Self; 7] = [
+  pub const ALL: [Self; 9] = [
     Self::PptSingle,
     Self::PdfSplit,
     Self::DiffAuth,
     Self::VideoSequence,
     Self::SocialCarousel,
     Self::AlgorithmTrace,
+    Self::AlgorithmBinarySearch,
+    Self::AlgorithmDpKnapsack,
     Self::MultiTabFlow,
   ];
 
@@ -142,6 +180,8 @@ impl BuiltInSample {
       Self::VideoSequence => "video",
       Self::SocialCarousel => "carousel",
       Self::AlgorithmTrace => "trace",
+      Self::AlgorithmBinarySearch => "bsearch",
+      Self::AlgorithmDpKnapsack => "knapsack",
       Self::MultiTabFlow => "tabs",
     }
   }
@@ -155,6 +195,10 @@ impl BuiltInSample {
       "video" | "sequence" | "video-sequence" => Some(Self::VideoSequence),
       "carousel" | "social" | "social-3x4" | "social-carousel" => Some(Self::SocialCarousel),
       "trace" | "algorithm" | "algorithm-trace" | "values" => Some(Self::AlgorithmTrace),
+      "bsearch" | "binary-search" | "algorithm-binary-search" => Some(Self::AlgorithmBinarySearch),
+      "knapsack" | "dp" | "dp-knapsack" | "algorithm-dp-knapsack" => {
+        Some(Self::AlgorithmDpKnapsack)
+      }
       "tabs" | "multi-tab" | "multi-tab-flow" => Some(Self::MultiTabFlow),
       _ => None,
     }
@@ -168,7 +212,9 @@ impl BuiltInSample {
       Self::DiffAuth => "Diff · Constant-Time Auth",
       Self::VideoSequence => "Video 1080p · 3-Step Sequence",
       Self::SocialCarousel => "Social 3:4 · Cover + Carousel",
-      Self::AlgorithmTrace => "Algorithm · Live Value Lenses",
+      Self::AlgorithmTrace => "Algorithm · Sliding Window",
+      Self::AlgorithmBinarySearch => "Algorithm · Binary Search",
+      Self::AlgorithmDpKnapsack => "Algorithm · 2D DP Knapsack",
       Self::MultiTabFlow => "IDE Tabs · Multi-File Fullstack",
     }
   }
@@ -182,6 +228,8 @@ impl BuiltInSample {
       Self::VideoSequence => SAMPLE_VIDEO,
       Self::SocialCarousel => SAMPLE_CAROUSEL,
       Self::AlgorithmTrace => SAMPLE_TRACE,
+      Self::AlgorithmBinarySearch => SAMPLE_BSEARCH,
+      Self::AlgorithmDpKnapsack => SAMPLE_KNAPSACK,
       Self::MultiTabFlow => SAMPLE_TABS,
     }
   }
@@ -195,6 +243,8 @@ impl BuiltInSample {
       Self::VideoSequence => "video-auth-refactor.codecard.json",
       Self::SocialCarousel => "social-carousel-rust.codecard.yaml",
       Self::AlgorithmTrace => "algorithm-sliding-window.codecard.yaml",
+      Self::AlgorithmBinarySearch => "algorithm-binary-search.codecard.yaml",
+      Self::AlgorithmDpKnapsack => "algorithm-dp-knapsack.codecard.yaml",
       Self::MultiTabFlow => "multi-tab-fullstack.codecard.yaml",
     }
   }
@@ -411,11 +461,13 @@ pub enum EditorPaneScope {
   SplitRight,
 }
 
-/// Snapshot of lines, focus spec, annotations, folds, diff marks, and live value lenses for an active Visual Editor pane.
+/// Snapshot of lines, cursor, focus spec, annotations, folds, diff marks, value lenses, and visual dock for an active Visual Editor pane.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PaneAuthoringSnapshot {
   pub line_start: u32,
   pub lines: Vec<String>,
+  pub cursor: Option<Anchor>,
+  pub supports_cursor: bool,
   pub focus: Option<FocusSpec>,
   pub annotations: Vec<Annotation>,
   pub folds: Vec<FoldRange>,
@@ -424,6 +476,8 @@ pub struct PaneAuthoringSnapshot {
   pub supports_diff_marks: bool,
   pub values: Vec<ValueLens>,
   pub supports_values: bool,
+  pub visual: Option<VisualPanel>,
+  pub supports_visual: bool,
 }
 
 /// Extracts up to 6 distinct candidate inline code tokens (calls, paths, identifiers) from one
@@ -829,14 +883,55 @@ impl StudioWorkspace {
     ))
   }
 
+  /// Imports a `trace.jsonl` algorithm execution stream into an editable unsaved CodeCard workspace.
+  pub fn import_trace_file_with_fonts(
+    path: impl AsRef<Path>,
+    font_options: StudioFontOptions,
+  ) -> Result<(Self, PathOpenKind), String> {
+    let path_ref = path.as_ref();
+    let raw_trace = std::fs::read_to_string(path_ref)
+      .map_err(|e| format!("failed to read trace '{}': {e}", path_ref.display()))?;
+    let preferred_theme = if cfg!(test) && std::env::var_os("CODECARD_CONFIG").is_none() {
+      ThemePreset::TokyoNight
+    } else {
+      UserConfig::env_theme()
+        .ok()
+        .flatten()
+        .or_else(|| UserConfig::load_default().ok().and_then(|c| c.theme))
+        .unwrap_or(ThemePreset::TokyoNight)
+    };
+    let opts = TraceCompileOptions {
+      theme: Some(preferred_theme),
+      font_family: font_options.default_font_family.clone(),
+      dedup: true,
+      ..TraceCompileOptions::default()
+    };
+    let compiled = compile_trace_jsonl(&raw_trace, &opts).map_err(|e| e.to_string())?;
+    let yaml = compiled.document.to_yaml().map_err(|e| e.to_string())?;
+    let mut ws = Self::from_raw_source_with_fonts(yaml, None, font_options)?;
+    ws.dirty = true;
+    Ok((
+      ws,
+      PathOpenKind::ImportedTrace {
+        original_steps: compiled.original_steps,
+        emitted_steps: compiled.emitted_steps,
+        semantic_anchors: compiled.semantic_anchors,
+      },
+    ))
+  }
+
   /// Smart file loader for Finder double-clicks, CLI paths, and drag-and-drop:
   /// opens `.codecard*` or valid IR `.yaml`/`.json` files with live hot-reload watching,
+  /// compiles `.jsonl` algorithm traces via `codecard-core::trace`,
   /// and automatically converts any other UTF-8 source code file into a Single card.
   pub fn open_or_import_path_with_fonts(
     path: impl AsRef<Path>,
     font_options: StudioFontOptions,
   ) -> Result<(Self, PathOpenKind), String> {
     let path_ref = path.as_ref();
+    if is_trace_jsonl_path(path_ref) {
+      return Self::import_trace_file_with_fonts(path_ref, font_options);
+    }
     if has_explicit_ir_extension(path_ref) {
       let ws = Self::from_file_with_fonts(path_ref, font_options)?;
       return Ok((ws, PathOpenKind::IrFile));
@@ -1644,6 +1739,8 @@ impl StudioWorkspace {
       Card::Single(c) => PaneAuthoringSnapshot {
         line_start: c.line_start,
         lines: split_lines(&c.code),
+        cursor: c.cursor.clone(),
+        supports_cursor: true,
         focus: c.focus.clone(),
         annotations: c.annotations.clone(),
         folds: c.fold.clone(),
@@ -1652,6 +1749,8 @@ impl StudioWorkspace {
         supports_diff_marks: true,
         values: c.values.clone(),
         supports_values: true,
+        visual: c.visual.clone(),
+        supports_visual: true,
       },
       Card::Split(s) => {
         let pane = match scope {
@@ -1661,6 +1760,8 @@ impl StudioWorkspace {
         PaneAuthoringSnapshot {
           line_start: pane.line_start,
           lines: split_lines(&pane.code),
+          cursor: pane.cursor.clone(),
+          supports_cursor: true,
           focus: pane.focus.clone(),
           annotations: pane.annotations.clone(),
           folds: pane.fold.clone(),
@@ -1669,6 +1770,8 @@ impl StudioWorkspace {
           supports_diff_marks: true,
           values: pane.values.clone(),
           supports_values: true,
+          visual: None,
+          supports_visual: false,
         }
       }
       Card::Diff(d) => {
@@ -1681,6 +1784,8 @@ impl StudioWorkspace {
         PaneAuthoringSnapshot {
           line_start: d.line_start,
           lines: split_lines(code),
+          cursor: None,
+          supports_cursor: false,
           focus: d.focus.clone(),
           annotations: d.annotations.clone(),
           folds: Vec::new(),
@@ -1689,6 +1794,8 @@ impl StudioWorkspace {
           supports_diff_marks: false,
           values: Vec::new(),
           supports_values: false,
+          visual: None,
+          supports_visual: false,
         }
       }
       Card::Sequence(seq) => {
@@ -1709,6 +1816,8 @@ impl StudioWorkspace {
         PaneAuthoringSnapshot {
           line_start: seq.line_start,
           lines: split_lines(eff_code),
+          cursor: step.and_then(|s| s.cursor.clone()),
+          supports_cursor: !is_cover,
           focus: step.and_then(|s| s.focus.clone()),
           annotations: step.map(|s| s.annotations.clone()).unwrap_or_default(),
           folds: step.map(|s| s.fold.clone()).unwrap_or_default(),
@@ -1717,6 +1826,8 @@ impl StudioWorkspace {
           supports_diff_marks: !is_cover,
           values: step.map(|s| s.values.clone()).unwrap_or_default(),
           supports_values: !is_cover,
+          visual: step.and_then(|s| s.visual.clone()),
+          supports_visual: !is_cover,
         }
       }
     }
@@ -2241,6 +2352,182 @@ impl StudioWorkspace {
     }
     self.mutate_document_coalesced("meta.slug", "Edit Slug", |doc| {
       doc.meta.slug = clean;
+    })
+  }
+
+  /// Appends a header complexity/topic badge (`meta.badges[]`) with atomic Undo/Redo.
+  pub fn add_meta_badge(&mut self, text: String, tone: Tone) -> Result<(), String> {
+    let clean = text.trim().to_owned();
+    if clean.is_empty() {
+      return Ok(());
+    }
+    self.mutate_document("Add Complexity Badge", |doc| {
+      doc.meta.badges.push(MetaBadge { text: clean, tone });
+    })
+  }
+
+  /// Updates an existing header badge (`meta.badges[idx]`) with optional coalesced Undo.
+  pub fn update_meta_badge(
+    &mut self,
+    idx: usize,
+    coalesce_key: Option<&str>,
+    action_label: &str,
+    mutate_badge: impl FnOnce(&mut MetaBadge),
+  ) -> Result<(), String> {
+    let apply = |doc: &mut Document| {
+      if let Some(badge) = doc.meta.badges.get_mut(idx) {
+        mutate_badge(badge);
+      }
+    };
+    if let Some(key) = coalesce_key {
+      self.mutate_document_coalesced(key, action_label, apply)
+    } else {
+      self.mutate_document(action_label, apply)
+    }
+  }
+
+  /// Removes header badge `idx` with atomic Undo/Redo.
+  pub fn remove_meta_badge(&mut self, idx: usize) -> Result<(), String> {
+    self.mutate_document("Remove Complexity Badge", |doc| {
+      if idx < doc.meta.badges.len() {
+        doc.meta.badges.remove(idx);
+      }
+    })
+  }
+
+  /// Sets the debugger execution cursor (`▶`) on 0-based `line_idx` using a verified semantic anchor.
+  pub fn set_cursor_for_line(
+    &mut self,
+    scope: EditorPaneScope,
+    line_idx: usize,
+  ) -> Result<(), String> {
+    let snap = self.pane_authoring_snapshot(scope);
+    if !snap.supports_cursor || snap.lines.is_empty() {
+      return Err("execution cursor requires a code pane".to_owned());
+    }
+    let clamped = line_idx.min(snap.lines.len().saturating_sub(1));
+    let anchor = synthesize_line_anchor(&snap.lines, snap.line_start, clamped, clamped);
+    let step_idx = self.active_step;
+    self.mutate_document("Set Execution Cursor", |doc| {
+      if let Some(slot) = cursor_slot_mut(doc, scope, step_idx) {
+        *slot = Some(anchor);
+      }
+    })
+  }
+
+  /// Clears the execution cursor (`▶`) on `scope` with atomic Undo/Redo.
+  pub fn clear_cursor(&mut self, scope: EditorPaneScope) -> Result<(), String> {
+    let step_idx = self.active_step;
+    self.mutate_document("Clear Execution Cursor", |doc| {
+      if let Some(slot) = cursor_slot_mut(doc, scope, step_idx) {
+        *slot = None;
+      }
+    })
+  }
+
+  /// Updates the active card/step `visual.placement` with atomic Undo/Redo.
+  pub fn set_visual_placement(&mut self, placement: VisualPlacement) -> Result<(), String> {
+    let step_idx = self.active_step;
+    self.mutate_document("Change Visual Dock Placement", |doc| {
+      if let Some(slot) = visual_slot_mut(doc, step_idx)
+        && let Some(panel) = slot.as_mut()
+      {
+        panel.placement = placement;
+      }
+    })
+  }
+
+  /// Updates the active card/step `visual.title` with coalesced Undo/Redo.
+  pub fn set_visual_title(&mut self, title: String) -> Result<(), String> {
+    let next = opt_non_empty(title);
+    let step_idx = self.active_step;
+    self.mutate_document_coalesced("visual.title", "Edit Visual Dock Title", |doc| {
+      if let Some(slot) = visual_slot_mut(doc, step_idx)
+        && let Some(panel) = slot.as_mut()
+      {
+        panel.title = next;
+      }
+    })
+  }
+
+  /// Updates the active card/step `visual.note` invariant banner with coalesced Undo/Redo.
+  pub fn set_visual_note(&mut self, note: String) -> Result<(), String> {
+    let next = opt_non_empty(note);
+    let step_idx = self.active_step;
+    self.mutate_document_coalesced("visual.note", "Edit Visual Invariant Note", |doc| {
+      if let Some(slot) = visual_slot_mut(doc, step_idx)
+        && let Some(panel) = slot.as_mut()
+      {
+        panel.note = next;
+      }
+    })
+  }
+
+  /// Clears the entire `visual` panel on the active card/step with atomic Undo/Redo.
+  pub fn clear_visual_panel(&mut self) -> Result<(), String> {
+    let step_idx = self.active_step;
+    self.mutate_document("Clear Visual Dock", |doc| {
+      if let Some(slot) = visual_slot_mut(doc, step_idx) {
+        *slot = None;
+      }
+    })
+  }
+
+  /// Appends a lint-clean starter data-structure widget (`array`/`matrix`/`stack`/`queue`/`map`/`list`)
+  /// into the active card/step's `visual` dock (creating the panel if absent).
+  pub fn add_visual_widget(&mut self, kind: VisualWidgetKind) -> Result<(), String> {
+    let step_idx = self.active_step;
+    let widget = default_visual_widget(kind);
+    self.mutate_document("Add Visual Widget", |doc| {
+      if let Some(slot) = visual_slot_mut(doc, step_idx) {
+        let panel = slot.get_or_insert_with(|| VisualPanel {
+          placement: VisualPlacement::Auto,
+          title: Some("Algorithm State".to_owned()),
+          note: None,
+          items: Vec::new(),
+        });
+        panel.items.push(widget);
+      }
+    })
+  }
+
+  /// Updates `visual.items[idx]` with optional coalesced Undo/Redo.
+  pub fn update_visual_widget(
+    &mut self,
+    idx: usize,
+    coalesce_key: Option<&str>,
+    action_label: &str,
+    mutate_widget: impl FnOnce(&mut VisualWidget),
+  ) -> Result<(), String> {
+    let step_idx = self.active_step;
+    let apply = |doc: &mut Document| {
+      if let Some(Some(panel)) = visual_slot_mut(doc, step_idx)
+        && let Some(w) = panel.items.get_mut(idx)
+      {
+        mutate_widget(w);
+      }
+    };
+    if let Some(key) = coalesce_key {
+      self.mutate_document_coalesced(key, action_label, apply)
+    } else {
+      self.mutate_document(action_label, apply)
+    }
+  }
+
+  /// Removes `visual.items[idx]` (clearing the whole panel if empty) with atomic Undo/Redo.
+  pub fn remove_visual_widget(&mut self, idx: usize) -> Result<(), String> {
+    let step_idx = self.active_step;
+    self.mutate_document("Remove Visual Widget", |doc| {
+      if let Some(slot) = visual_slot_mut(doc, step_idx)
+        && let Some(panel) = slot.as_mut()
+      {
+        if idx < panel.items.len() {
+          panel.items.remove(idx);
+        }
+        if panel.items.is_empty() {
+          *slot = None;
+        }
+      }
     })
   }
 
@@ -3448,6 +3735,128 @@ fn values_slot_mut(
   }
 }
 
+fn cursor_slot_mut(
+  doc: &mut Document,
+  scope: EditorPaneScope,
+  active_step: usize,
+) -> Option<&mut Option<Anchor>> {
+  match &mut doc.card {
+    Card::Single(c) => Some(&mut c.cursor),
+    Card::Split(s) => match scope {
+      EditorPaneScope::SplitRight => Some(&mut s.right.cursor),
+      _ => Some(&mut s.left.cursor),
+    },
+    Card::Diff(_) => None,
+    Card::Sequence(seq) => seq.steps.get_mut(active_step).map(|s| &mut s.cursor),
+  }
+}
+
+fn visual_slot_mut(doc: &mut Document, active_step: usize) -> Option<&mut Option<VisualPanel>> {
+  match &mut doc.card {
+    Card::Single(c) => Some(&mut c.visual),
+    Card::Sequence(seq) => seq.steps.get_mut(active_step).map(|s| &mut s.visual),
+    Card::Split(_) | Card::Diff(_) => None,
+  }
+}
+
+fn is_trace_jsonl_path(path: &Path) -> bool {
+  path
+    .extension()
+    .and_then(|e| e.to_str())
+    .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl"))
+}
+
+fn default_visual_widget(kind: VisualWidgetKind) -> VisualWidget {
+  match kind {
+    VisualWidgetKind::Array => VisualWidget::Array(VisualArray {
+      label: Some("nums".to_owned()),
+      values: vec!["2", "5", "8", "12", "16"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
+      show_indices: true,
+      pointers: vec![
+        VisualPointer {
+          name: "L".to_owned(),
+          index: 0,
+          tone: Tone::Info,
+          position: PointerPosition::Top,
+        },
+        VisualPointer {
+          name: "R".to_owned(),
+          index: 3,
+          tone: Tone::Accent,
+          position: PointerPosition::Top,
+        },
+      ],
+      ranges: vec![VisualRange {
+        start: 0,
+        end: 3,
+        label: Some("window".to_owned()),
+        tone: Tone::Accent,
+      }],
+      highlights: Vec::new(),
+    }),
+    VisualWidgetKind::Matrix => VisualWidget::Matrix(VisualMatrix {
+      label: Some("dp".to_owned()),
+      row_headers: vec!["i=0".to_owned(), "i=1".to_owned()],
+      col_headers: vec!["c=0".to_owned(), "1".to_owned(), "2".to_owned()],
+      rows: vec![
+        vec!["0".to_owned(), "0".to_owned(), "0".to_owned()],
+        vec!["0".to_owned(), "1".to_owned(), "3".to_owned()],
+      ],
+      active: Some(MatrixCoord { row: 1, col: 2 }),
+      sources: vec![MatrixCoord { row: 0, col: 2 }],
+      highlights: Vec::new(),
+      tone: Tone::Accent,
+    }),
+    VisualWidgetKind::Stack => VisualWidget::Stack(VisualStack {
+      label: Some("st".to_owned()),
+      items: vec!["73".to_owned(), "71".to_owned(), "69".to_owned()],
+      tone: Tone::Info,
+      changed_top: true,
+    }),
+    VisualWidgetKind::Queue => VisualWidget::Queue(VisualQueue {
+      label: Some("q".to_owned()),
+      items: vec!["A".to_owned(), "B".to_owned(), "C".to_owned()],
+      tone: Tone::Accent,
+      changed_front: false,
+      changed_back: true,
+    }),
+    VisualWidgetKind::Map => VisualWidget::Map(VisualMap {
+      label: Some("freq".to_owned()),
+      entries: vec![
+        MapEntry {
+          key: "a".to_owned(),
+          value: "2".to_owned(),
+          tone: Some(Tone::Info),
+          changed: false,
+          dimmed: false,
+        },
+        MapEntry {
+          key: "b".to_owned(),
+          value: "1".to_owned(),
+          tone: Some(Tone::Success),
+          changed: true,
+          dimmed: false,
+        },
+      ],
+    }),
+    VisualWidgetKind::List => VisualWidget::List(VisualList {
+      label: Some("head".to_owned()),
+      nodes: vec!["10".to_owned(), "20".to_owned(), "30".to_owned()],
+      pointers: vec![VisualPointer {
+        name: "curr".to_owned(),
+        index: 1,
+        tone: Tone::Accent,
+        position: PointerPosition::Top,
+      }],
+      highlights: Vec::new(),
+      show_null: true,
+    }),
+  }
+}
+
 fn normalize_hex_color(raw: &str, fallback: &str) -> String {
   let trimmed = raw.trim();
   let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
@@ -4432,5 +4841,96 @@ mod tests {
     if let Card::Sequence(ref seq) = seq_ws.doc.card {
       assert_eq!(seq.steps[1].language, None);
     }
+  }
+
+  #[test]
+  fn v07_algorithm_editors_cover_badges_cursor_visual_dock_trace_import_and_undo() {
+    // 1. Complexity badges + execution cursor + all 6 visual widgets + atomic Undo/Redo.
+    let mut ws = StudioWorkspace::from_sample(BuiltInSample::PptSingle).expect("load ppt");
+    ws.add_meta_badge("Time O(n)".to_owned(), Tone::Success)
+      .expect("add badge");
+    assert_eq!(ws.doc.meta.badges.len(), 1);
+    assert!(ws.preview.svg.contains("id=\"header-badges\""));
+    ws.remove_meta_badge(0).expect("remove badge");
+    assert!(ws.doc.meta.badges.is_empty());
+    ws.undo().expect("undo remove badge");
+    assert_eq!(ws.doc.meta.badges.len(), 1);
+
+    ws.set_cursor_for_line(EditorPaneScope::Primary, 2)
+      .expect("set cursor");
+    assert!(
+      ws.pane_authoring_snapshot(EditorPaneScope::Primary)
+        .cursor
+        .is_some()
+    );
+    ws.clear_cursor(EditorPaneScope::Primary)
+      .expect("clear cursor");
+    assert!(
+      ws.pane_authoring_snapshot(EditorPaneScope::Primary)
+        .cursor
+        .is_none()
+    );
+    ws.undo().expect("undo clear cursor");
+    assert!(
+      ws.pane_authoring_snapshot(EditorPaneScope::Primary)
+        .cursor
+        .is_some()
+    );
+
+    for kind in VisualWidgetKind::ALL {
+      ws.add_visual_widget(kind).expect("add visual widget");
+    }
+    let snap = ws.pane_authoring_snapshot(EditorPaneScope::Primary);
+    assert_eq!(snap.visual.as_ref().expect("visual panel").items.len(), 6);
+    assert!(ws.preview.svg.contains("id=\"visual-panel\""));
+    ws.set_visual_placement(VisualPlacement::Bottom)
+      .expect("set placement");
+    ws.set_visual_note("Invariant holds".to_owned())
+      .expect("set note");
+    assert!(ws.preview.svg.contains("Invariant holds"));
+    ws.remove_visual_widget(0).expect("remove widget");
+    assert_eq!(
+      ws.pane_authoring_snapshot(EditorPaneScope::Primary)
+        .visual
+        .as_ref()
+        .expect("visual")
+        .items
+        .len(),
+      5
+    );
+    ws.undo().expect("undo remove widget");
+    assert_eq!(
+      ws.pane_authoring_snapshot(EditorPaneScope::Primary)
+        .visual
+        .as_ref()
+        .expect("visual")
+        .items
+        .len(),
+      6
+    );
+
+    // 2. Real trace.jsonl import via `open_or_import_path_with_fonts`.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let trace_path = dir.path().join("demo.trace.jsonl");
+    std::fs::write(
+      &trace_path,
+      r#"{"kind":"meta","title":"Trace Import Test","language":"python","code":"x = 1\ny = x + 1\n","badges":[{"text":"Time O(1)","tone":"success"}]}
+{"line":1,"title":"Init x","vars":{"x":1},"visual":[{"kind":"array","label":"a","values":[1,2],"pointers":[{"name":"i","index":0}]}]}
+{"line":2,"title":"Compute y","vars":{"x":1,"y":2},"visual":[{"kind":"array","label":"a","values":[1,3],"pointers":[{"name":"i","index":1}]}]}
+"#,
+    )
+    .expect("write trace");
+    let (trace_ws, open_kind) =
+      StudioWorkspace::open_or_import_path_with_fonts(&trace_path, StudioFontOptions::default())
+        .expect("import trace");
+    assert!(matches!(
+      open_kind,
+      PathOpenKind::ImportedTrace {
+        emitted_steps: 2,
+        ..
+      }
+    ));
+    assert!(trace_ws.preview.svg.contains("id=\"visual-panel\""));
+    assert!(trace_ws.lint_report.is_strict_ok());
   }
 }

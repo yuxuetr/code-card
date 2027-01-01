@@ -6,11 +6,11 @@
 use codecard_core::config::UserConfig;
 use codecard_core::ir::{
   AnnotationPlacement, Backdrop, BackdropPreset, CanvasPreset, ChromeStyle, DiffMarkKind,
-  FocusMode, ShadowStyle, Tone, TransitionKind, WrapMode,
+  FocusMode, ShadowStyle, Tone, TransitionKind, VisualPlacement, WrapMode,
 };
 
 use crate::export::StudioExportFormat;
-use crate::state::{BuiltInSample, NewCardKind};
+use crate::state::{BuiltInSample, NewCardKind, VisualWidgetKind};
 
 /// Active Studio UI language.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -147,14 +147,18 @@ impl UiLocale {
       (Self::En, BuiltInSample::DiffAuth) => "Diff · Constant-Time Auth",
       (Self::En, BuiltInSample::VideoSequence) => "Video 1080p · 3-Step Sequence",
       (Self::En, BuiltInSample::SocialCarousel) => "Social 3:4 · Cover + Carousel",
-      (Self::En, BuiltInSample::AlgorithmTrace) => "Algorithm · Live Value Lenses",
+      (Self::En, BuiltInSample::AlgorithmTrace) => "Algorithm · Sliding Window",
+      (Self::En, BuiltInSample::AlgorithmBinarySearch) => "Algorithm · Binary Search",
+      (Self::En, BuiltInSample::AlgorithmDpKnapsack) => "Algorithm · 2D DP Knapsack",
       (Self::En, BuiltInSample::MultiTabFlow) => "IDE Tabs · Multi-File Fullstack",
       (Self::Zh, BuiltInSample::PptSingle) => "PPT 16:9 · 单卡聚光灯",
       (Self::Zh, BuiltInSample::PdfSplit) => "PDF 印刷 · 双栏对比",
       (Self::Zh, BuiltInSample::DiffAuth) => "Diff · 常量时间鉴权",
       (Self::Zh, BuiltInSample::VideoSequence) => "视频 1080p · 3 步分镜",
       (Self::Zh, BuiltInSample::SocialCarousel) => "社媒 3:4 · 封面与连载组图",
-      (Self::Zh, BuiltInSample::AlgorithmTrace) => "算法追踪 · 实时变量气泡",
+      (Self::Zh, BuiltInSample::AlgorithmTrace) => "算法讲解 · 滑动窗口数组",
+      (Self::Zh, BuiltInSample::AlgorithmBinarySearch) => "算法讲解 · 二分查找指针",
+      (Self::Zh, BuiltInSample::AlgorithmDpKnapsack) => "算法讲解 · 0/1 背包二维 DP",
       (Self::Zh, BuiltInSample::MultiTabFlow) => "IDE 标签页 · 多文件全栈演进",
     }
   }
@@ -339,11 +343,43 @@ impl UiLocale {
       (Self::Zh, StudioExportFormat::Png3x) => "3× 300 DPI 透明 PNG",
       (Self::Zh, StudioExportFormat::VectorPdf) => "纯矢量 PDF（0 光栅）",
       (Self::Zh, StudioExportFormat::Pptx) => "PowerPoint 幻灯片 (.pptx)",
+      (Self::Zh, StudioExportFormat::HtmlPlayer) => "离线交互 HTML 课件 (.html)",
+      (Self::Zh, StudioExportFormat::HtmlPlayerEmbed) => "博客嵌入精简 HTML (.html)",
       (Self::Zh, StudioExportFormat::AnimatedSvg) => "纯矢量动画 SVG（零依赖）",
       (Self::Zh, StudioExportFormat::VideoApng) => "透明动图 APNG（零依赖）",
       (Self::Zh, StudioExportFormat::VideoPngSeq) => "导出透明 PNG 序列帧（零依赖）",
       (Self::Zh, StudioExportFormat::VideoWebmAlpha) => "导出 WebM VP9 Alpha (.webm)",
       (Self::Zh, StudioExportFormat::VideoProresAlpha) => "导出 ProRes 4444 Alpha (.mov)",
+    }
+  }
+
+  #[must_use]
+  pub const fn visual_placement_label(self, placement: VisualPlacement) -> &'static str {
+    match (self, placement) {
+      (Self::En, VisualPlacement::Auto) => "Auto (Right / Bottom)",
+      (Self::En, VisualPlacement::Right) => "Right Dock",
+      (Self::En, VisualPlacement::Bottom) => "Bottom Dock",
+      (Self::Zh, VisualPlacement::Auto) => "自适应（宽屏右 / 竖屏底）",
+      (Self::Zh, VisualPlacement::Right) => "右侧停靠",
+      (Self::Zh, VisualPlacement::Bottom) => "底部停靠",
+    }
+  }
+
+  #[must_use]
+  pub const fn visual_widget_label(self, kind: VisualWidgetKind) -> &'static str {
+    match (self, kind) {
+      (Self::En, VisualWidgetKind::Array) => "Array",
+      (Self::En, VisualWidgetKind::Matrix) => "Matrix (DP)",
+      (Self::En, VisualWidgetKind::Stack) => "Stack",
+      (Self::En, VisualWidgetKind::Queue) => "Queue",
+      (Self::En, VisualWidgetKind::Map) => "Hash Map",
+      (Self::En, VisualWidgetKind::List) => "Linked List",
+      (Self::Zh, VisualWidgetKind::Array) => "数组 (Array)",
+      (Self::Zh, VisualWidgetKind::Matrix) => "二维矩阵 (DP)",
+      (Self::Zh, VisualWidgetKind::Stack) => "栈 (Stack)",
+      (Self::Zh, VisualWidgetKind::Queue) => "队列 (Queue)",
+      (Self::Zh, VisualWidgetKind::Map) => "哈希表 (Map)",
+      (Self::Zh, VisualWidgetKind::List) => "链表 (List)",
     }
   }
 }

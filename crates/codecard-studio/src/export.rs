@@ -12,6 +12,7 @@ use codecard_core::animate::{
   CompiledStoryboard, DEFAULT_FRAME_BATCH_SIZE, build_storyboard, export_animated_svg, export_apng,
   export_png_sequence, stream_straight_rgba_frames, video_frame_dimensions,
 };
+use codecard_core::export::html_player::{HtmlPlayerOptions, export_document_html_player};
 use codecard_core::export::pptx::export_document_pptx;
 use codecard_core::ir::Document;
 use codecard_core::render::{render_document_all_steps_pdf, render_document_step_png};
@@ -51,6 +52,8 @@ pub enum StudioExportFormat {
   Png3x,
   VectorPdf,
   Pptx,
+  HtmlPlayer,
+  HtmlPlayerEmbed,
   AnimatedSvg,
   VideoApng,
   VideoPngSeq,
@@ -67,6 +70,8 @@ impl StudioExportFormat {
       Self::Png3x => "300 DPI PNG (3×)",
       Self::VectorPdf => "Vector PDF (0 Raster)",
       Self::Pptx => "PowerPoint Deck (.pptx)",
+      Self::HtmlPlayer => "Interactive HTML (.html)",
+      Self::HtmlPlayerEmbed => "Embeddable HTML (.html)",
       Self::AnimatedSvg => "Animated SVG (Zero-Dep)",
       Self::VideoApng => "Transparent APNG (Zero-Dep)",
       Self::VideoPngSeq => "Video PNG Sequence (Zero-Dep)",
@@ -82,6 +87,7 @@ impl StudioExportFormat {
       Self::Png2x | Self::Png3x => "png",
       Self::VectorPdf => "pdf",
       Self::Pptx => "pptx",
+      Self::HtmlPlayer | Self::HtmlPlayerEmbed => "html",
       Self::VideoApng => "apng",
       Self::VideoPngSeq => "frames",
       Self::VideoWebmAlpha => "webm",
@@ -92,6 +98,7 @@ impl StudioExportFormat {
   #[must_use]
   pub fn default_filename(self, slug: &str) -> String {
     match self {
+      Self::HtmlPlayerEmbed => format!("{slug}-embed.html"),
       Self::AnimatedSvg => format!("{slug}-animated.svg"),
       Self::VideoPngSeq => format!("{slug}-frames"),
       _ => format!("{slug}.{}", self.extension()),
@@ -219,6 +226,22 @@ fn export_with_engine(
       Ok(format!(
         "Exported 16:9 PPTX deck ({} KB) to {}",
         bytes.len() / 1024,
+        target.display()
+      ))
+    }
+    StudioExportFormat::HtmlPlayer | StudioExportFormat::HtmlPlayerEmbed => {
+      let embed = format == StudioExportFormat::HtmlPlayerEmbed;
+      let opts = HtmlPlayerOptions {
+        embed,
+        initial_step: step_index,
+        autoplay: false,
+      };
+      let html = export_document_html_player(doc, engine, &opts).map_err(|e| e.to_string())?;
+      std::fs::write(target, html.as_bytes())
+        .map_err(|e| format!("failed to write HTML {}: {e}", target.display()))?;
+      Ok(format!(
+        "Exported offline interactive HTML ({} KB) to {}",
+        html.len() / 1024,
         target.display()
       ))
     }
@@ -447,6 +470,23 @@ mod tests {
       .expect("export pptx");
     let pptx_bytes = std::fs::read(&pptx_path).expect("read pptx");
     assert!(pptx_bytes.starts_with(b"PK\x03\x04"));
+
+    let html_path = dir.path().join("card.html");
+    export_workspace_to_path(&mut ws_ppt, StudioExportFormat::HtmlPlayer, &html_path)
+      .expect("export html player");
+    let html_str = std::fs::read_to_string(&html_path).expect("read html");
+    assert!(html_str.starts_with("<!DOCTYPE html>"));
+    assert!(!html_str.contains("backdrop-filter"));
+
+    let embed_path = dir.path().join("card-embed.html");
+    export_workspace_to_path(
+      &mut ws_ppt,
+      StudioExportFormat::HtmlPlayerEmbed,
+      &embed_path,
+    )
+    .expect("export embed html player");
+    let embed_str = std::fs::read_to_string(&embed_path).expect("read embed html");
+    assert!(embed_str.contains("cc-embed"));
 
     // Sequence PNG frame export with a short 2-step sequence.
     let short_seq = r#"version: "0.1"

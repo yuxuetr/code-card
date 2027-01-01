@@ -517,6 +517,27 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
               NoticeLevel::Success,
             );
           }
+          PathOpenKind::ImportedTrace {
+            original_steps,
+            emitted_steps,
+            semantic_anchors,
+          } => {
+            let detail = match l {
+              UiLocale::Zh => format!(
+                "已从 {} 编译执行轨迹（{original_steps} 步 -> {emitted_steps} 步，{semantic_anchors} 处语义锚点）。请使用「另存为」保存为 .codecard.yaml。",
+                path.display()
+              ),
+              UiLocale::En => format!(
+                "Compiled trace {} ({original_steps} -> {emitted_steps} steps, {semantic_anchors} semantic anchors). Use Save As to write .codecard.yaml.",
+                path.display()
+              ),
+            };
+            push_notice(
+              l.t("Imported Trace", "已导入算法轨迹"),
+              detail,
+              NoticeLevel::Success,
+            );
+          }
         }
       }
       Err(err) => push_notice(l.t("Open Failed", "打开失败"), err, NoticeLevel::Error),
@@ -576,7 +597,16 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
       PendingDiscardAction::ImportDialog => {
         if let Some(path) = rfd::FileDialog::new().pick_file() {
           let font_opts = workspace.read().font_options().clone();
-          match StudioWorkspace::import_source_file_with_fonts(&path, font_opts) {
+          let is_trace = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl"));
+          let res = if is_trace {
+            StudioWorkspace::import_trace_file_with_fonts(&path, font_opts)
+          } else {
+            StudioWorkspace::import_source_file_with_fonts(&path, font_opts)
+          };
+          match res {
             Ok((next, open_kind)) => {
               is_playing.set(false);
               workspace.set(next);
@@ -584,40 +614,63 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
               selected_callout.set(None);
               context_menu.set(None);
               fit_stage_camera();
-              if let PathOpenKind::ImportedSource {
-                language,
-                shown_lines,
-                total_lines,
-                truncated,
-              } = open_kind
-              {
-                let msg = match (l, truncated) {
-                  (UiLocale::Zh, true) => format!(
-                    "已导入 {}（{language}，第 1–{shown_lines} / {total_lines} 行）。",
-                    path.display()
-                  ),
-                  (UiLocale::Zh, false) => {
-                    format!(
-                      "已导入 {}（{language}，共 {shown_lines} 行）。",
+              match open_kind {
+                PathOpenKind::ImportedSource {
+                  language,
+                  shown_lines,
+                  total_lines,
+                  truncated,
+                } => {
+                  let msg = match (l, truncated) {
+                    (UiLocale::Zh, true) => format!(
+                      "已导入 {}（{language}，第 1–{shown_lines} / {total_lines} 行）。",
                       path.display()
-                    )
-                  }
-                  (UiLocale::En, true) => format!(
-                    "Imported {} ({language}, lines 1–{shown_lines} of {total_lines}).",
-                    path.display()
-                  ),
-                  (UiLocale::En, false) => {
-                    format!(
-                      "Imported {} ({language}, {shown_lines} lines).",
+                    ),
+                    (UiLocale::Zh, false) => {
+                      format!(
+                        "已导入 {}（{language}，共 {shown_lines} 行）。",
+                        path.display()
+                      )
+                    }
+                    (UiLocale::En, true) => format!(
+                      "Imported {} ({language}, lines 1–{shown_lines} of {total_lines}).",
                       path.display()
-                    )
-                  }
-                };
-                push_notice(
-                  l.t("Imported Source", "已导入源码"),
-                  msg,
-                  NoticeLevel::Success,
-                );
+                    ),
+                    (UiLocale::En, false) => {
+                      format!(
+                        "Imported {} ({language}, {shown_lines} lines).",
+                        path.display()
+                      )
+                    }
+                  };
+                  push_notice(
+                    l.t("Imported Source", "已导入源码"),
+                    msg,
+                    NoticeLevel::Success,
+                  );
+                }
+                PathOpenKind::ImportedTrace {
+                  original_steps,
+                  emitted_steps,
+                  semantic_anchors,
+                } => {
+                  let msg = match l {
+                    UiLocale::Zh => format!(
+                      "已编译 {}（{original_steps} 步 -> {emitted_steps} 步，{semantic_anchors} 处语义锚点）。",
+                      path.display()
+                    ),
+                    UiLocale::En => format!(
+                      "Compiled trace {} ({original_steps} -> {emitted_steps} steps, {semantic_anchors} semantic anchors).",
+                      path.display()
+                    ),
+                  };
+                  push_notice(
+                    l.t("Imported Trace", "已导入算法轨迹"),
+                    msg,
+                    NoticeLevel::Success,
+                  );
+                }
+                PathOpenKind::IrFile => {}
               }
             }
             Err(err) => push_notice(l.t("Import Failed", "导入失败"), err, NoticeLevel::Error),
@@ -1272,8 +1325,8 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
             size: ButtonSize::Xs,
             "data-testid": "studio-import-source-btn",
             title: loc.t(
-              "Import any source file (.rs, .ts, .py, .go, ...) as a code card",
-              "导入任意源码文件 (.rs, .ts, .py, .go, ...) 生成代码卡片",
+              "Import any source file (.rs, .ts, .py, .go, ...) or algorithm trace.jsonl",
+              "导入任意源码文件 (.rs, .ts, .py, .go, ...) 或算法执行轨迹 trace.jsonl",
             ),
             onclick: move |_| {
               request_switch_action(PendingDiscardAction::ImportDialog);
@@ -2976,6 +3029,8 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                           StudioExportFormat::Png3x,
                           StudioExportFormat::VectorPdf,
                           StudioExportFormat::Pptx,
+                          StudioExportFormat::HtmlPlayer,
+                          StudioExportFormat::HtmlPlayerEmbed,
                         ] {
                           {
                             let slug_for_btn = doc_slug.clone();

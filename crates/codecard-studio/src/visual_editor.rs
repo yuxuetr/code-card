@@ -6,8 +6,9 @@
 //! with full `overrides` isolation and atomic Undo/Redo.
 
 use codecard_core::ir::{
-  Anchor, AnnotationPlacement, CameraMode, Card, DiffMarkKind, DiffView, FocusMode, SplitLayout,
-  ThemePreset, Tone, TransitionKind,
+  Anchor, AnnotationPlacement, CameraMode, Card, DiffMarkKind, DiffView, FocusMode, MapEntry,
+  MatrixCoord, PointerPosition, SplitLayout, ThemePreset, Tone, TransitionKind, VisualPlacement,
+  VisualPointer, VisualRange, VisualWidget,
 };
 use dioxus::prelude::*;
 use dioxus_shadcn::{
@@ -18,7 +19,7 @@ use dioxus_shadcn::{
 use crate::highlight;
 use crate::i18n::UiLocale;
 use crate::state::{
-  EditorPaneScope, StudioWorkspace, extract_line_tokens, format_anchor_summary,
+  EditorPaneScope, StudioWorkspace, VisualWidgetKind, extract_line_tokens, format_anchor_summary,
   resolve_anchor_badge, resolve_anchor_line_bounds,
 };
 use crate::viewport::CalloutEntityKind;
@@ -152,6 +153,7 @@ pub fn VisualCardEditor(
   let slug = ws.doc.meta.slug.clone();
   let theme_preset = ws.doc.theme.preset;
   let tab_size = ws.doc.canvas.tab_size;
+  let meta_badges = ws.doc.meta.badges.clone();
   let card = ws.doc.card.clone();
   let active_step = ws.active_step;
   let terminal = ws.active_terminal().cloned();
@@ -285,6 +287,97 @@ pub fn VisualCardEditor(
             oninput: move |ev: FormEvent| {
               let _ = workspace.write().set_meta_watermark(ev.value());
             },
+          }
+        }
+        div {
+          class: "studio-form-field",
+          "data-testid": "studio-meta-badges",
+          span {
+            class: "studio-form-label",
+            {format!("{} ({})", loc.t("Complexity & Topic Badges", "复杂度与算法标签徽章"), meta_badges.len())}
+          }
+          div {
+            class: "studio-token-chips",
+            for (preset_text, preset_tone) in [
+              ("Time O(n)", Tone::Success),
+              ("Time O(log n)", Tone::Success),
+              ("Space O(1)", Tone::Info),
+              ("Two Pointers", Tone::Accent),
+            ] {
+              button {
+                key: "bp-{preset_text}",
+                r#type: "button",
+                class: "studio-token-chip",
+                onclick: move |_| {
+                  let _ = workspace
+                    .write()
+                    .add_meta_badge(preset_text.to_owned(), preset_tone);
+                },
+                "+ {preset_text}"
+              }
+            }
+          }
+          if !meta_badges.is_empty() {
+            div {
+              class: "studio-item-list",
+              for (b_idx, badge) in meta_badges.iter().enumerate() {
+                {
+                  let b_text = badge.text.clone();
+                  let b_tone = badge.tone;
+                  rsx! {
+                    div {
+                      key: "meta-badge-{b_idx}",
+                      class: "studio-form-row-3",
+                      input {
+                        class: "studio-form-input studio-form-mono",
+                        r#type: "text",
+                        value: "{b_text}",
+                        oninput: move |ev: FormEvent| {
+                          let val = ev.value();
+                          let key = format!("meta.badge.{b_idx}");
+                          let _ = workspace.write().update_meta_badge(
+                            b_idx,
+                            Some(&key),
+                            "Edit Badge Text",
+                            |b| b.text = val,
+                          );
+                        },
+                      }
+                      NativeSelect {
+                        size: NativeSelectSize::Sm,
+                        "aria-label": loc.t("Badge tone", "徽章色系"),
+                        on_value_change: move |val: String| {
+                          if let Some(t) = parse_tone(&val) {
+                            let _ = workspace.write().update_meta_badge(
+                              b_idx,
+                              None,
+                              "Change Badge Tone",
+                              |b| b.tone = t,
+                            );
+                          }
+                        },
+                        for (id, _, t) in TONE_OPTIONS {
+                          NativeSelectOption {
+                            key: "bt-{b_idx}-{id}",
+                            value: id.to_owned(),
+                            selected: b_tone == t,
+                            "{loc.tone_label(t)}"
+                          }
+                        }
+                      }
+                      Button {
+                        variant: ButtonVariant::Ghost,
+                        size: ButtonSize::Xs,
+                        onclick: move |_| {
+                          let _ = workspace.write().remove_meta_badge(b_idx);
+                        },
+                        "×"
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -1680,6 +1773,59 @@ pub fn VisualCardEditor(
                     {loc.t("+ Value", "+ 变量值")}
                   }
                 }
+                if pane_snap.supports_cursor {
+                  Button {
+                    variant: ButtonVariant::Ghost,
+                    size: ButtonSize::Xs,
+                    "data-testid": "studio-set-cursor-btn",
+                    title: loc.t(
+                      "Place the debugger ▶ execution pointer on the selected line",
+                      "在所选代码行号槽放置 ▶ 执行指针",
+                    ),
+                    onclick: move |_| {
+                      let target_line = sel_range.map_or(0, |(a, _)| a);
+                      let _ = workspace
+                        .write()
+                        .set_cursor_for_line(active_scope, target_line);
+                    },
+                    {loc.t("+ Cursor ▶", "+ 指针 ▶")}
+                  }
+                }
+              }
+            }
+          }
+
+          if let Some(ref cur_anchor) = pane_snap.cursor {
+            {
+              let cur_desc = format_anchor_summary(cur_anchor);
+              let cur_status =
+                resolve_anchor_badge(cur_anchor, &pane_snap.lines, pane_snap.line_start);
+              rsx! {
+                div {
+                  class: "flex items-center justify-between gap-2",
+                  "data-testid": "studio-active-cursor",
+                  div {
+                    class: "flex items-center gap-1 min-w-0",
+                    span { class: "studio-form-label", {loc.t("▶ Cursor:", "▶ 执行指针:")} }
+                    span { class: "studio-anchor-chip", "{cur_desc}" }
+                    match &cur_status {
+                      Ok(loc_str) => rsx! {
+                        span { class: "studio-anchor-status is-ok", "✓ {loc_str}" }
+                      },
+                      Err(_) => rsx! {
+                        span { class: "studio-anchor-status is-err", {loc.t("! No match", "! 未匹配")} }
+                      },
+                    }
+                  }
+                  Button {
+                    variant: ButtonVariant::Ghost,
+                    size: ButtonSize::Xs,
+                    onclick: move |_| {
+                      let _ = workspace.write().clear_cursor(active_scope);
+                    },
+                    {loc.t("Clear", "清除")}
+                  }
+                }
               }
             }
           }
@@ -2273,6 +2419,958 @@ pub fn VisualCardEditor(
         }
       }
 
+      // 4.3. Algorithm Visual Data-Structure Dock (`visual`) editor.
+      if pane_snap.supports_visual {
+        {
+          let vis_panel = pane_snap.visual.clone();
+          let vis_count = vis_panel.as_ref().map_or(0, |p| p.items.len());
+          rsx! {
+            div {
+              class: "studio-section",
+              "data-testid": "studio-visual-dock",
+              div {
+                class: "flex items-center justify-between gap-2",
+                div {
+                  class: "studio-section-title",
+                  {format!("{} ({vis_count})", loc.t("Algorithm Visual Dock", "算法数据结构面板"))}
+                }
+                if vis_panel.is_some() {
+                  Button {
+                    variant: ButtonVariant::Ghost,
+                    size: ButtonSize::Xs,
+                    onclick: move |_| {
+                      let _ = workspace.write().clear_visual_panel();
+                    },
+                    {loc.t("Clear", "清空")}
+                  }
+                }
+              }
+              div {
+                class: "studio-token-chips",
+                for kind in VisualWidgetKind::ALL {
+                  button {
+                    key: "add-vw-{kind:?}",
+                    r#type: "button",
+                    class: "studio-token-chip",
+                    onclick: move |_| {
+                      let _ = workspace.write().add_visual_widget(kind);
+                    },
+                    "+ {loc.visual_widget_label(kind)}"
+                  }
+                }
+              }
+              if let Some(panel) = vis_panel {
+                {
+                  let cur_place = panel.placement;
+                  let cur_title = panel.title.unwrap_or_default();
+                  let cur_note = panel.note.unwrap_or_default();
+                  rsx! {
+                    div {
+                      class: "studio-form-row-2",
+                      label {
+                        class: "studio-form-field",
+                        span { class: "studio-form-label", {loc.t("Dock Placement", "停靠方位")} }
+                        NativeSelect {
+                          size: NativeSelectSize::Sm,
+                          "aria-label": loc.t("Visual dock placement", "数据结构面板停靠方位"),
+                          on_value_change: move |val: String| {
+                            if let Some(p) = parse_visual_placement(&val) {
+                              let _ = workspace.write().set_visual_placement(p);
+                            }
+                          },
+                          for (id, p) in VISUAL_PLACEMENT_OPTIONS {
+                            NativeSelectOption {
+                              key: "vp-{id}",
+                              value: id.to_owned(),
+                              selected: cur_place == p,
+                              "{loc.visual_placement_label(p)}"
+                            }
+                          }
+                        }
+                      }
+                      label {
+                        class: "studio-form-field",
+                        span { class: "studio-form-label", {loc.t("Dock Title", "面板标题")} }
+                        input {
+                          class: "studio-form-input",
+                          r#type: "text",
+                          placeholder: loc.t("Algorithm State", "算法数据结构状态"),
+                          value: "{cur_title}",
+                          oninput: move |ev: FormEvent| {
+                            let _ = workspace.write().set_visual_title(ev.value());
+                          },
+                        }
+                      }
+                    }
+                    label {
+                      class: "studio-form-field",
+                      span { class: "studio-form-label", {loc.t("Invariant Note", "算法不变量说明")} }
+                      input {
+                        class: "studio-form-input",
+                        r#type: "text",
+                        placeholder: loc.t("e.g. Target always stays inside [lo..=hi]", "例如：不变量 target 必然位于闭区间 [lo..=hi]"),
+                        value: "{cur_note}",
+                        oninput: move |ev: FormEvent| {
+                          let _ = workspace.write().set_visual_note(ev.value());
+                        },
+                      }
+                    }
+                    div {
+                      class: "studio-item-list",
+                      for (w_idx, widget) in panel.items.iter().enumerate() {
+                        {
+                          let w_kind_label = match widget {
+                            VisualWidget::Array(_) => loc.visual_widget_label(VisualWidgetKind::Array),
+                            VisualWidget::Matrix(_) => loc.visual_widget_label(VisualWidgetKind::Matrix),
+                            VisualWidget::Stack(_) => loc.visual_widget_label(VisualWidgetKind::Stack),
+                            VisualWidget::Queue(_) => loc.visual_widget_label(VisualWidgetKind::Queue),
+                            VisualWidget::Map(_) => loc.visual_widget_label(VisualWidgetKind::Map),
+                            VisualWidget::List(_) => loc.visual_widget_label(VisualWidgetKind::List),
+                          };
+                          rsx! {
+                            div {
+                              key: "vw-item-{w_idx}",
+                              class: "studio-author-card",
+                              "data-testid": "studio-visual-widget-{w_idx}",
+                              div {
+                                class: "flex items-center justify-between gap-1",
+                                span { class: "studio-anchor-chip", "{w_kind_label}" }
+                                Button {
+                                  variant: ButtonVariant::Ghost,
+                                  size: ButtonSize::Xs,
+                                  onclick: move |_| {
+                                    let _ = workspace.write().remove_visual_widget(w_idx);
+                                  },
+                                  "×"
+                                }
+                              }
+                              match widget {
+                                VisualWidget::Array(arr) => {
+                                  let lbl = arr.label.clone().unwrap_or_default();
+                                  let vals_csv = arr.values.join(", ");
+                                  let show_idx = arr.show_indices;
+                                  let ptrs = arr.pointers.clone();
+                                  let ranges = arr.ranges.clone();
+                                  let max_idx = arr.values.len().saturating_sub(1);
+                                  rsx! {
+                                    div {
+                                      class: "studio-form-row-2",
+                                      input {
+                                        class: "studio-form-input studio-form-mono",
+                                        r#type: "text",
+                                        placeholder: "nums",
+                                        value: "{lbl}",
+                                        oninput: move |ev: FormEvent| {
+                                          let v = ev.value();
+                                          let key = format!("vw.{w_idx}.label");
+                                          let _ = workspace.write().update_visual_widget(
+                                            w_idx,
+                                            Some(&key),
+                                            "Edit Array Label",
+                                            |w| {
+                                              if let VisualWidget::Array(a) = w {
+                                                a.label = non_empty_opt(v);
+                                              }
+                                            },
+                                          );
+                                        },
+                                      }
+                                      div {
+                                        class: "studio-kv",
+                                        span { class: "studio-form-label", {loc.t("Indices", "下标")} }
+                                        Switch {
+                                          checked: show_idx,
+                                          size: SwitchSize::Sm,
+                                          on_checked_change: move |checked: bool| {
+                                            let _ = workspace.write().update_visual_widget(
+                                              w_idx,
+                                              None,
+                                              "Toggle Array Indices",
+                                              |w| {
+                                                if let VisualWidget::Array(a) = w {
+                                                  a.show_indices = checked;
+                                                }
+                                              },
+                                            );
+                                          },
+                                        }
+                                      }
+                                    }
+                                    label {
+                                      class: "studio-form-field",
+                                      span { class: "studio-form-label", {loc.t("Values (comma-separated)", "元素列表（逗号分隔）")} }
+                                      input {
+                                        class: "studio-form-input studio-form-mono",
+                                        r#type: "text",
+                                        value: "{vals_csv}",
+                                        oninput: move |ev: FormEvent| {
+                                          let parsed = parse_csv_items(&ev.value());
+                                          if parsed.is_empty() {
+                                            return;
+                                          }
+                                          let key = format!("vw.{w_idx}.vals");
+                                          let _ = workspace.write().update_visual_widget(
+                                            w_idx,
+                                            Some(&key),
+                                            "Edit Array Values",
+                                            |w| {
+                                              if let VisualWidget::Array(a) = w {
+                                                let max_i = parsed.len().saturating_sub(1);
+                                                a.values = parsed;
+                                                for p in &mut a.pointers {
+                                                  p.index = p.index.min(max_i);
+                                                }
+                                                for r in &mut a.ranges {
+                                                  r.start = r.start.min(max_i);
+                                                  r.end = r.end.min(max_i).max(r.start);
+                                                }
+                                                a.highlights.retain(|h| h.index <= max_i);
+                                              }
+                                            },
+                                          );
+                                        },
+                                      }
+                                    }
+                                    div {
+                                      class: "flex items-center justify-between gap-1",
+                                      span { class: "studio-form-label", {format!("{} ({})", loc.t("Pointers", "指针"), ptrs.len())} }
+                                      div {
+                                        class: "flex items-center gap-1",
+                                        Button {
+                                          variant: ButtonVariant::Ghost,
+                                          size: ButtonSize::Xs,
+                                          onclick: move |_| {
+                                            let _ = workspace.write().update_visual_widget(
+                                              w_idx,
+                                              None,
+                                              "Add Array Pointer",
+                                              |w| {
+                                                if let VisualWidget::Array(a) = w {
+                                                  a.pointers.push(VisualPointer {
+                                                    name: format!("p{}", a.pointers.len()),
+                                                    index: 0,
+                                                    tone: Tone::Accent,
+                                                    position: PointerPosition::Top,
+                                                  });
+                                                }
+                                              },
+                                            );
+                                          },
+                                          {loc.t("+ Ptr", "+ 指针")}
+                                        }
+                                        Button {
+                                          variant: ButtonVariant::Ghost,
+                                          size: ButtonSize::Xs,
+                                          onclick: move |_| {
+                                            let _ = workspace.write().update_visual_widget(
+                                              w_idx,
+                                              None,
+                                              "Add Array Range",
+                                              |w| {
+                                                if let VisualWidget::Array(a) = w {
+                                                  a.ranges.push(VisualRange {
+                                                    start: 0,
+                                                    end: max_idx,
+                                                    label: Some("window".to_owned()),
+                                                    tone: Tone::Info,
+                                                  });
+                                                }
+                                              },
+                                            );
+                                          },
+                                          {loc.t("+ Range", "+ 区间")}
+                                        }
+                                      }
+                                    }
+                                    for (p_idx, ptr) in ptrs.iter().enumerate() {
+                                      {
+                                        let p_name = ptr.name.clone();
+                                        let p_i = ptr.index.to_string();
+                                        rsx! {
+                                          div {
+                                            key: "ap-{w_idx}-{p_idx}",
+                                            class: "studio-form-row-3",
+                                            input {
+                                              class: "studio-form-input studio-form-mono",
+                                              r#type: "text",
+                                              value: "{p_name}",
+                                              oninput: move |ev: FormEvent| {
+                                                let nv = ev.value();
+                                                let key = format!("vw.{w_idx}.p.{p_idx}.name");
+                                                let _ = workspace.write().update_visual_widget(
+                                                  w_idx,
+                                                  Some(&key),
+                                                  "Edit Pointer Name",
+                                                  |w| {
+                                                    if let VisualWidget::Array(a) = w
+                                                      && let Some(p) = a.pointers.get_mut(p_idx)
+                                                    {
+                                                      p.name = nv;
+                                                    }
+                                                  },
+                                                );
+                                              },
+                                            }
+                                            input {
+                                              class: "studio-form-input studio-form-mono",
+                                              r#type: "number",
+                                              min: "0",
+                                              max: "{max_idx}",
+                                              value: "{p_i}",
+                                              oninput: move |ev: FormEvent| {
+                                                if let Ok(n) = ev.value().trim().parse::<usize>() {
+                                                  let clamped = n.min(max_idx);
+                                                  let _ = workspace.write().update_visual_widget(
+                                                    w_idx,
+                                                    None,
+                                                    "Move Array Pointer",
+                                                    |w| {
+                                                      if let VisualWidget::Array(a) = w
+                                                        && let Some(p) = a.pointers.get_mut(p_idx)
+                                                      {
+                                                        p.index = clamped;
+                                                      }
+                                                    },
+                                                  );
+                                                }
+                                              },
+                                            }
+                                            Button {
+                                              variant: ButtonVariant::Ghost,
+                                              size: ButtonSize::Xs,
+                                              onclick: move |_| {
+                                                let _ = workspace.write().update_visual_widget(
+                                                  w_idx,
+                                                  None,
+                                                  "Remove Array Pointer",
+                                                  |w| {
+                                                    if let VisualWidget::Array(a) = w
+                                                      && p_idx < a.pointers.len()
+                                                    {
+                                                      a.pointers.remove(p_idx);
+                                                    }
+                                                  },
+                                                );
+                                              },
+                                              "×"
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                    for (r_idx, rng) in ranges.iter().enumerate() {
+                                      {
+                                        let r_s = rng.start.to_string();
+                                        let r_e = rng.end.to_string();
+                                        let r_lbl = rng.label.clone().unwrap_or_default();
+                                        rsx! {
+                                          div {
+                                            key: "ar-{w_idx}-{r_idx}",
+                                            class: "studio-form-row-3",
+                                            input {
+                                              class: "studio-form-input studio-form-mono",
+                                              r#type: "number",
+                                              min: "0",
+                                              max: "{max_idx}",
+                                              value: "{r_s}",
+                                              oninput: move |ev: FormEvent| {
+                                                if let Ok(n) = ev.value().trim().parse::<usize>() {
+                                                  let _ = workspace.write().update_visual_widget(
+                                                    w_idx,
+                                                    None,
+                                                    "Edit Range Start",
+                                                    |w| {
+                                                      if let VisualWidget::Array(a) = w
+                                                        && let Some(r) = a.ranges.get_mut(r_idx)
+                                                      {
+                                                        r.start = n.min(max_idx);
+                                                        if r.end < r.start {
+                                                          r.end = r.start;
+                                                        }
+                                                      }
+                                                    },
+                                                  );
+                                                }
+                                              },
+                                            }
+                                            input {
+                                              class: "studio-form-input studio-form-mono",
+                                              r#type: "number",
+                                              min: "0",
+                                              max: "{max_idx}",
+                                              value: "{r_e}",
+                                              oninput: move |ev: FormEvent| {
+                                                if let Ok(n) = ev.value().trim().parse::<usize>() {
+                                                  let _ = workspace.write().update_visual_widget(
+                                                    w_idx,
+                                                    None,
+                                                    "Edit Range End",
+                                                    |w| {
+                                                      if let VisualWidget::Array(a) = w
+                                                        && let Some(r) = a.ranges.get_mut(r_idx)
+                                                      {
+                                                        r.end = n.min(max_idx).max(r.start);
+                                                      }
+                                                    },
+                                                  );
+                                                }
+                                              },
+                                            }
+                                            Button {
+                                              variant: ButtonVariant::Ghost,
+                                              size: ButtonSize::Xs,
+                                              onclick: move |_| {
+                                                let _ = workspace.write().update_visual_widget(
+                                                  w_idx,
+                                                  None,
+                                                  "Remove Array Range",
+                                                  |w| {
+                                                    if let VisualWidget::Array(a) = w
+                                                      && r_idx < a.ranges.len()
+                                                    {
+                                                      a.ranges.remove(r_idx);
+                                                    }
+                                                  },
+                                                );
+                                              },
+                                              "×"
+                                            }
+                                          }
+                                          input {
+                                            class: "studio-form-input",
+                                            r#type: "text",
+                                            placeholder: loc.t("Range label...", "区间说明..."),
+                                            value: "{r_lbl}",
+                                            oninput: move |ev: FormEvent| {
+                                              let nv = ev.value();
+                                              let key = format!("vw.{w_idx}.r.{r_idx}.lbl");
+                                              let _ = workspace.write().update_visual_widget(
+                                                w_idx,
+                                                Some(&key),
+                                                "Edit Range Label",
+                                                |w| {
+                                                  if let VisualWidget::Array(a) = w
+                                                    && let Some(r) = a.ranges.get_mut(r_idx)
+                                                  {
+                                                    r.label = non_empty_opt(nv);
+                                                  }
+                                                },
+                                              );
+                                            },
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                                VisualWidget::Matrix(mat) => {
+                                  let lbl = mat.label.clone().unwrap_or_default();
+                                  let rows_text = mat
+                                    .rows
+                                    .iter()
+                                    .map(|r| r.join(", "))
+                                    .collect::<Vec<_>>()
+                                    .join("\n");
+                                  let active_r =
+                                    mat.active.map_or_else(String::new, |c| c.row.to_string());
+                                  let active_c =
+                                    mat.active.map_or_else(String::new, |c| c.col.to_string());
+                                  let max_r = mat.rows.len().saturating_sub(1);
+                                  let max_c = mat.rows.first().map_or(0, |r| r.len().saturating_sub(1));
+                                  rsx! {
+                                    input {
+                                      class: "studio-form-input studio-form-mono",
+                                      r#type: "text",
+                                      placeholder: "dp",
+                                      value: "{lbl}",
+                                      oninput: move |ev: FormEvent| {
+                                        let v = ev.value();
+                                        let key = format!("vw.{w_idx}.mlbl");
+                                        let _ = workspace.write().update_visual_widget(
+                                          w_idx,
+                                          Some(&key),
+                                          "Edit Matrix Label",
+                                          |w| {
+                                            if let VisualWidget::Matrix(m) = w {
+                                              m.label = non_empty_opt(v);
+                                            }
+                                          },
+                                        );
+                                      },
+                                    }
+                                    label {
+                                      class: "studio-form-field",
+                                      span { class: "studio-form-label", {loc.t("Rows (comma-separated per line)", "矩阵行（每行逗号分隔）")} }
+                                      textarea {
+                                        class: "studio-form-textarea studio-form-mono",
+                                        rows: "3",
+                                        value: "{rows_text}",
+                                        oninput: move |ev: FormEvent| {
+                                          let rows: Vec<Vec<String>> = ev
+                                            .value()
+                                            .lines()
+                                            .map(parse_csv_items)
+                                            .filter(|r| !r.is_empty())
+                                            .collect();
+                                          if rows.is_empty() {
+                                            return;
+                                          }
+                                          let cols = rows[0].len();
+                                          if rows.iter().any(|r| r.len() != cols) {
+                                            return;
+                                          }
+                                          let key = format!("vw.{w_idx}.mrows");
+                                          let _ = workspace.write().update_visual_widget(
+                                            w_idx,
+                                            Some(&key),
+                                            "Edit Matrix Rows",
+                                            |w| {
+                                              if let VisualWidget::Matrix(m) = w {
+                                                let mr = rows.len().saturating_sub(1);
+                                                let mc = cols.saturating_sub(1);
+                                                m.rows = rows;
+                                                if let Some(ref mut a) = m.active {
+                                                  a.row = a.row.min(mr);
+                                                  a.col = a.col.min(mc);
+                                                }
+                                                m.sources.retain(|s| s.row <= mr && s.col <= mc);
+                                                m.highlights.retain(|h| h.row <= mr && h.col <= mc);
+                                              }
+                                            },
+                                          );
+                                        },
+                                      }
+                                    }
+                                    div {
+                                      class: "studio-form-row-2",
+                                      label {
+                                        class: "studio-form-field",
+                                        span { class: "studio-form-label", {loc.t("Active Row", "活跃行")} }
+                                        input {
+                                          class: "studio-form-input studio-form-mono",
+                                          r#type: "number",
+                                          min: "0",
+                                          max: "{max_r}",
+                                          value: "{active_r}",
+                                          oninput: move |ev: FormEvent| {
+                                            if let Ok(r) = ev.value().trim().parse::<usize>() {
+                                              let _ = workspace.write().update_visual_widget(
+                                                w_idx,
+                                                None,
+                                                "Move Active Matrix Cell",
+                                                |w| {
+                                                  if let VisualWidget::Matrix(m) = w {
+                                                    let c = m.active.map_or(0, |a| a.col).min(max_c);
+                                                    m.active = Some(MatrixCoord {
+                                                      row: r.min(max_r),
+                                                      col: c,
+                                                    });
+                                                  }
+                                                },
+                                              );
+                                            }
+                                          },
+                                        }
+                                      }
+                                      label {
+                                        class: "studio-form-field",
+                                        span { class: "studio-form-label", {loc.t("Active Col", "活跃列")} }
+                                        input {
+                                          class: "studio-form-input studio-form-mono",
+                                          r#type: "number",
+                                          min: "0",
+                                          max: "{max_c}",
+                                          value: "{active_c}",
+                                          oninput: move |ev: FormEvent| {
+                                            if let Ok(c) = ev.value().trim().parse::<usize>() {
+                                              let _ = workspace.write().update_visual_widget(
+                                                w_idx,
+                                                None,
+                                                "Move Active Matrix Cell",
+                                                |w| {
+                                                  if let VisualWidget::Matrix(m) = w {
+                                                    let r = m.active.map_or(0, |a| a.row).min(max_r);
+                                                    m.active = Some(MatrixCoord {
+                                                      row: r,
+                                                      col: c.min(max_c),
+                                                    });
+                                                  }
+                                                },
+                                              );
+                                            }
+                                          },
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                                VisualWidget::Stack(st) => {
+                                  let lbl = st.label.clone().unwrap_or_default();
+                                  let items_csv = st.items.join(", ");
+                                  let ch_top = st.changed_top;
+                                  rsx! {
+                                    div {
+                                      class: "studio-form-row-2",
+                                      input {
+                                        class: "studio-form-input studio-form-mono",
+                                        r#type: "text",
+                                        placeholder: "st",
+                                        value: "{lbl}",
+                                        oninput: move |ev: FormEvent| {
+                                          let v = ev.value();
+                                          let key = format!("vw.{w_idx}.slbl");
+                                          let _ = workspace.write().update_visual_widget(
+                                            w_idx,
+                                            Some(&key),
+                                            "Edit Stack Label",
+                                            |w| {
+                                              if let VisualWidget::Stack(s) = w {
+                                                s.label = non_empty_opt(v);
+                                              }
+                                            },
+                                          );
+                                        },
+                                      }
+                                      div {
+                                        class: "studio-kv",
+                                        span { class: "studio-form-label", {loc.t("Top Pulse", "栈顶脉冲")} }
+                                        Switch {
+                                          checked: ch_top,
+                                          size: SwitchSize::Sm,
+                                          on_checked_change: move |checked: bool| {
+                                            let _ = workspace.write().update_visual_widget(
+                                              w_idx,
+                                              None,
+                                              "Toggle Stack Top Pulse",
+                                              |w| {
+                                                if let VisualWidget::Stack(s) = w {
+                                                  s.changed_top = checked;
+                                                }
+                                              },
+                                            );
+                                          },
+                                        }
+                                      }
+                                    }
+                                    input {
+                                      class: "studio-form-input studio-form-mono",
+                                      r#type: "text",
+                                      placeholder: "73, 71, 69",
+                                      value: "{items_csv}",
+                                      oninput: move |ev: FormEvent| {
+                                        let items = parse_csv_items(&ev.value());
+                                        let key = format!("vw.{w_idx}.sitems");
+                                        let _ = workspace.write().update_visual_widget(
+                                          w_idx,
+                                          Some(&key),
+                                          "Edit Stack Items",
+                                          |w| {
+                                            if let VisualWidget::Stack(s) = w {
+                                              s.items = items;
+                                            }
+                                          },
+                                        );
+                                      },
+                                    }
+                                  }
+                                }
+                                VisualWidget::Queue(q) => {
+                                  let lbl = q.label.clone().unwrap_or_default();
+                                  let items_csv = q.items.join(", ");
+                                  let ch_back = q.changed_back;
+                                  rsx! {
+                                    div {
+                                      class: "studio-form-row-2",
+                                      input {
+                                        class: "studio-form-input studio-form-mono",
+                                        r#type: "text",
+                                        placeholder: "q",
+                                        value: "{lbl}",
+                                        oninput: move |ev: FormEvent| {
+                                          let v = ev.value();
+                                          let key = format!("vw.{w_idx}.qlbl");
+                                          let _ = workspace.write().update_visual_widget(
+                                            w_idx,
+                                            Some(&key),
+                                            "Edit Queue Label",
+                                            |w| {
+                                              if let VisualWidget::Queue(qu) = w {
+                                                qu.label = non_empty_opt(v);
+                                              }
+                                            },
+                                          );
+                                        },
+                                      }
+                                      div {
+                                        class: "studio-kv",
+                                        span { class: "studio-form-label", {loc.t("Back Pulse", "队尾脉冲")} }
+                                        Switch {
+                                          checked: ch_back,
+                                          size: SwitchSize::Sm,
+                                          on_checked_change: move |checked: bool| {
+                                            let _ = workspace.write().update_visual_widget(
+                                              w_idx,
+                                              None,
+                                              "Toggle Queue Back Pulse",
+                                              |w| {
+                                                if let VisualWidget::Queue(qu) = w {
+                                                  qu.changed_back = checked;
+                                                }
+                                              },
+                                            );
+                                          },
+                                        }
+                                      }
+                                    }
+                                    input {
+                                      class: "studio-form-input studio-form-mono",
+                                      r#type: "text",
+                                      placeholder: "A, B, C",
+                                      value: "{items_csv}",
+                                      oninput: move |ev: FormEvent| {
+                                        let items = parse_csv_items(&ev.value());
+                                        let key = format!("vw.{w_idx}.qitems");
+                                        let _ = workspace.write().update_visual_widget(
+                                          w_idx,
+                                          Some(&key),
+                                          "Edit Queue Items",
+                                          |w| {
+                                            if let VisualWidget::Queue(qu) = w {
+                                              qu.items = items;
+                                            }
+                                          },
+                                        );
+                                      },
+                                    }
+                                  }
+                                }
+                                VisualWidget::Map(mp) => {
+                                  let lbl = mp.label.clone().unwrap_or_default();
+                                  let entries = mp.entries.clone();
+                                  rsx! {
+                                    div {
+                                      class: "flex items-center justify-between gap-1",
+                                      input {
+                                        class: "studio-form-input studio-form-mono",
+                                        r#type: "text",
+                                        placeholder: "freq",
+                                        value: "{lbl}",
+                                        oninput: move |ev: FormEvent| {
+                                          let v = ev.value();
+                                          let key = format!("vw.{w_idx}.maplbl");
+                                          let _ = workspace.write().update_visual_widget(
+                                            w_idx,
+                                            Some(&key),
+                                            "Edit Map Label",
+                                            |w| {
+                                              if let VisualWidget::Map(m) = w {
+                                                m.label = non_empty_opt(v);
+                                              }
+                                            },
+                                          );
+                                        },
+                                      }
+                                      Button {
+                                        variant: ButtonVariant::Ghost,
+                                        size: ButtonSize::Xs,
+                                        onclick: move |_| {
+                                          let _ = workspace.write().update_visual_widget(
+                                            w_idx,
+                                            None,
+                                            "Add Map Entry",
+                                            |w| {
+                                              if let VisualWidget::Map(m) = w {
+                                                m.entries.push(MapEntry {
+                                                  key: format!("k{}", m.entries.len()),
+                                                  value: "1".to_owned(),
+                                                  tone: Some(Tone::Info),
+                                                  changed: true,
+                                                  dimmed: false,
+                                                });
+                                              }
+                                            },
+                                          );
+                                        },
+                                        {loc.t("+ Entry", "+ 键值")}
+                                      }
+                                    }
+                                    for (e_idx, ent) in entries.iter().enumerate() {
+                                      {
+                                        let ek = ent.key.clone();
+                                        let ev_v = ent.value.clone();
+                                        rsx! {
+                                          div {
+                                            key: "me-{w_idx}-{e_idx}",
+                                            class: "studio-form-row-3",
+                                            input {
+                                              class: "studio-form-input studio-form-mono",
+                                              r#type: "text",
+                                              value: "{ek}",
+                                              oninput: move |ev: FormEvent| {
+                                                let nv = ev.value();
+                                                let key = format!("vw.{w_idx}.e.{e_idx}.k");
+                                                let _ = workspace.write().update_visual_widget(
+                                                  w_idx,
+                                                  Some(&key),
+                                                  "Edit Map Key",
+                                                  |w| {
+                                                    if let VisualWidget::Map(m) = w
+                                                      && let Some(e) = m.entries.get_mut(e_idx)
+                                                    {
+                                                      e.key = nv;
+                                                    }
+                                                  },
+                                                );
+                                              },
+                                            }
+                                            input {
+                                              class: "studio-form-input studio-form-mono",
+                                              r#type: "text",
+                                              value: "{ev_v}",
+                                              oninput: move |ev: FormEvent| {
+                                                let nv = ev.value();
+                                                let key = format!("vw.{w_idx}.e.{e_idx}.v");
+                                                let _ = workspace.write().update_visual_widget(
+                                                  w_idx,
+                                                  Some(&key),
+                                                  "Edit Map Value",
+                                                  |w| {
+                                                    if let VisualWidget::Map(m) = w
+                                                      && let Some(e) = m.entries.get_mut(e_idx)
+                                                    {
+                                                      e.value = nv;
+                                                    }
+                                                  },
+                                                );
+                                              },
+                                            }
+                                            Button {
+                                              variant: ButtonVariant::Ghost,
+                                              size: ButtonSize::Xs,
+                                              onclick: move |_| {
+                                                let _ = workspace.write().update_visual_widget(
+                                                  w_idx,
+                                                  None,
+                                                  "Remove Map Entry",
+                                                  |w| {
+                                                    if let VisualWidget::Map(m) = w
+                                                      && e_idx < m.entries.len()
+                                                    {
+                                                      m.entries.remove(e_idx);
+                                                    }
+                                                  },
+                                                );
+                                              },
+                                              "×"
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                                VisualWidget::List(lst) => {
+                                  let lbl = lst.label.clone().unwrap_or_default();
+                                  let nodes_csv = lst.nodes.join(", ");
+                                  let show_null = lst.show_null;
+                                  rsx! {
+                                    div {
+                                      class: "studio-form-row-2",
+                                      input {
+                                        class: "studio-form-input studio-form-mono",
+                                        r#type: "text",
+                                        placeholder: "head",
+                                        value: "{lbl}",
+                                        oninput: move |ev: FormEvent| {
+                                          let v = ev.value();
+                                          let key = format!("vw.{w_idx}.llbl");
+                                          let _ = workspace.write().update_visual_widget(
+                                            w_idx,
+                                            Some(&key),
+                                            "Edit List Label",
+                                            |w| {
+                                              if let VisualWidget::List(l) = w {
+                                                l.label = non_empty_opt(v);
+                                              }
+                                            },
+                                          );
+                                        },
+                                      }
+                                      div {
+                                        class: "studio-kv",
+                                        span { class: "studio-form-label", "null" }
+                                        Switch {
+                                          checked: show_null,
+                                          size: SwitchSize::Sm,
+                                          on_checked_change: move |checked: bool| {
+                                            let _ = workspace.write().update_visual_widget(
+                                              w_idx,
+                                              None,
+                                              "Toggle List Null Tail",
+                                              |w| {
+                                                if let VisualWidget::List(l) = w {
+                                                  l.show_null = checked;
+                                                }
+                                              },
+                                            );
+                                          },
+                                        }
+                                      }
+                                    }
+                                    input {
+                                      class: "studio-form-input studio-form-mono",
+                                      r#type: "text",
+                                      placeholder: "10, 20, 30",
+                                      value: "{nodes_csv}",
+                                      oninput: move |ev: FormEvent| {
+                                        let nodes = parse_csv_items(&ev.value());
+                                        let key = format!("vw.{w_idx}.lnodes");
+                                        let _ = workspace.write().update_visual_widget(
+                                          w_idx,
+                                          Some(&key),
+                                          "Edit List Nodes",
+                                          |w| {
+                                            if let VisualWidget::List(l) = w {
+                                              let max_i = nodes.len().saturating_sub(1);
+                                              l.nodes = nodes;
+                                              if l.nodes.is_empty() {
+                                                l.pointers.clear();
+                                                l.highlights.clear();
+                                              } else {
+                                                for p in &mut l.pointers {
+                                                  p.index = p.index.min(max_i);
+                                                }
+                                                l.highlights.retain(|h| h.index <= max_i);
+                                              }
+                                            }
+                                          },
+                                        );
+                                      },
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              } else {
+                span {
+                  class: "text-xs text-muted-foreground",
+                  {loc.t(
+                    "Add pure-vector Array, 2D DP Matrix, Stack, Queue, Hash Map, or Linked List widgets to visualize algorithm state.",
+                    "点击上方快捷按钮添加纯矢量数组、二维 DP 矩阵、栈、队列、哈希表或链表图元，实时演示算法数据结构状态。",
+                  )}
+                }
+              }
+            }
+          }
+        }
+      }
+
       // 4.5. Semantic Code Folding (`fold`) interactive list.
       if pane_snap.supports_fold {
         div {
@@ -2668,4 +3766,35 @@ const fn tone_id(tone: Tone) -> &'static str {
     Tone::Danger => "danger",
     Tone::Success => "success",
   }
+}
+
+const VISUAL_PLACEMENT_OPTIONS: [(&str, VisualPlacement); 3] = [
+  ("auto", VisualPlacement::Auto),
+  ("right", VisualPlacement::Right),
+  ("bottom", VisualPlacement::Bottom),
+];
+
+fn parse_visual_placement(raw: &str) -> Option<VisualPlacement> {
+  VISUAL_PLACEMENT_OPTIONS
+    .iter()
+    .find(|(id, _)| *id == raw)
+    .map(|(_, v)| *v)
+}
+
+fn non_empty_opt(raw: String) -> Option<String> {
+  let trimmed = raw.trim();
+  if trimmed.is_empty() {
+    None
+  } else {
+    Some(trimmed.to_owned())
+  }
+}
+
+fn parse_csv_items(raw: &str) -> Vec<String> {
+  raw
+    .split(',')
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .map(ToOwned::to_owned)
+    .collect()
 }
