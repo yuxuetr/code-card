@@ -21,12 +21,12 @@ for (const [name, src] of [
   assert.ok(!src.includes("new Function"), `${name} must never use new Function`);
 }
 
-// 2. Verify WASM size < 4 MiB.
+// 2. Verify WASM size < 3 MiB.
 const wasmBytes = readFileSync(wasmPath);
 const mib = wasmBytes.byteLength / (1024 * 1024);
 assert.ok(
-  wasmBytes.byteLength < 4 * 1024 * 1024,
-  `WASM binary must be < 4 MiB, got ${mib.toFixed(2)} MiB`,
+  wasmBytes.byteLength < 3 * 1024 * 1024,
+  `WASM binary must be < 3 MiB, got ${mib.toFixed(2)} MiB`,
 );
 
 // 3. Instantiate real WASM binary and execute engineInfo, validateIr, renderSvg, renderSequenceFrame.
@@ -34,7 +34,10 @@ const engine = await loadCodeCardWasm(wasmBytes);
 const info = engine.engineInfo();
 assert.equal(info.ir_version, "0.1");
 assert.equal(info.pure_rust_regex, true);
-assert.ok(info.syntax_count >= 150);
+assert.ok(
+  info.syntax_count >= 30,
+  `WASM curated syntax set must expose >= 30 grammars, got ${info.syntax_count}`,
+);
 assert.equal(info.themes.length, 20, "WASM engineInfo must expose all 20 built-in themes");
 assert.equal(info.backdrops.length, 10, "WASM engineInfo must expose all 10 built-in backdrops");
 
@@ -178,6 +181,44 @@ const compiledSvg = engine.renderSvg(compiled.ir, 1);
 assert.equal(compiledSvg.ok, true);
 assert.ok(compiledSvg.svg.includes('class="visual-tree"'));
 
+// v0.9 curated WASM syntax coverage: verify all 18 core developer languages highlight with >= 2 distinct colors.
+const langChecks = [
+  ["rust", "pub async fn send(v: u64) -> Result<(), String> { Ok(()) }"],
+  ["ts", "export interface User { id: number; name: string }"],
+  ["tsx", 'export const Badge = ({ label }: { label: string }) => <span className="b">{label}</span>;'],
+  ["js", "const sum = (a, b) => a + b;"],
+  ["python", "def sift_up(heap: list[int], i: int) -> None:\n  return"],
+  ["go", 'func main() { fmt.Println("hi") }'],
+  ["c", "int main(void) { return 0; }"],
+  ["cpp", "std::vector<int> nums{1, 2, 3};"],
+  ["java", "public class Main { public static void main(String[] args) {} }"],
+  ["sql", "SELECT id, name FROM users WHERE active = TRUE;"],
+  ["bash", 'for f in *.rs; do echo "$f"; done'],
+  ["yaml", 'version: "0.1"\nmeta:\n  title: "Demo"'],
+  ["json", '{"ok": true, "count": 42}'],
+  ["toml", '[package]\nname = "codecard"\nversion = "0.9.0"'],
+  ["html", '<div class="card"><span>Hi</span></div>'],
+  ["css", ".card { display: flex; color: #7aa2f7; }"],
+  ["diff", "--- a/main.rs\n+++ b/main.rs\n@@ -1 +1 @@\n-let x = 1;\n+let x = 2;"],
+  ["markdown", "# Heading\n\n```rust\nfn main() {}\n```"],
+];
+for (const [lang, code] of langChecks) {
+  const ir = JSON.stringify({
+    version: "0.1",
+    meta: { slug: `lang-${lang}`, title: `Lang ${lang}` },
+    card: { kind: "single", language: lang, code },
+  });
+  const val = engine.validateIr(ir);
+  assert.equal(val.error_count, 0, `language '${lang}' must validate with 0 errors: ${JSON.stringify(val.diagnostics)}`);
+  const out = engine.renderSvg(ir, 0);
+  assert.equal(out.ok, true, `language '${lang}' must render SVG`);
+  const fills = new Set([...out.svg.matchAll(/<tspan[^>]*fill="(#[0-9a-fA-F]{6})"/g)].map((m) => m[1]));
+  assert.ok(
+    fills.size >= 2,
+    `language '${lang}' must produce multi-color syntax highlighting (>= 2 fills), got ${fills.size}`,
+  );
+}
+
 console.log(
-  `wasm_smoke_test.mjs: PASS (${mib.toFixed(2)} MiB, ${info.themes.length} themes, ${info.backdrops.length} backdrops, ${info.syntax_count} syntaxes, 0 'unsafe-eval', SVG + Animated SVG + Visual Tree/Graph + Trace Compiler + Offline HTML Player verified)`,
+  `wasm_smoke_test.mjs: PASS (${mib.toFixed(2)} MiB, ${info.themes.length} themes, ${info.backdrops.length} backdrops, ${info.syntax_count} syntaxes, 18 core langs highlighted, 0 'unsafe-eval', SVG + Animated SVG + Visual Tree/Graph + Trace Compiler + Offline HTML Player verified)`,
 );

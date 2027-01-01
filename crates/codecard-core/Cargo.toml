@@ -11,9 +11,19 @@ authors.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["bundled-fonts", "export-raster", "export-pdf", "export-pptx", "schema"]
-bundled-fonts = []
-export-raster = ["dep:resvg", "dep:crc32fast", "dep:flate2"]
+default = [
+  "bundled-fonts",
+  "text-shaping",
+  "extended-syntaxes",
+  "export-raster",
+  "export-pdf",
+  "export-pptx",
+  "schema",
+]
+bundled-fonts = ["text-shaping"]
+text-shaping = ["dep:cosmic-text"]
+extended-syntaxes = ["dep:two-face"]
+export-raster = ["text-shaping", "dep:resvg", "dep:crc32fast", "dep:flate2"]
 export-pdf = ["export-raster", "dep:svg2pdf", "dep:lopdf"]
 export-pptx = ["export-raster", "dep:crc32fast", "dep:flate2", "dep:roxmltree"]
 schema = ["dep:schemars"]
@@ -21,7 +31,7 @@ animate = ["export-raster", "dep:rayon"]
 wasm = []
 
 [dependencies]
-cosmic-text.workspace = true
+cosmic-text = { workspace = true, optional = true }
 crc32fast = { workspace = true, optional = true }
 flate2 = { workspace = true, optional = true }
 lopdf = { workspace = true, optional = true }
@@ -35,7 +45,14 @@ serde_json.workspace = true
 svg2pdf = { workspace = true, optional = true }
 syntect.workspace = true
 thiserror.workspace = true
-two-face.workspace = true
+two-face = { workspace = true, optional = true }
+
+[dev-dependencies]
+syntect = { version = "5.3", default-features = false, features = ["parsing", "dump-load", "dump-create", "regex-fancy"] }
+
+[[example]]
+name = "gen_wasm_syntaxes"
+required-features = ["extended-syntaxes"]
 
 [lints]
 workspace = true

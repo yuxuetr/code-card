@@ -2,14 +2,15 @@
 //! (`BrowserClean` / `UsvgExact`) SVG text run generation, and `.notdef` / emoji
 //! glyph auditing powered by `cosmic-text`.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "text-shaping"))]
 use std::collections::{BTreeMap, BTreeSet};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "text-shaping"))]
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 #[cfg(feature = "export-raster")]
 use std::sync::Mutex;
 
+#[cfg(feature = "text-shaping")]
 use cosmic_text::{
   Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, Weight, Wrap, fontdb,
 };
@@ -95,6 +96,7 @@ pub struct CustomFontAsset {
 #[derive(Debug, Clone, Default)]
 pub struct FontBundle {
   faces: Vec<Arc<Vec<u8>>>,
+  #[cfg(feature = "text-shaping")]
   bundled_count: usize,
 }
 
@@ -104,6 +106,7 @@ impl FontBundle {
   pub fn empty() -> Self {
     Self {
       faces: Vec::new(),
+      #[cfg(feature = "text-shaping")]
       bundled_count: 0,
     }
   }
@@ -210,7 +213,7 @@ impl FontBundle {
 
   /// Loads a single `.ttf`, `.otf`, `.ttc`, or `.otc` font file and returns the sorted unique
   /// font family names discovered inside that file.
-  #[cfg(not(target_arch = "wasm32"))]
+  #[cfg(all(not(target_arch = "wasm32"), feature = "text-shaping"))]
   pub fn load_file(&mut self, path: &Path) -> std::io::Result<Vec<String>> {
     let bytes = std::fs::read(path)?;
     let families = inspect_font_families(&bytes);
@@ -226,7 +229,7 @@ impl FontBundle {
 
   /// Loads all `.ttf`, `.otf`, `.ttc`, and `.otc` files directly inside `dir`
   /// (sorted deterministically).
-  #[cfg(not(target_arch = "wasm32"))]
+  #[cfg(all(not(target_arch = "wasm32"), feature = "text-shaping"))]
   pub fn load_dir(&mut self, dir: &Path) -> std::io::Result<usize> {
     let mut paths: Vec<_> = std::fs::read_dir(dir)?
       .filter_map(Result::ok)
@@ -247,6 +250,7 @@ impl FontBundle {
   /// Returns metadata + shared raw bytes for all non-bundled `.ttf` / `.otf` faces in this bundle,
   /// enabling Desktop Studio / WebView previews to emit matching `@font-face` rules.
   #[must_use]
+  #[cfg(feature = "text-shaping")]
   pub fn custom_face_assets(&self) -> Vec<CustomFontAsset> {
     let mut assets = Vec::new();
     let mut seen: std::collections::BTreeSet<(String, u16, &'static str)> =
@@ -288,6 +292,12 @@ impl FontBundle {
     assets
   }
 
+  #[cfg(not(feature = "text-shaping"))]
+  #[must_use]
+  pub fn custom_face_assets(&self) -> Vec<CustomFontAsset> {
+    Vec::new()
+  }
+
   /// Returns the shared font byte buffers (zero-copy feed into `cosmic-text` and `usvg`).
   #[must_use]
   pub fn faces(&self) -> &[Arc<Vec<u8>>] {
@@ -296,6 +306,7 @@ impl FontBundle {
 
   /// Builds a deterministic `fontdb::Database` containing ONLY fonts from this bundle
   /// (never scanning host system fonts).
+  #[cfg(feature = "text-shaping")]
   #[must_use]
   pub fn to_fontdb(&self) -> fontdb::Database {
     let mut db = fontdb::Database::new();
@@ -341,13 +352,15 @@ pub struct ShapedLine {
   pub missing_glyphs: Vec<MissingGlyphHit>,
 }
 
-/// Deterministic shaping engine wrapping a sandboxed `cosmic-text` [`FontSystem`].
+/// Deterministic shaping engine wrapping a sandboxed `cosmic-text` [`FontSystem`]
+/// (or pure-Rust monospace/CJK fallback metrics when `text-shaping` is disabled).
 pub struct TextEngine {
+  #[cfg(feature = "text-shaping")]
   font_system: FontSystem,
   bundle: FontBundle,
   code_font_policy: CodeFontPolicy,
   allow_system_fonts: bool,
-  #[cfg(not(target_arch = "wasm32"))]
+  #[cfg(all(not(target_arch = "wasm32"), feature = "text-shaping"))]
   missing_system_families: BTreeSet<String>,
   #[cfg(feature = "export-raster")]
   usvg_fontdb: Mutex<Option<Arc<resvg::usvg::fontdb::Database>>>,
@@ -357,14 +370,18 @@ impl TextEngine {
   /// Builds a deterministic [`TextEngine`] strictly from `bundle` (no OS font probing).
   #[must_use]
   pub fn new(bundle: FontBundle) -> Self {
-    let db = bundle.to_fontdb();
-    let font_system = FontSystem::new_with_locale_and_db("en-US".to_string(), db);
+    #[cfg(feature = "text-shaping")]
+    let font_system = {
+      let db = bundle.to_fontdb();
+      FontSystem::new_with_locale_and_db("en-US".to_string(), db)
+    };
     Self {
+      #[cfg(feature = "text-shaping")]
       font_system,
       bundle,
       code_font_policy: CodeFontPolicy::DocumentOrBundled,
       allow_system_fonts: false,
-      #[cfg(not(target_arch = "wasm32"))]
+      #[cfg(all(not(target_arch = "wasm32"), feature = "text-shaping"))]
       missing_system_families: BTreeSet::new(),
       #[cfg(feature = "export-raster")]
       usvg_fontdb: Mutex::new(None),
@@ -388,7 +405,7 @@ impl TextEngine {
   /// Updates whether on-demand local system font lookup is permitted.
   pub fn set_system_font_lookup(&mut self, enabled: bool) {
     self.allow_system_fonts = enabled;
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "text-shaping"))]
     self.missing_system_families.clear();
   }
 
@@ -419,27 +436,37 @@ impl TextEngine {
   /// Returns `true` when zero font faces are loaded (e.g. minimal fontless WASM builds).
   #[must_use]
   pub fn is_empty_fontdb(&self) -> bool {
-    self.font_system.db().is_empty()
+    #[cfg(feature = "text-shaping")]
+    {
+      self.font_system.db().is_empty()
+    }
+    #[cfg(not(feature = "text-shaping"))]
+    {
+      true
+    }
   }
 
   /// Loads raw `.ttf`/`.otf`/`.ttc` bytes into both `cosmic-text` and cached `usvg::fontdb`.
   pub fn push_font_bytes(&mut self, bytes: Vec<u8>) {
     let arc = Arc::new(bytes);
-    let cloned = Arc::clone(&arc);
-    let shared: Arc<dyn AsRef<[u8]> + Send + Sync> = cloned;
+    #[cfg(feature = "text-shaping")]
+    {
+      let cloned = Arc::clone(&arc);
+      let shared: Arc<dyn AsRef<[u8]> + Send + Sync> = cloned;
+      self
+        .font_system
+        .db_mut()
+        .load_font_source(fontdb::Source::Binary(shared));
+    }
     self.bundle.faces.push(arc);
-    self
-      .font_system
-      .db_mut()
-      .load_font_source(fontdb::Source::Binary(shared));
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "text-shaping"))]
     self.missing_system_families.clear();
     self.invalidate_usvg_fontdb();
   }
 
   /// Loads a single `.ttf`/`.otf`/`.ttc`/`.otc` font file directly into this engine and
   /// returns the sorted unique font family names found inside it.
-  #[cfg(not(target_arch = "wasm32"))]
+  #[cfg(all(not(target_arch = "wasm32"), feature = "text-shaping"))]
   pub fn load_font_file(&mut self, path: &Path) -> std::io::Result<Vec<String>> {
     let bytes = std::fs::read(path)?;
     let families = inspect_font_families(&bytes);
@@ -454,7 +481,7 @@ impl TextEngine {
   }
 
   /// Loads all `.ttf`/`.otf`/`.ttc`/`.otc` files directly inside `dir` into this engine.
-  #[cfg(not(target_arch = "wasm32"))]
+  #[cfg(all(not(target_arch = "wasm32"), feature = "text-shaping"))]
   pub fn load_font_dir(&mut self, dir: &Path) -> std::io::Result<usize> {
     let mut paths: Vec<_> = std::fs::read_dir(dir)?
       .filter_map(Result::ok)
@@ -524,17 +551,25 @@ impl TextEngine {
   /// (case-insensitive), or `None` if not currently loaded.
   #[must_use]
   pub fn canonical_family_name(&self, family_name: &str) -> Option<String> {
-    let trimmed = family_name.trim();
-    if trimmed.is_empty() {
-      return None;
+    #[cfg(feature = "text-shaping")]
+    {
+      let trimmed = family_name.trim();
+      if trimmed.is_empty() {
+        return None;
+      }
+      self.font_system.db().faces().find_map(|face| {
+        face
+          .families
+          .iter()
+          .find(|(name, _)| name.eq_ignore_ascii_case(trimmed))
+          .map(|(name, _)| name.clone())
+      })
     }
-    self.font_system.db().faces().find_map(|face| {
-      face
-        .families
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case(trimmed))
-        .map(|(name, _)| name.clone())
-    })
+    #[cfg(not(feature = "text-shaping"))]
+    {
+      let _ = family_name;
+      None
+    }
   }
 
   /// Returns `true` if `family_name` is present in the loaded font database.
@@ -553,7 +588,7 @@ impl TextEngine {
     if self.has_family(trimmed) {
       return true;
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "text-shaping"))]
     {
       if !self.allow_system_fonts {
         return false;
@@ -585,29 +620,36 @@ impl TextEngine {
   /// Lists unique font families currently loaded in this engine (bundled + custom).
   #[must_use]
   pub fn loaded_families(&self) -> Vec<DiscoveredFont> {
-    let mut by_key: std::collections::BTreeMap<String, DiscoveredFont> =
-      std::collections::BTreeMap::new();
-    for face in self.font_system.db().faces() {
-      let Some((family, _)) = face.families.first() else {
-        continue;
-      };
-      let key = family.to_ascii_lowercase();
-      let is_bundled = family.eq_ignore_ascii_case(DEFAULT_CODE_FONT_FAMILY)
-        || family.eq_ignore_ascii_case(DEFAULT_UI_FONT_FAMILY)
-        || family.eq_ignore_ascii_case(DEFAULT_CJK_FONT_FAMILY);
-      by_key
-        .entry(key)
-        .and_modify(|item| {
-          item.monospaced |= face.monospaced;
-        })
-        .or_insert_with(|| DiscoveredFont {
-          family: family.clone(),
-          monospaced: face.monospaced,
-          bundled: is_bundled,
-          path: None,
-        });
+    #[cfg(feature = "text-shaping")]
+    {
+      let mut by_key: std::collections::BTreeMap<String, DiscoveredFont> =
+        std::collections::BTreeMap::new();
+      for face in self.font_system.db().faces() {
+        let Some((family, _)) = face.families.first() else {
+          continue;
+        };
+        let key = family.to_ascii_lowercase();
+        let is_bundled = family.eq_ignore_ascii_case(DEFAULT_CODE_FONT_FAMILY)
+          || family.eq_ignore_ascii_case(DEFAULT_UI_FONT_FAMILY)
+          || family.eq_ignore_ascii_case(DEFAULT_CJK_FONT_FAMILY);
+        by_key
+          .entry(key)
+          .and_modify(|item| {
+            item.monospaced |= face.monospaced;
+          })
+          .or_insert_with(|| DiscoveredFont {
+            family: family.clone(),
+            monospaced: face.monospaced,
+            bundled: is_bundled,
+            path: None,
+          });
+      }
+      by_key.into_values().collect()
     }
-    by_key.into_values().collect()
+    #[cfg(not(feature = "text-shaping"))]
+    {
+      Vec::new()
+    }
   }
 
   /// Returns the effective primary font family name for `role` and optional document override.
@@ -620,7 +662,7 @@ impl TextEngine {
             return canonical;
           }
           // On fontless WASM builds, still honor the requested family name in BrowserClean CSS.
-          if self.font_system.db().is_empty() {
+          if self.is_empty_fontdb() {
             return requested.to_string();
           }
         }
@@ -740,10 +782,16 @@ impl TextEngine {
       self.ensure_family_loaded(&requested);
     }
 
+    #[cfg(feature = "text-shaping")]
     let primary_family = self.primary_family(role, custom_code_family);
     let css_stack = self.css_font_stack(role, custom_code_family);
-    let line_height = (font_size * 1.4).max(font_size + 2.0);
-    let metrics = Metrics::new(font_size, line_height);
+    #[cfg(feature = "text-shaping")]
+    let metrics = {
+      let line_height = (font_size * 1.4).max(font_size + 2.0);
+      Metrics::new(font_size, line_height)
+    };
+    #[cfg(not(feature = "text-shaping"))]
+    let _ = (ligatures, mode);
 
     // Pre-scan for color emoji / variation selectors (U+FE0F / U+FE0E) and strip
     // variation selectors before feeding `usvg` (prevents `usvg 0.45.1` doubled glyphs & panic).
@@ -775,9 +823,9 @@ impl TextEngine {
     }
 
     // Minimal WASM / zero-font fallback: when no font binaries have been loaded into
-    // `fontdb`, estimate deterministic monospace/UI advances so `BrowserClean` SVGs render
-    // cleanly using browser CSS font stacks until optional `.ttf`/`.otf` fonts are registered.
-    if self.font_system.db().is_empty() {
+    // `fontdb` (or `text-shaping` is disabled), estimate deterministic monospace/UI advances
+    // so `BrowserClean` SVGs render cleanly using browser CSS font stacks.
+    if self.is_empty_fontdb() {
       let mut runs = Vec::with_capacity(sanitized.len());
       let mut cursor_x = 0.0f32;
       for (clean, orig_span) in &sanitized {
@@ -803,133 +851,139 @@ impl TextEngine {
       };
     }
 
-    let mut buffer = Buffer::new(&mut self.font_system, metrics);
-    buffer.set_wrap(Wrap::None);
-    buffer.set_size(None, None);
+    #[cfg(not(feature = "text-shaping"))]
+    unreachable!("is_empty_fontdb() always returns true when text-shaping is disabled");
 
-    let default_attrs = Attrs::new().family(Family::Name(&primary_family));
-    let rich: Vec<(&str, Attrs<'_>)> = sanitized
-      .iter()
-      .enumerate()
-      .map(|(idx, (text, span))| {
-        let mut attrs = Attrs::new()
-          .family(Family::Name(&primary_family))
-          .metadata(idx);
-        if span.style.bold {
-          attrs = attrs.weight(Weight::BOLD);
-        }
-        if span.style.italic {
-          attrs = attrs.style(Style::Italic);
-        }
-        (text.as_str(), attrs)
-      })
-      .collect();
+    #[cfg(feature = "text-shaping")]
+    {
+      let mut buffer = Buffer::new(&mut self.font_system, metrics);
+      buffer.set_wrap(Wrap::None);
+      buffer.set_size(None, None);
 
-    buffer.set_rich_text(rich, &default_attrs, Shaping::Advanced, None);
-    buffer.shape_until_scroll(&mut self.font_system, false);
+      let default_attrs = Attrs::new().family(Family::Name(&primary_family));
+      let rich: Vec<(&str, Attrs<'_>)> = sanitized
+        .iter()
+        .enumerate()
+        .map(|(idx, (text, span))| {
+          let mut attrs = Attrs::new()
+            .family(Family::Name(&primary_family))
+            .metadata(idx);
+          if span.style.bold {
+            attrs = attrs.weight(Weight::BOLD);
+          }
+          if span.style.italic {
+            attrs = attrs.style(Style::Italic);
+          }
+          (text.as_str(), attrs)
+        })
+        .collect();
 
-    // Reconstruct the full concatenated plain line to slice glyph cluster text accurately.
-    let mut full_line = String::new();
-    let mut span_offsets: Vec<(usize, usize)> = Vec::with_capacity(sanitized.len());
-    for (text, _) in &sanitized {
-      let start = full_line.len();
-      full_line.push_str(text);
-      span_offsets.push((start, full_line.len()));
-    }
+      buffer.set_rich_text(rich, &default_attrs, Shaping::Advanced, None);
+      buffer.shape_until_scroll(&mut self.font_system, false);
 
-    let mut runs: Vec<ShapedRun> = Vec::new();
-    let mut max_x = 0.0f32;
+      // Reconstruct the full concatenated plain line to slice glyph cluster text accurately.
+      let mut full_line = String::new();
+      let mut span_offsets: Vec<(usize, usize)> = Vec::with_capacity(sanitized.len());
+      for (text, _) in &sanitized {
+        let start = full_line.len();
+        full_line.push_str(text);
+        span_offsets.push((start, full_line.len()));
+      }
 
-    for layout_run in buffer.layout_runs() {
-      max_x = max_x.max(layout_run.line_w);
-      let line_text = layout_run.text;
+      let mut runs: Vec<ShapedRun> = Vec::new();
+      let mut max_x = 0.0f32;
 
-      for glyph in layout_run.glyphs {
-        let span_idx = glyph.metadata.min(sanitized.len().saturating_sub(1));
-        let (_, orig_span) = sanitized[span_idx];
-        let g_start = clamp_char_boundary(line_text, glyph.start);
-        let g_end = clamp_char_boundary(line_text, glyph.end);
-        let cluster = if g_start < g_end {
-          &line_text[g_start..g_end]
-        } else {
-          ""
-        };
+      for layout_run in buffer.layout_runs() {
+        max_x = max_x.max(layout_run.line_w);
+        let line_text = layout_run.text;
 
-        if glyph.glyph_id == 0 {
-          for ch in cluster.chars() {
-            if !ch.is_whitespace() {
-              record_missing(&mut missing_glyphs, ch, is_likely_color_emoji(ch));
+        for glyph in layout_run.glyphs {
+          let span_idx = glyph.metadata.min(sanitized.len().saturating_sub(1));
+          let (_, orig_span) = sanitized[span_idx];
+          let g_start = clamp_char_boundary(line_text, glyph.start);
+          let g_end = clamp_char_boundary(line_text, glyph.end);
+          let cluster = if g_start < g_end {
+            &line_text[g_start..g_end]
+          } else {
+            ""
+          };
+
+          if glyph.glyph_id == 0 {
+            for ch in cluster.chars() {
+              if !ch.is_whitespace() {
+                record_missing(&mut missing_glyphs, ch, is_likely_color_emoji(ch));
+              }
             }
           }
-        }
 
-        if cluster.is_empty() {
-          continue;
-        }
+          if cluster.is_empty() {
+            continue;
+          }
 
-        let resolved_family = match mode {
-          TextRenderMode::BrowserClean => css_stack.clone(),
-          TextRenderMode::UsvgExact => self
-            .font_system
-            .db()
-            .face(glyph.font_id)
-            .and_then(|face| face.families.first().map(|(name, _)| name.clone()))
-            .unwrap_or_else(|| primary_family.clone()),
-        };
+          let resolved_family = match mode {
+            TextRenderMode::BrowserClean => css_stack.clone(),
+            TextRenderMode::UsvgExact => self
+              .font_system
+              .db()
+              .face(glyph.font_id)
+              .and_then(|face| face.families.first().map(|(name, _)| name.clone()))
+              .unwrap_or_else(|| primary_family.clone()),
+          };
 
-        let (span_base, _) = span_offsets[span_idx];
-        let rel_start = g_start.saturating_sub(span_base);
-        let rel_end = g_end.saturating_sub(span_base);
-        let abs_start = orig_span.byte_start + rel_start;
-        let abs_end = orig_span.byte_start + rel_end;
+          let (span_base, _) = span_offsets[span_idx];
+          let rel_start = g_start.saturating_sub(span_base);
+          let rel_end = g_end.saturating_sub(span_base);
+          let abs_start = orig_span.byte_start + rel_start;
+          let abs_end = orig_span.byte_start + rel_end;
 
-        // When `ligatures == false` in `UsvgExact` mode, split operator chars into
-        // separate positioned `<tspan x>` runs so `usvg` never forms OpenType ligatures.
-        let force_split = mode == TextRenderMode::UsvgExact
-          && !ligatures
-          && cluster.chars().any(is_ligature_operator_char);
-
-        let can_merge = if force_split {
-          false
-        } else if let Some(prev) = runs.last() {
-          let prev_had_lig_op = mode == TextRenderMode::UsvgExact
+          // When `ligatures == false` in `UsvgExact` mode, split operator chars into
+          // separate positioned `<tspan x>` runs so `usvg` never forms OpenType ligatures.
+          let force_split = mode == TextRenderMode::UsvgExact
             && !ligatures
-            && prev.text.chars().any(is_ligature_operator_char);
-          !prev_had_lig_op
-            && prev.font_family == resolved_family
-            && prev.color == orig_span.color
-            && prev.bg == orig_span.bg
-            && prev.style == orig_span.style
-            && (prev.x + prev.width - glyph.x).abs() < 0.75
-        } else {
-          false
-        };
+            && cluster.chars().any(is_ligature_operator_char);
 
-        if can_merge && let Some(prev) = runs.last_mut() {
-          prev.text.push_str(cluster);
-          prev.width = (glyph.x + glyph.w) - prev.x;
-          prev.byte_end = prev.byte_end.max(abs_end);
-        } else {
-          runs.push(ShapedRun {
-            text: cluster.to_string(),
-            x: glyph.x,
-            width: glyph.w,
-            font_family: resolved_family,
-            font_size,
-            color: orig_span.color,
-            bg: orig_span.bg,
-            style: orig_span.style,
-            byte_start: abs_start,
-            byte_end: abs_end,
-          });
+          let can_merge = if force_split {
+            false
+          } else if let Some(prev) = runs.last() {
+            let prev_had_lig_op = mode == TextRenderMode::UsvgExact
+              && !ligatures
+              && prev.text.chars().any(is_ligature_operator_char);
+            !prev_had_lig_op
+              && prev.font_family == resolved_family
+              && prev.color == orig_span.color
+              && prev.bg == orig_span.bg
+              && prev.style == orig_span.style
+              && (prev.x + prev.width - glyph.x).abs() < 0.75
+          } else {
+            false
+          };
+
+          if can_merge && let Some(prev) = runs.last_mut() {
+            prev.text.push_str(cluster);
+            prev.width = (glyph.x + glyph.w) - prev.x;
+            prev.byte_end = prev.byte_end.max(abs_end);
+          } else {
+            runs.push(ShapedRun {
+              text: cluster.to_string(),
+              x: glyph.x,
+              width: glyph.w,
+              font_family: resolved_family,
+              font_size,
+              color: orig_span.color,
+              bg: orig_span.bg,
+              style: orig_span.style,
+              byte_start: abs_start,
+              byte_end: abs_end,
+            });
+          }
         }
       }
-    }
 
-    ShapedLine {
-      runs,
-      width: max_x,
-      missing_glyphs,
+      ShapedLine {
+        runs,
+        width: max_x,
+        missing_glyphs,
+      }
     }
   }
 
@@ -1086,6 +1140,7 @@ fn is_likely_color_emoji(ch: char) -> bool {
   )
 }
 
+#[cfg(feature = "text-shaping")]
 fn is_ligature_operator_char(ch: char) -> bool {
   matches!(
     ch,
@@ -1137,6 +1192,7 @@ fn is_cjk_or_wide_char(ch: char) -> bool {
   )
 }
 
+#[cfg(feature = "text-shaping")]
 fn detect_single_face_web_format(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
   if bytes.len() < 4 {
     return None;
@@ -1148,7 +1204,7 @@ fn detect_single_face_web_format(bytes: &[u8]) -> Option<(&'static str, &'static
   }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "text-shaping"))]
 fn is_supported_font_path(path: &Path) -> bool {
   path
     .extension()
@@ -1161,7 +1217,7 @@ fn is_supported_font_path(path: &Path) -> bool {
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "text-shaping"))]
 fn inspect_font_families(bytes: &[u8]) -> Vec<String> {
   let mut probe = fontdb::Database::new();
   let shared: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(bytes.to_vec());
@@ -1178,7 +1234,7 @@ fn inspect_font_families(bytes: &[u8]) -> Vec<String> {
 }
 
 /// Standard OS font directories searched in user-first precedence order (zero C deps).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "text-shaping"))]
 #[must_use]
 pub fn system_font_directories() -> Vec<PathBuf> {
   let mut dirs = Vec::new();
@@ -1217,7 +1273,7 @@ pub fn system_font_directories() -> Vec<PathBuf> {
   dirs.into_iter().filter(|d| d.is_dir()).collect()
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "text-shaping"))]
 fn load_system_font_index() -> fontdb::Database {
   let mut db = fontdb::Database::new();
   for dir in system_font_directories() {
@@ -1226,7 +1282,7 @@ fn load_system_font_index() -> fontdb::Database {
   db
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "text-shaping"))]
 fn find_system_font_files_for_family(family_name: &str) -> Vec<PathBuf> {
   let db = load_system_font_index();
   let mut paths = Vec::new();
@@ -1254,7 +1310,7 @@ fn find_system_font_files_for_family(family_name: &str) -> Vec<PathBuf> {
 
 /// Discovers installed local monospace font families (e.g. `Monaco`, `Monaco Nerd Font`,
 /// `Menlo`, `Fira Code`) across standard OS font directories without loading glyphs into RAM.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "text-shaping"))]
 #[must_use]
 pub fn discover_system_monospace_fonts() -> Vec<DiscoveredFont> {
   let db = load_system_font_index();
@@ -1287,7 +1343,7 @@ pub fn discover_system_monospace_fonts() -> Vec<DiscoveredFont> {
 
 /// Fallback monospace family classification for fonts whose `post.isFixedPitch` header bit
 /// is unset (notably Apple's `/System/Library/Fonts/Monaco.ttf` and patched Nerd Fonts).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "text-shaping"))]
 fn is_known_monospace_family(family: &str) -> bool {
   let lower = family.to_ascii_lowercase();
   const PATTERNS: &[&str] = &[

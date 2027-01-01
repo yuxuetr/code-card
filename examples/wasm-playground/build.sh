@@ -31,9 +31,9 @@ BYTES=$(wc -c < "$WASM_OUT" | tr -d ' ')
 MIB=$(awk "BEGIN { printf \"%.2f\", $BYTES / (1024 * 1024) }")
 echo "==> Built $WASM_OUT: $BYTES bytes ($MIB MiB)"
 
-MAX_BYTES=$((4 * 1024 * 1024))
+MAX_BYTES=$((3 * 1024 * 1024))
 if [ "$BYTES" -ge "$MAX_BYTES" ]; then
-  echo "ERROR: WASM binary exceeded 4 MiB budget ($MIB MiB)" >&2
+  echo "ERROR: WASM binary exceeded 3 MiB budget ($MIB MiB)" >&2
   exit 1
 fi
-echo "==> PASS: WASM binary is under 4 MiB ($MIB MiB) and strictly zero 'unsafe-eval'."
+echo "==> PASS: WASM binary is under 3 MiB ($MIB MiB) and strictly zero 'unsafe-eval'."

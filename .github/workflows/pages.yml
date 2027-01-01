@@ -19,7 +19,7 @@ env:
 
 jobs:
   build:
-    name: Build <4 MiB WASM Playground & Interactive Showcase
+    name: Build <3 MiB WASM Playground & Interactive Showcase
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -41,7 +41,7 @@ jobs:
       - name: Install binaryen (wasm-opt)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends binaryen
 
-      - name: Build and verify <4 MiB WASM Playground
+      - name: Build and verify <3 MiB WASM Playground
         run: |
           ./examples/wasm-playground/build.sh
           node examples/wasm-playground/wasm_smoke_test.mjs

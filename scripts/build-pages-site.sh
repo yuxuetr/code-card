@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Assembles the complete zero-CDN, CSP-safe static GitHub Pages bundle:
-#   <out_dir>/index.html              -> Interactive WASM Playground (< 4.0 MiB)
+#   <out_dir>/index.html              -> Interactive WASM Playground (< 3.0 MiB)
 #   <out_dir>/pkg/codecard_core.wasm  -> Pure-Rust WASM binary
 #   <out_dir>/showcase/index.html     -> Interactive Algorithm Courseware Gallery
 #   <out_dir>/showcase/*.html         -> 6 standalone offline interactive HTML players
@@ -26,7 +26,7 @@ fi
 
 WASM_FILE="$ROOT_DIR/examples/wasm-playground/pkg/codecard_core.wasm"
 if [ ! -f "$WASM_FILE" ]; then
-  echo "==> Building < 4 MiB WASM Playground binary..."
+  echo "==> Building < 3 MiB WASM Playground binary..."
   bash "$ROOT_DIR/examples/wasm-playground/build.sh"
 fi
 

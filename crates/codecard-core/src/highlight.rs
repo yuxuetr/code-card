@@ -70,6 +70,9 @@ pub fn resolve_language_syntax(
     "tf" | "terraform" | "hcl" => "tf",
     _ => key.as_str(),
   };
+  if canonical == "jsx" {
+    return crate::resolve_syntax("jsx").or_else(|| crate::resolve_syntax("tsx"));
+  }
   crate::resolve_syntax(canonical)
 }
 

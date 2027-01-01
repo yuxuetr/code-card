@@ -1,7 +1,7 @@
 //! Zero-dependency, zero-`wasm-bindgen` standard WebAssembly C-ABI bridge for `codecard-core`.
 //!
 //! Compiled with `--no-default-features --features wasm --profile wasm-release --target wasm32-unknown-unknown`
-//! (`< 4 MiB` optimized `.wasm`), strictly CSP-safe (zero `'unsafe-eval'`), and immune to
+//! (`< 3 MiB` optimized `.wasm`), strictly CSP-safe (zero `'unsafe-eval'`), and immune to
 //! `wasm-bindgen-cli` schema-version drift.
 //!
 //! Calling convention (all functions return UTF-8 JSON packed as `(ptr << 32) | len`):

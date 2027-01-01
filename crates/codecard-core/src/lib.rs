@@ -91,10 +91,20 @@ pub fn parse_raw_value(source: &str) -> Result<serde_json::Value, ParseError> {
   }
 }
 
-/// Returns the cached pure-Rust `two-face` (`syntect-fancy`) extended syntax set.
+/// Returns the cached pure-Rust `SyntaxSet` (`two-face` 199-language extended set when
+/// `extended-syntaxes` is enabled, or the curated 38-language WASM core pack otherwise).
 #[must_use]
 pub fn syntax_set() -> &'static SyntaxSet {
-  SYNTAX_SET.get_or_init(two_face::syntax::extra_newlines)
+  SYNTAX_SET.get_or_init(|| {
+    #[cfg(feature = "extended-syntaxes")]
+    {
+      two_face::syntax::extra_newlines()
+    }
+    #[cfg(not(feature = "extended-syntaxes"))]
+    {
+      syntect::dumps::from_binary(include_bytes!("../assets/syntaxes-wasm.packdump"))
+    }
+  })
 }
 
 /// Returns the number of bundled syntax definitions available in the pure-Rust engine.
@@ -163,8 +173,14 @@ mod tests {
 
   #[test]
   fn pure_rust_syntax_set_covers_all_core_languages() {
+    #[cfg(feature = "extended-syntaxes")]
     assert!(supported_syntax_count() >= 150);
-    for lang in ["rust", "ts", "tsx", "python", "go", "sql", "bash", "diff"] {
+    #[cfg(not(feature = "extended-syntaxes"))]
+    assert!(supported_syntax_count() >= 30);
+    for lang in [
+      "rust", "ts", "tsx", "js", "python", "go", "c", "cpp", "java", "sql", "bash", "yaml", "json",
+      "toml", "html", "css", "diff", "markdown",
+    ] {
       let resolved = resolve_syntax(lang);
       assert!(resolved.is_some(), "expected syntax for '{lang}'");
     }
