@@ -4,23 +4,27 @@ license: MIT
 description: >-
   Generate pixel-exact, publication-grade technical code cards (`single`,
   `split`, `diff`) and transparent AI video code animations (`sequence` with
-  Magic Move, focus-zoom camera, gliding spotlight, typewriter, and SRT/TTS
-  sync) from a single declarative IR (`.codecard.yaml` / `.codecard.json`)
-  using the Pure-Rust `codecard` CLI or stdio MCP server. Eliminates code
-  hallucination, broken indentation, missing CJK/monospace fonts, and clipping
-  across SVG, high-DPI transparent PNG, zero-raster vector PDF, standalone
-  16:9 PPTX decks, in-place `.pptx` template placeholder injection
-  (`{{code:<slug>}}` / `descr="codecard:<slug>"`), transparent PNG sequences,
+  Magic Move, focus-zoom camera, gliding spotlight, typewriter, Live Value
+  Lenses, IDE multi-file tabs, 3:4 social carousels, procedural SFX, burned
+  subtitles, and SRT/TTS sync) from a single declarative IR (`.codecard.yaml` /
+  `.codecard.json`) using the Pure-Rust `codecard` CLI or stdio MCP server.
+  Eliminates code hallucination, broken indentation, missing CJK/monospace
+  fonts, and clipping across SVG, high-DPI transparent PNG, zero-raster vector
+  PDF, standalone 16:9 PPTX decks, in-place `.pptx` dual-engine template
+  injection (`{{code:<slug>}}` + SpecDraw `{{diagram:<slug>}}` + `{{asset:<slug>}}`),
+  zero-`ffmpeg` animated SVG & transparent APNG, transparent PNG sequences,
   and Alpha-channel videos (ProRes 4444 `.mov`, WebM VP9 Alpha `.webm`, `.mp4`,
-  plus `codecard video composite`). Use whenever the user asks to create code
-  slides for a PPT/Keynote deck, code figures for a PDF or paper, Before/After
-  code comparisons, syntax-highlighted Diff cards, or transparent animated code
-  overlays for technical videos.
+  plus `codecard video composite` with SpecDraw split-screen / PiP layouts &
+  audio mixing). Use whenever the user asks to create code slides for a
+  PPT/Keynote deck, code figures for a PDF or paper, Before/After code or
+  Prompt comparisons, syntax-highlighted Diff or incident-log cards, 3:4 social
+  carousels, algorithm variable traces, or transparent animated code overlays
+  for technical videos.
 ---
 
 # `CodeCard` — AI-Native Declarative Code Cards & Transparent Video Animations
 
-Write **semantic code intent only** (`.codecard.yaml` or `.codecard.json`); never ask an image/video model to paint code pixels and never calculate pixel coordinates by hand. Let `codecard` (CLI or stdio MCP Server) perform pure-Rust `syntect`+`two-face` (199 languages + ANSI) highlighting, `cosmic-text` mixed CJK/monospace shaping, adaptive readability layout, 13-gate deterministic self-checking, pure-vector rendering, and parallel Alpha-channel video generation.
+Write **semantic code intent only** (`.codecard.yaml` or `.codecard.json`); never ask an image/video model to paint code pixels and never calculate pixel coordinates by hand. Let `codecard` (CLI or stdio MCP Server) perform pure-Rust `syntect`+`two-face` (199 languages + ANSI) highlighting, `cosmic-text` mixed CJK/monospace shaping, adaptive readability layout, 13-gate deterministic self-checking, pure-vector rendering, zero-`ffmpeg` animated SVG / APNG export, procedural SFX + pure-vector subtitle burning, and parallel Alpha-channel video generation.
 
 ## 0. Environment Check
 
@@ -32,40 +36,51 @@ command -v codecard && codecard info --json
 
 If using MCP, call `codecard_schema` (`include_schema: false`) to confirm server readiness and view supported presets/themes/modes.
 
-## 1. Choose the Right Card Kind, Preset & Theme
+## 1. Choose the Right Card Kind, Creative Template, Preset & Theme
 
-| Goal | `card.kind` | Recommended `canvas.preset` | Recommended `theme.preset` |
+| Goal | `codecard init` Template (`card.kind`) | Recommended `canvas.preset` | Recommended `theme.preset` |
 | :--- | :--- | :--- | :--- |
 | Keynote / PPT code slide | `single` | `ppt-16x9` (or `ppt-half`) | `tokyo-night` / `dracula` / `one-dark-pro` / `nord` |
 | Before vs After / Dual-language | `split` | `ppt-16x9` or `a4-print` | `academic-print` / `vitesse-light` (PDF) / `tokyo-night` (PPT) |
 | Bugfix / Refactor / PR review | `diff` | `ppt-16x9` | `github-dark` / `gruvbox-dark` (`view: "word-inline"`) |
 | Step-by-step slides / video storyboard | `sequence` | `video-16x9` / `video-9x16` / `ppt-16x9` | `catppuccin-mocha` / `night-owl` / `kanagawa` / `rose-pine` |
-| Technical blog / README card | `single` | `auto` | `vitesse-dark` / `github-light` / `catppuccin-latte` / `solarized-light` |
+| Algorithm / Debugger variable trace | `algorithm-trace` (`sequence` + `values`) | `ppt-16x9` / `video-16x9` | `tokyo-night` / `catppuccin-mocha` |
+| Prompt Engineering Before vs After | `prompt-compare` (`split`) | `ppt-16x9` + `backdrop: "ocean"` | `tokyo-night` / `dracula` |
+| Production ANSI log / incident triage | `log-triage` (`single`, `ansi`) | `ppt-16x9` (`chrome: "terminal"`) | `catppuccin-mocha` / `github-dark` |
+| Xiaohongshu / 3:4 social carousel | `social-carousel` (`sequence` + `cover`) | `social-3x4` (`1080×1440`) | `tokyo-night` + `backdrop: "midnight"` |
+| Cross-file full-stack walkthrough | `multi-tab-flow` (`sequence` + `tabs`) | `ppt-16x9` (`chrome: "tabs"`) | `dracula` / `one-dark-pro` |
+| Technical blog / README card | `single` or `svg-anim` | `auto` | `vitesse-dark` / `github-light` / `catppuccin-latte` |
 
-*(20 built-in WCAG-AA themes: 13 dark + 7 light — see `references/ir-quickref.md` or `codecard_schema`.)*
+*(20 built-in WCAG-AA themes: 13 dark + 7 light — see [references/ir-quickref.md](references/ir-quickref.md) or `codecard_schema`.)*
 
 ### Key Authoring Principles
-1. **Prefer semantic anchors over hand-counted line numbers**: Use `{ match: "snippet" }` and `{ range: { start_match: "...", end_match: "..." } }` in `focus`, `diff`, `fold`, and `annotations` so you never miscount lines.
+1. **Prefer semantic anchors over hand-counted line numbers**: Use `{ match: "snippet" }` and `{ range: { start_match: "...", end_match: "..." } }` in `focus`, `diff`, `fold`, `annotations`, and `values` so you never miscount lines.
 2. **Use `focus` deliberately for single/multi-line emphasis**:
    - `mode: "spotlight"` (default): dims surrounding context, highlights focused lines with a 4px accent bar + tinted band (best for PPT/video).
-   - `mode: "band"`: highlights focused lines without dimming context (best for `diff`).
+   - `mode: "band"`: highlights focused lines without dimming context (best for `diff` & `prompt-compare`).
    - `mode: "box"`: crisp rounded vector outline around each focus group (best for `a4-print` light PDF).
    - `mode: "popout"`: lifts key 1–3 lines into an elevated focus card (best for high-impact emphasis).
    - Combine `context_lines: 2` with `focus` to auto-fold long boilerplate into `··· K lines hidden ···`.
-   - Use multiple `focus.items[]` with `badge: "1"` / `"2"` and concise `label` strings for multi-point walkthroughs.
-3. **Avoid unsupported color emojis** (`🚀`, `⚠️`): Use crisp vector-safe Unicode glyphs (`✓`, `✗`, `⚠`, `→`, `①`) to prevent `MISSING_GLYPH`.
-4. **PDF print cleanliness & creator attribution**: Set `canvas.preset: "a4-print"`, `canvas.transparent: false`, `theme.preset: "academic-print"`, `theme.ligatures: false`, and `theme.shadow: "layered"` (guarantees 0 raster XObjects in PDF). Optional `canvas.backdrop` gradients (`sunset`, `ocean`, `aurora`, `midnight`, `peach`, `slate`, `mint`, `lavender`, `hyper`, `ember`, or custom `{ angle, stops }`) and `meta.watermark` (right-aligned footer signature, collision-free with `meta.caption`) also compile to pure vectors with 0 raster XObjects and auto-embed titles for WCAG-AA legibility. For synced narration videos, pass `--srt <file.srt> --write-timeline` (or MCP `codecard_video` `write_timeline: true`) to persist aligned `at`/`duration_ms` timings straight back to the IR.
-5. **Custom code fonts (`Monaco`, `Fira Code`, `Maple Mono CN`, etc.) & default theme memory**: Built-in SIL OFL 1.1 `JetBrains Mono` + `Inter` + `Noto Sans SC` work offline out of the box. Locally installed monospace fonts (e.g. `Monaco`) resolve on demand via `theme.font_family`, `--font Monaco`, or `codecard fonts set Monaco`. Similarly, manage the 20 WCAG-AA built-in themes and 10 gradient backdrops via `codecard themes list|set|unset`, `CODECARD_THEME`, or global `--theme <preset>` (precedence: `--theme` > IR `theme.preset` > `CODECARD_THEME` > `~/.config/codecard/config.yaml` > `tokyo-night`). Missing requested fonts trigger `FONT_NOT_FOUND`.
+3. **v0.6 Expressive Features**:
+   - **Live Value Lenses (`values[]`)**: Attach debugger-style runtime state pills (`{ target, text: "sum = 6", tone: "success", changed: true }`) inline at line ends (with automatic below-line collision folding and Magic Move pulse rings when `changed: true`).
+   - **Social Carousel Kit (`social-3x4` + `cover` + `progress_badge: true`)**: Author Slide 1 as a typographic cover (`cover: { eyebrow, title, subtitle, tags, tone }`) and subsequent steps as locked-geometry code slides with an automatic `01 / 03` page pill — one `sequence` IR exports pixel-locked `--all-steps` PNGs and 0-raster multi-page PDFs.
+   - **Multi-File IDE Tabs (`chrome: "tabs"` + per-step `language`)**: Switch files (`src/schema.rs` → `web/client.ts` → `scripts/verify.sh`) across `sequence` steps with automatic language highlighting and gliding active tab transitions.
+4. **Avoid unsupported color emojis** (`🚀`, `⚠️`): Use crisp vector-safe Unicode glyphs (`✓`, `✗`, `⚠`, `→`, `①`) to prevent `MISSING_GLYPH`.
+5. **PDF print cleanliness & custom fonts**: Set `canvas.preset: "a4-print"`, `canvas.transparent: false`, `theme.preset: "academic-print"`, `theme.ligatures: false`, and `theme.shadow: "layered"` (guarantees 0 raster XObjects in PDF). Optional `canvas.backdrop` gradients and `meta.watermark` also stay 100% pure vector. Built-in `JetBrains Mono` + `Inter` + `Noto Sans SC` work offline; local monospace fonts (e.g. `Monaco`) resolve via `theme.font_family`, `--font Monaco`, or `codecard fonts set Monaco`.
 
-Consult [references/ir-quickref.md](references/ir-quickref.md) for the exact field reference and [examples/](examples/) for 4 strict-validated templates.
+Consult [references/ir-quickref.md](references/ir-quickref.md) for the exact field reference and [examples/](examples/) for strict-validated templates.
 
 ## 2. Mandatory 3-Step Self-Healing Workflow (1–2 Turns to Zero Warnings)
 
 ### Step 1 — Scaffold or Author IR
-Start from a clean 0-lint scaffold via CLI or MCP:
+Start from any of the 9 clean 0-lint scaffolds via CLI or MCP:
 
 ```bash
 codecard init single --slug tokio-mutex --preset ppt-16x9 --theme tokyo-night -o card.codecard.yaml
+# Or creative v0.6 scaffolds:
+codecard init social-carousel --slug rust-async-tips -o carousel.codecard.yaml
+codecard init algorithm-trace --slug sliding-window -o trace.codecard.yaml
+codecard init multi-tab-flow --slug fullstack-order -o flow.codecard.yaml
 ```
 
 *(MCP: call `codecard_init` with `kind`, `slug`, `preset`, `theme`, `out_path`.)*
@@ -85,21 +100,21 @@ If any error or warning is reported:
 - For non-auto-fixable diagnostics, apply the `suggestion` directly (see Repair Table below) and re-validate until `ok: true`, `error_count: 0`, `warning_count: 0`.
 
 ### Step 3 — Render & Visual Self-Inspection
-Export to SVG, 2×/3× transparent PNG, pure-vector PDF (single step `--step N` or unified multi-page handout `--all-steps`), or 16:9 PPTX:
+Export to SVG, 2×/3× transparent PNG (single step or `--all-steps` carousel), pure-vector PDF (single step or `--all-steps` handout), or 16:9 PPTX:
 
 ```bash
 codecard render card.codecard.yaml --format svg,png,pdf,pptx --scale 2.0 -o ./out --strict --json
-# Multi-page pure-vector PDF handout for a `sequence` card (0 raster images):
-codecard render evolution.codecard.json --format pdf --all-steps -o handout.pdf --strict --json
+# 3:4 Social Carousel -> pixel-locked PNG slides + 0-raster multi-page PDF:
+codecard render carousel.codecard.yaml --format png,pdf --all-steps --scale 2.0 -o ./slides --strict --json
 ```
 
-When using MCP, pass **`include_png_preview: true`** to `codecard_render` (with local `path` instead of pasting huge inline strings; pass `all_steps: true` for multi-page `sequence` PDFs) to inspect the actual rendered PNG image visually and confirm typography, contrast, and focus hierarchy before handing off to the user.
+When using MCP, pass **`include_png_preview: true`** to `codecard_render` (with local `path`) to visually inspect typography, contrast, and focus hierarchy before handing off to the user.
 
 For existing PDFs or Markdown/Slidev/Marp documents, MCP also exposes **`codecard_pdf`** (`action: "info"` / `"overlay"` for lossless 0-raster Form XObject placement) and **`codecard_md`** (`mode: "write"` / `"check"` for fenced ` ```codecard ` blocks).
 
 ## 2.5 Zero-Transcription Source & Git Extraction (`from-file`)
 
-Whenever the target code already exists in a local file or Git commit, **never retype code from memory** — extract exact slices, Git diffs, or multi-commit histories directly into IR:
+Whenever target code already exists in a local file or Git commit, **never retype code from memory**:
 
 ```bash
 # Single line-sliced card with semantic focus (preserves real line numbers & strips common indent)
@@ -108,67 +123,96 @@ codecard from-file src/worker.rs --lines 18..=28 --focus "guard.snapshot()" --pr
 # Real Git diff card (HEAD~1..HEAD, STAGED, WORKTREE, or single commit SHA)
 codecard from-file src/auth.rs --git HEAD~1..HEAD -o diff.codecard.yaml
 
-# Multi-commit Git history -> Magic Move sequence (video + progressive PPTX)
+# Multi-commit Git history -> Magic Move sequence (video + progressive PPTX + animated SVG)
 codecard from-file src/auth.rs --git HEAD~3..HEAD --sequence --preset video-16x9 -o evolution.codecard.yaml
 ```
 
 *(MCP: call `codecard_from_file` with `file`, optional `lines` / `git` / `sequence` / `focus`.)*
 
-## 3. Existing `.pptx` Template In-Place Injection Workflow
+## 3. Existing `.pptx` Dual-Engine Template Injection (`CodeCard` × `SpecDraw`)
 
-When the user already has a presentation deck (`deck.pptx`) with placeholder boxes containing `{{code:<slug>}}` text or alt-text `descr="codecard:<slug>"`:
+When the user has a presentation deck (`deck.pptx`) with placeholder boxes containing `{{code:<slug>}}`, `{{diagram:<slug>}}`, `{{specdraw:<slug>}}`, `{{asset:<slug>}}`, or alt-text `descr="codecard:<slug>"` / `descr="specdraw:<slug>"`:
 
 ```bash
-# 1. Discover every code placeholder and its exact 300 DPI pixel budget
+# 1. Discover every code, diagram, and asset placeholder with exact 300 DPI pixel budgets
 codecard pptx scan deck.pptx --json
 
-# 2. Author one .codecard.yaml per slug (set meta.slug to match the slot)
-# 3. Validate all cards strictly, then inject 300 DPI transparent PNGs in-place
-codecard pptx inject deck.pptx card1.codecard.yaml card2.codecard.yaml -o deck-filled.pptx --scale 3.0 --json
+# 2. Inject CodeCards, SpecDraw architecture diagrams, and PNG assets in a single atomic pass
+codecard pptx inject deck.pptx \
+  card1.codecard.yaml card2.codecard.yaml \
+  --specdraw system-arch.specdraw.yaml \
+  --specdraw-theme light \
+  --asset brand-badge=./logo.png \
+  -o deck-filled.pptx --scale 3.0 --json
 ```
 
-*(MCP: use `codecard_pptx` with `action: "scan"` followed by `action: "inject"`.)*
+*(MCP: call `codecard_pptx` with `action: "scan"`, then `action: "inject"` with `card_paths`, `specdraw_paths`, `specdraw_theme`, and `assets`. If `specdraw` CLI is absent, pre-render PNGs and pass them via `--asset <slug>=<file.png>`.)*
 
-## 4. AI Video Code Animation, SRT/TTS Sync & Alpha Compositing Workflow
+## 4. AI Video Animation, Lightweight Zero-`ffmpeg` Motion, SFX, Subtitles & Compositing
 
-Never ask a video diffusion model to render code text. Author a `card.kind: "sequence"` IR (single source of truth for **both** 1-step-per-slide PPTX decks and transparent video overlays):
+Never ask a video diffusion model to render code text. Author one `card.kind: "sequence"` IR to drive **all** static, lightweight web, and pro video outputs:
 
-1. **Authoring `sequence` best practices**:
-   - Omit `code` on subsequent steps to inherit the previous step's code cleanly when only shifting `focus`, `annotations`, or `terminal` (cross-step font size, gutter `code_x`, and top window edge stay pixel-locked automatically).
-   - Use `transition: "magic-move"` (token-level LCS glide + smooth spotlight band sliding + card morphing), `"typewriter"` (UTF-8 CJK/ASCII character-by-character reveal with live caret), `"fade"`, or `"cut"`.
-   - Use `camera: { mode: "focus-zoom", zoom: 1.12 }` for crisp vector close-ups on `video-16x9` (1920×1080) or `video-9x16` (1080×1920) without clipping callouts or blurring text.
-2. **Validate with optional SRT / TTS JSON narration sync**:
+1. **Zero-`ffmpeg` Pure-Rust Lightweight Motion (GitHub README, Docs, Blogs, Chat)**:
    ```bash
-   codecard validate demo.codecard.json --srt narration.srt --strict --json
-   # or word-level Whisper / Edge-TTS JSON timestamps:
-   codecard validate demo.codecard.json --tts-json words.json --strict --json
+   # Zero-JS, zero-<foreignObject> CSS @keyframes animated SVG (respects prefers-reduced-motion)
+   codecard video render demo.codecard.json --format svg-anim -o demo.anim.svg --strict --json
+
+   # 32-bit transparent APNG with automatic hold-frame duration collapsing
+   codecard video render demo.codecard.json --format apng --fps 15 -o demo.apng --strict --json
    ```
-3. **Render transparent Alpha animation (or zero-dependency PNG sequence)**:
+2. **Short-Form Ready Video with Procedural SFX & Pure-Vector Burned Subtitles**:
    ```bash
-   # WebM VP9 Alpha (compact, ideal for FFmpeg / web / Remotion)
-   codecard video render demo.codecard.json --format webm-alpha --srt narration.srt -o code.webm --strict --json
-
-   # ProRes 4444 Alpha (lossless, ideal for Premiere / DaVinci / FCPX / CapCut)
-   codecard video render demo.codecard.json --format prores-alpha -o code.mov --strict --json
-
-   # Pure-Rust zero-dependency PNG sequence (works even without ffmpeg)
-   codecard video render demo.codecard.json --format png-seq -o ./frames --strict --json
+   # Sync steps to SRT/TTS, burn bilingual bottom safe-zone pure-vector captions, and synthesize
+   # royalty-free mechanical keystroke & step-chime audio (--sfx none|subtle|mechanical):
+   codecard video render demo.codecard.json \
+     --format webm-alpha \
+     --srt narration.srt \
+     --write-timeline \
+     --burn-subtitles \
+     --sfx mechanical \
+     -o code.webm --strict --json
    ```
-4. **Composite transparent code animation onto a talking-head / screencast base video** (preserves base audio & zero dark halos):
+   *(Also supports `--format prores-alpha` `.mov`, `--format mp4`, `--format gif`, and zero-dependency `--format png-seq` which writes companion `sfx.wav` + copy-paste `ffmpeg` command.)*
+3. **Composite Code Animation with Talking-Head Video or SpecDraw Diagram (`overlay` / `pip` / `split-h` / `split-v` + `--audio`)**:
    ```bash
-   codecard video composite --base speaker.mp4 --overlay code.webm --position center --start 2.0 -o final.mp4 --json
+   # Left: SpecDraw dark architecture diagram | Right: Transparent Magic Move code animation | Audio: narration + SFX mixed
+   codecard video composite \
+     --base arch.specdraw.yaml \
+     --overlay code.webm \
+     --layout split-h \
+     --specdraw-theme dark \
+     --audio narration.mp3 \
+     -o tech-explainer.mp4 --json
+
+   # Picture-in-Picture corner overlay onto a talking-head video
+   codecard video composite --base speaker.mp4 --overlay code.webm --layout pip --position bottom-right --start 2.0 -o final.mp4 --json
    ```
 
-*(MCP: use `codecard_video` with `action: "render"` + `include_keyframe_preview: true` to visually inspect mid-transition frames, then `action: "composite"` to overlay onto a base video.)*
+*(MCP: use `codecard_video` with `action: "render"` + `sfx` + `burn_subtitles` + `include_keyframe_preview: true`, then `action: "composite"` with `layout`, `base_path`, `overlay_path`, and `audio_path`.)*
 
-## 5. Quick Diagnostic Repair Reference (All 13 Gates)
+## 5. Cross-Tool AI Agent Orchestration Playbook (`SpecDraw` × `CodeCard` × Git × TTS × Markdown)
+
+When asked to deliver a complete technical presentation, architecture review package, or explainer video, combine tools deterministically instead of generating raster images:
+
+1. **Architecture + Code Keynote Deck (`.pptx`)**:
+   - Author system topology in `arch.specdraw.yaml` (`specdraw validate --strict`) + real code slices via `codecard from-file` (`codecard validate --strict`).
+   - Run `codecard pptx inject template.pptx *.codecard.yaml --specdraw arch.specdraw.yaml -o final-deck.pptx`.
+2. **Git Refactor → Explainer Short Video (`.mp4`)**:
+   - Extract real commit progression: `codecard from-file src/auth.rs --git HEAD~3..HEAD --sequence --preset video-16x9 -o refactor.codecard.yaml`.
+   - Align with narration SRT/TTS + SFX + burned subtitles: `codecard video render refactor.codecard.yaml --format webm-alpha --srt script.srt --burn-subtitles --sfx mechanical -o refactor.webm`.
+   - Pair side-by-side with system diagram + voiceover: `codecard video composite --base arch.specdraw.yaml --overlay refactor.webm --layout split-h --audio voiceover.mp3 -o explainer.mp4`.
+3. **Living Engineering Docs & CI Gate (`.md` / `.mdx` / Slidev / Marp)**:
+   - Embed fenced ` ```specdraw ` and ` ```codecard ` blocks in Markdown; run `specdraw md docs/ --write` + `codecard md docs/ --write`, and enforce zero staleness in CI with `--check --strict`.
+   - For animated README walkthroughs without video hosting, embed `--format svg-anim` or `--format apng`.
+
+## 6. Quick Diagnostic Repair Reference (All 13 Gates)
 
 | Code | Auto-fix | Immediate Fix |
 | :--- | :---: | :--- |
 | `IR_SCHEMA_ERROR` | No | Follow `line`/`column` and `Did you mean` hint; verify keys in `references/ir-quickref.md` |
 | `UNSUPPORTED_LANGUAGE` | No | Apply suggested grammar name or use `ansi` / `text` |
 | `ANCHOR_NOT_FOUND` | No | Copy exact substring from `Closest line (LN): ...` hint |
-| `EMPTY_CODE` | No | Provide non-empty `code`, `before`+`after`, or `patch` (mutually exclusive) |
+| `EMPTY_CODE` | No | Provide non-empty `code`, `cover` (sequence step), `before`+`after`, or `patch` |
 | `LINE_OVERFLOW` | Yes | Run `--fix` (switches `canvas.wrap: "auto"`) or widen `canvas.width` |
 | `FONT_BELOW_MIN` | No | Add `focus.context_lines: 2`, `fold`, shorten snippet, or split into `sequence` |
 | `EXCESSIVE_DENSITY` | No | Fold boilerplate via `focus.context_lines` or split into a multi-step `sequence` |
@@ -176,9 +220,9 @@ Never ask a video diffusion model to render code text. Author a `card.kind: "seq
 | `ANNOTATION_COLLISION` | Yes | Run `--fix` (moves colliding callouts to non-overlapping `below` rows) |
 | `CONTRAST_BELOW_AA` | No | Raise `focus.dim_opacity` (`>= 0.38` dark, `>= 0.58` light/PDF) or use built-in preset |
 | `ORPHAN_OVERRIDE` | Yes | Run `--fix` or `codecard fmt --prune-overrides --write` |
-| `FORBIDDEN_TERM` | No | Remove matched term listed in `meta.forbidden` |
+| `FORBIDDEN_TERM` | No | Remove matched term listed in `meta.forbidden` (checked across title, code, labels, values, cover) |
 | `INVALID_TIMELINE` | No | Ensure `>= 2` steps, monotonic `at` (`MM:SS.mmm`), and `transition_ms < duration_ms` |
 
-## 6. Optional `PostToolUse` Auto-Validation Hook
+## 7. Optional `PostToolUse` Auto-Validation Hook
 
 Wire [hooks/post-tool-use-validate.sh](hooks/post-tool-use-validate.sh) into your agent's `PostToolUse` hook for `Write`/`Edit` tools so every edit to `*.codecard.yaml` / `*.codecard.json` is automatically strict-checked immediately after save.

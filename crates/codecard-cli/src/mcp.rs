@@ -230,11 +230,11 @@ fn tool_definitions() -> Value {
     }),
     json!({
       "name": "codecard_init",
-      "description": "Generates a valid, 0-lint starter CodeCard IR document (`single`, `split`, `diff`, or `sequence`) in YAML or JSON.",
+      "description": "Generates a valid, 0-lint starter CodeCard IR document (`single`, `split`, `diff`, `sequence`, or creative presets `algorithm-trace`, `prompt-compare`, `log-triage`, `social-carousel`, `multi-tab-flow`) in YAML or JSON.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "kind": { "type": "string", "enum": ["single", "split", "diff", "sequence"] },
+          "kind": { "type": "string", "enum": ["single", "split", "diff", "sequence", "algorithm-trace", "prompt-compare", "log-triage", "social-carousel", "multi-tab-flow"] },
           "slug": { "type": "string" },
           "preset": { "type": "string", "enum": ["auto", "ppt-16x9", "ppt-half", "video-16x9", "video-9x16", "social-3x4", "square", "a4-print"] },
           "theme": { "type": "string", "enum": theme_ids },
@@ -484,6 +484,7 @@ fn tool_schema(args: &Value) -> Value {
   };
   let theme_ids: Vec<&'static str> = ThemePreset::ALL.iter().map(|p| p.id()).collect();
   let backdrop_ids: Vec<&'static str> = BackdropPreset::ALL.iter().map(|p| p.id()).collect();
+  let starter_ids: Vec<&'static str> = StarterKind::ALL.iter().map(|k| k.as_str()).collect();
   tool_ok(json!({
     "ir_version": IR_VERSION,
     "presets": ["auto", "ppt-16x9", "ppt-half", "video-16x9", "video-9x16", "social-3x4", "square", "a4-print"],
@@ -491,6 +492,7 @@ fn tool_schema(args: &Value) -> Value {
     "backdrops": backdrop_ids,
     "focus_modes": ["spotlight", "band", "box", "popout"],
     "card_kinds": ["single", "split", "diff", "sequence"],
+    "starter_templates": starter_ids,
     "schema": schema_val
   }))
 }
@@ -501,9 +503,14 @@ fn tool_init(args: &Value) -> Value {
     "split" => StarterKind::Split,
     "diff" => StarterKind::Diff,
     "sequence" => StarterKind::Sequence,
+    "algorithm-trace" => StarterKind::AlgorithmTrace,
+    "prompt-compare" => StarterKind::PromptCompare,
+    "log-triage" => StarterKind::LogTriage,
+    "social-carousel" => StarterKind::SocialCarousel,
+    "multi-tab-flow" => StarterKind::MultiTabFlow,
     other => {
       return tool_err(format!(
-        "invalid kind '{other}'; expected single|split|diff|sequence"
+        "invalid kind '{other}'; expected single|split|diff|sequence|algorithm-trace|prompt-compare|log-triage|social-carousel|multi-tab-flow"
       ));
     }
   };

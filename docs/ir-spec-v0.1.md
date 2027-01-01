@@ -33,7 +33,7 @@ meta:                          # 必填，文档元数据、交付文件名与�
   forbidden: []                # 可选，禁用词列表（命中即触发 FORBIDDEN_TERM 错误）
 
 canvas:                        # 可选，省略时按 auto 紧凑布局
-  preset: "auto"               # auto | ppt-16x9 | ppt-half | video-16x9 | video-9x16 | square | a4-print
+  preset: "auto"               # auto | ppt-16x9 | ppt-half | video-16x9 | video-9x16 | social-3x4 | square | a4-print
   width: null                  # 可选 u32（320..=7680），显式覆盖 preset 逻辑宽
   height: null                 # 可选 u32（180..=7680），显式覆盖 preset 逻辑高
   padding: 32                  # 可选 u32（0..=256），画布外留白（默认 32px）
@@ -46,7 +46,7 @@ canvas:                        # 可选，省略时按 auto 紧凑布局
 
 theme:                         # 可选，缺省为 tokyo-night
   preset: "tokyo-night"        # 20 套 WCAG-AA 内置主题（13 暗色 + 7 浅色，见第 2.2 节）
-  chrome: "macos"              # macos | minimal | terminal | none
+  chrome: "macos"              # macos | minimal | terminal | tabs | none
   shadow: "layered"            # layered(默认纯矢量软影，PDF 0 光栅且 10x 提速) | blur(仅 SVG/PNG) | none
   line_numbers: true           # 可选 bool，默认 true
   ligatures: true              # 可选 bool，默认 true（false 时浏览器用 CSS、usvg 按操作符拆 tspan 禁连字）
@@ -69,6 +69,7 @@ overrides: {}                  # 可选，人工/Studio 微调层（见第 6 节
 | `ppt-half` | `640 × 720` | `15.0` | 左文右码 16:9 PPT 半栏槽位注入 |
 | `video-16x9` | `1920 × 1080` | `20.0` | 横屏 1080p 技术视频透明叠层 |
 | `video-9x16` | `1080 × 1920` | `22.0` | 竖屏短视频 / Reels 代码动画 |
+| `social-3x4` | `1080 × 1440` | `20.0` | 小红书 / 社媒 3:4 连载组图套件（配合 `cover` 与 `progress_badge`） |
 | `square` | `1080 × 1080` | `18.0` | 社交媒体技术卡片 |
 | `a4-print` | `794 × auto` | `11.5` | A4 矢量 PDF 论文与白皮书印刷 |
 
@@ -180,6 +181,7 @@ annotations:
 | `diff` | `DiffMark[]` | 否 | `[]` | 手动行级 Diff 标记 `{ target: Anchor, kind: "added" \| "removed" \| "modified" }` |
 | `fold` | `FoldRange[]` | 否 | `[]` | 显式代码折叠 `{ target: Anchor, label?: String }` |
 | `annotations` | `Annotation[]` | 否 | `[]` | 行内 Token 级下划线/框选标注 |
+| `values` | `ValueLens[]` | 否 | `[]` | 行尾执行追踪气泡 `{ target: Anchor, text: String, tone?: Tone, changed?: bool }`（超长行自动折落防碰撞） |
 | `terminal` | `TerminalDock?` | 否 | `null` | 底部终端输出坞 `{ command?: String, output: String, exit_code?: i32, ansi?: bool }` |
 
 ### 5.2 双栏对比 (`kind: "split"`)
@@ -194,7 +196,7 @@ annotations:
 | `right` | `CodePane` | 是 | — | 右/下代码面板 |
 | `terminal` | `TerminalDock?` | 否 | `null` | 底部共享终端验证输出坞 |
 
-**`CodePane` 字段**：`label` (`String`, 必填，如 `"Before · 跨 await 持锁"`), `tone` (`Tone?`), `filename` (`String?`), `language` (`String`, 必填), `line_start` (`u32`, 默认 `1`), `code` (`String`, 必填), `focus` (`FocusSpec?`), `diff` (`DiffMark[]`), `fold` (`FoldRange[]`), `annotations` (`Annotation[]`)。
+**`CodePane` 字段**：`label` (`String`, 必填，如 `"Before · 跨 await 持锁"`), `tone` (`Tone?`), `filename` (`String?`), `language` (`String`, 必填), `line_start` (`u32`, 默认 `1`), `code` (`String`, 必填), `focus` (`FocusSpec?`), `diff` (`DiffMark[]`), `fold` (`FoldRange[]`), `annotations` (`Annotation[]`), `values` (`ValueLens[]`)。
 
 ### 5.3 语义 Diff 卡 (`kind: "diff"`)
 
@@ -223,6 +225,7 @@ annotations:
 | `language` | `String` | 是 | — | 默认语法高亮语言 |
 | `line_start` | `u32` | 否 | `1` | 默认起始行号 |
 | `fps` | `u16` | 否 | `30` | 目标视频帧率（`15 \| 24 \| 30 \| 60`） |
+| `progress_badge` | `bool` | 否 | `false` | 标题栏右侧自动绘制 `01 / 0N` 页码进度胶囊（自动避让标题折行） |
 | `steps` | `SequenceStep[]` | 是 | — | 有序分镜步骤（至少 2 步，步骤 `id` 全局唯一） |
 
 **`SequenceStep` 字段**：
@@ -233,8 +236,9 @@ annotations:
 - `transition` (`"magic-move" | "fade" | "typewriter" | "cut"`, 默认 `"magic-move"`)
 - `transition_ms` (`u32`, 默认 `650`, 范围 `0..=5000`)
 - `camera` (`CameraSpec?`): `{ mode: "fit" | "focus-zoom", zoom?: f32 (1.0..=2.0) }`（`focus-zoom` 在推镜头时平稳放大当前 `focus` 区域）
-- `code` (`String?`): **可选！** 省略时自动继承上一步源码（仅切换 `focus` 聚光灯位置、标注或展开终端，零重复代码！）
-- `filename` (`String?`), `focus` (`FocusSpec?`), `diff` (`DiffMark[]`), `fold` (`FoldRange[]`), `annotations` (`Annotation[]`), `terminal` (`TerminalDock?`)。
+- `cover` (`CoverSpec?`): `{ eyebrow?: String, title: String, subtitle?: String, tags?: String[], tone?: Tone }`（排版级封面步，与 `code` 互斥，不拉低后续代码步统一字号）
+- `code` (`String?`): **可选！** 省略时自动继承上一步源码（仅切换 `focus` 聚光灯位置、标注、`values` 或展开终端，零重复代码！）
+- `filename` (`String?`), `language` (`String?`, 可继承上一步语言；多文件名序列或 `chrome: "tabs"` 自动开启多文件 IDE 标签栏与平滑切换), `focus` (`FocusSpec?`), `diff` (`DiffMark[]`), `fold` (`FoldRange[]`), `annotations` (`Annotation[]`), `values` (`ValueLens[]`), `terminal` (`TerminalDock?`)。
 
 ---
 

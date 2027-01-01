@@ -1,0 +1,80 @@
+version: "0.1"
+meta:
+  slug: "multi-tab-fullstack"
+  title: "全栈特性演进：Rust 契约 -> TS 调用 -> Shell 验收"
+  subtitle: "多文件 IDE 标签栏与跨步骤语法高亮自动切换"
+canvas:
+  preset: "ppt-16x9"
+  transparent: true
+  wrap: "auto"
+theme:
+  preset: "dracula"
+  chrome: "tabs"
+  shadow: "layered"
+card:
+  kind: "sequence"
+  filename: "src/schema.rs"
+  language: "rust"
+  line_start: 1
+  fps: 30
+  progress_badge: true
+  steps:
+    - id: "rust_schema"
+      title: "1. 后端定义强类型响应结构体"
+      duration_ms: 3000
+      transition: "cut"
+      transition_ms: 0
+      filename: "src/schema.rs"
+      language: "rust"
+      code: |
+        #[derive(Serialize)]
+        pub struct OrderStatus {
+          pub order_id: String,
+          pub state: &'static str,
+        }
+      focus:
+        mode: "spotlight"
+        items:
+          - target:
+              match: "pub struct OrderStatus"
+            tone: "accent"
+            badge: "1"
+            label: "接口响应唯一真相源"
+    - id: "ts_client"
+      title: "2. 前端调用端自动切换 TypeScript 高亮"
+      duration_ms: 3000
+      transition: "magic-move"
+      transition_ms: 550
+      filename: "web/client.ts"
+      language: "typescript"
+      code: |
+        export async function fetchOrder(id: string): Promise<OrderStatus> {
+          const res = await fetch(`/api/orders/${id}`);
+          return res.json();
+        }
+      focus:
+        mode: "spotlight"
+        items:
+          - target:
+              match: "await fetch(`/api/orders/${id}`)"
+            tone: "info"
+            badge: "2"
+            label: "活动标签自动平滑动至 web/client.ts"
+    - id: "verify_sh"
+      title: "3. 命令行端到端契约回归验证"
+      duration_ms: 3000
+      transition: "fade"
+      transition_ms: 450
+      filename: "scripts/verify.sh"
+      language: "bash"
+      code: |
+        curl -sf http://localhost:8080/api/orders/ord_42 | jq .
+        # => { "order_id": "ord_42", "state": "paid" }
+      focus:
+        mode: "spotlight"
+        items:
+          - target:
+              match: "ord_42"
+            tone: "success"
+            badge: "3"
+            label: "全链路契约实测通过"

@@ -87,6 +87,11 @@ enum KindArg {
   Split,
   Diff,
   Sequence,
+  AlgorithmTrace,
+  PromptCompare,
+  LogTriage,
+  SocialCarousel,
+  MultiTabFlow,
 }
 
 impl From<KindArg> for StarterKind {
@@ -96,6 +101,11 @@ impl From<KindArg> for StarterKind {
       KindArg::Split => Self::Split,
       KindArg::Diff => Self::Diff,
       KindArg::Sequence => Self::Sequence,
+      KindArg::AlgorithmTrace => Self::AlgorithmTrace,
+      KindArg::PromptCompare => Self::PromptCompare,
+      KindArg::LogTriage => Self::LogTriage,
+      KindArg::SocialCarousel => Self::SocialCarousel,
+      KindArg::MultiTabFlow => Self::MultiTabFlow,
     }
   }
 }
@@ -1859,14 +1869,9 @@ mod tests {
   }
 
   #[test]
-  fn all_four_starter_templates_pass_strict_validation() {
+  fn all_starter_templates_and_fixtures_pass_strict_validation() {
     let mut engine = TextEngine::with_default_fonts();
-    for kind in [
-      StarterKind::Single,
-      StarterKind::Split,
-      StarterKind::Diff,
-      StarterKind::Sequence,
-    ] {
+    for &kind in StarterKind::ALL {
       let yaml = starter_content(kind, "starter-check", None, None, None, IrFormat::Yaml)
         .expect("generate starter");
       let doc = Document::parse(&yaml).expect("parse starter");
@@ -1878,6 +1883,33 @@ mod tests {
         report.diagnostics
       );
     }
+
+    let fixtures_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+    let mut fixture_count = 0usize;
+    for entry in fs::read_dir(&fixtures_dir).expect("read fixtures dir") {
+      let path = entry.expect("dir entry").path();
+      if !path.is_file() {
+        continue;
+      }
+      let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+      if !name.contains(".codecard.") {
+        continue;
+      }
+      let raw = fs::read_to_string(&path).expect("read fixture");
+      let doc = Document::parse(&raw).unwrap_or_else(|e| panic!("parse {name}: {e}"));
+      let report = validate_document(&doc, &mut engine);
+      assert!(
+        report.is_strict_ok(),
+        "fixture {name} failed strict lint: {} -> {:?}",
+        report.summary,
+        report.diagnostics
+      );
+      fixture_count += 1;
+    }
+    assert!(
+      fixture_count >= 10,
+      "expected at least 10 golden fixtures, found {fixture_count}"
+    );
   }
 
   #[test]

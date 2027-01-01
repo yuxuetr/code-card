@@ -1,0 +1,62 @@
+version: "0.1"
+meta:
+  slug: "prompt-compare"
+  title: "Prompt 工程对比：模糊指令 vs 契约化提示词"
+  subtitle: "用明确角色、核查清单与 JSON 输出契约大幅降低 AI 评审噪音"
+  watermark: "@codecard · prompt-engineering"
+canvas:
+  preset: "ppt-16x9"
+  transparent: false
+  backdrop: "ocean"
+  wrap: "auto"
+theme:
+  preset: "tokyo-night"
+  chrome: "macos"
+  shadow: "layered"
+  line_numbers: false
+card:
+  kind: "split"
+  layout: "horizontal"
+  ratio: 0.44
+  left:
+    label: "Before · 模糊提示词"
+    tone: "danger"
+    filename: "naive.prompt.md"
+    language: "markdown"
+    code: |
+      帮我 Review 这段 Rust PR 代码，
+      看看有没有什么问题。
+
+      如果可以的话给点优化建议，
+      确保代码质量达到生产标准。
+    focus:
+      mode: "band"
+      items:
+        - target:
+            match: "看看有没有什么问题"
+          tone: "danger"
+          badge: "!"
+          label: "缺乏边界与输出协议，极易产出空泛点评"
+  right:
+    label: "After · 契约化提示词"
+    tone: "success"
+    filename: "contract.prompt.md"
+    language: "markdown"
+    code: |
+      # Role
+      资深 Rust 并发与安全审计专家。
+
+      # 必查门禁
+      1. 是否在 `.await` 跨挂起点持有 `std::sync::MutexGuard`
+      2. 生产路径是否存在未处理 `unwrap()` / `expect()`
+
+      # 输出契约 (Strict JSON)
+      `{ severity, file, line, fix }`
+    focus:
+      mode: "band"
+      items:
+        - target:
+            match: "Strict JSON"
+          tone: "success"
+          badge: "✓"
+          label: "结构化输出可直接接入 CI 门禁"

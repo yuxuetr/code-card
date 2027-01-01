@@ -1,0 +1,84 @@
+version: "0.1"
+meta:
+  slug: "social-carousel-rust"
+  title: "3 页看懂 Rust 异步死锁与避坑指南"
+  subtitle: "小红书 / 社媒 3:4 连载组图套件（封面 + 报错定位 + 修复验证）"
+  watermark: "@codecard · rust-async"
+canvas:
+  preset: "social-3x4"
+  transparent: false
+  backdrop: "midnight"
+  wrap: "auto"
+theme:
+  preset: "tokyo-night"
+  chrome: "macos"
+  shadow: "layered"
+card:
+  kind: "sequence"
+  filename: "src/worker.rs"
+  language: "rust"
+  line_start: 1
+  fps: 30
+  progress_badge: true
+  steps:
+    - id: "cover"
+      duration_ms: 2500
+      transition: "cut"
+      transition_ms: 0
+      cover:
+        eyebrow: "RUST 并发避坑 · #01"
+        title: "为什么 tokio::spawn 拒绝 std::sync::Mutex？"
+        subtitle: "3 行局部作用域重构，彻底解决 Future !Send 编译报错"
+        tags:
+          - "Rust"
+          - "Tokio"
+          - "异步并发"
+        tone: "accent"
+    - id: "bad_pattern"
+      title: "反面写法：持锁跨越 .await 挂起点"
+      duration_ms: 3200
+      transition: "fade"
+      transition_ms: 450
+      code: |
+        async fn push(st: &State, v: u64) {
+          let mut g = st.cnt.lock().unwrap();
+          *g += v;
+          st.tx.send(*g).await.ok();
+        }
+      focus:
+        mode: "spotlight"
+        items:
+          - target:
+              match: "st.tx.send(*g).await.ok();"
+            tone: "danger"
+            badge: "!"
+            label: "MutexGuard 非 Send，导致任务无法跨线程调度"
+    - id: "good_pattern"
+      title: "标准修复：局部作用域释放锁后再异步发送"
+      duration_ms: 3200
+      transition: "magic-move"
+      transition_ms: 600
+      code: |
+        async fn push(st: &State, v: u64) {
+          let snap = {
+            let mut g = st.cnt.lock().unwrap();
+            *g += v;
+            *g
+          };
+          st.tx.send(snap).await.ok();
+        }
+      focus:
+        mode: "spotlight"
+        items:
+          - target:
+              range:
+                start_match: "let snap = {"
+                end_match: "};"
+            tone: "success"
+            badge: "✓"
+            label: "锁在花括号末尾立刻释放，安全跨越 .await"
+      terminal:
+        command: "cargo check --lib"
+        output: "✓ Future implements Send"
+        exit_code: 0
+        ansi: true

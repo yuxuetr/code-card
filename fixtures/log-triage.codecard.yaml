@@ -1,0 +1,43 @@
+version: "0.1"
+meta:
+  slug: "log-triage-pool"
+  title: "线上故障复盘：连接池耗尽根因定位"
+  subtitle: "ANSI 终端日志聚光灯高亮阻塞点 + Outbox 修复前后指标对比"
+canvas:
+  preset: "ppt-16x9"
+  transparent: true
+  wrap: "auto"
+theme:
+  preset: "catppuccin-mocha"
+  chrome: "terminal"
+  shadow: "layered"
+  line_numbers: true
+card:
+  kind: "single"
+  filename: "kubectl logs deploy/checkout-api -n prod"
+  language: "ansi"
+  line_start: 412
+  code: |
+    [14:02:11.084] INFO  http.req method=POST path=/v1/checkout
+    [14:02:11.209] WARN  db.pool active=32/32 wait_queue=148
+    [14:02:14.210] ERROR pool::acquire timeout after 3000ms (max_conns=32)
+    [14:02:14.211] HINT  txn held 2.9s awaiting external webhook POST
+    [14:02:14.212] ERROR HTTP 503 Service Unavailable req_id=9f2c1a
+  focus:
+    mode: "spotlight"
+    items:
+      - target:
+          match: "pool::acquire timeout after 3000ms"
+        tone: "danger"
+        badge: "1"
+        label: "32 个数据库连接全部打满，排队超时"
+      - target:
+          match: "txn held 2.9s awaiting external webhook"
+        tone: "warning"
+        badge: "2"
+        label: "根因：数据库事务内同步等待外部 Webhook"
+  terminal:
+    command: "fix: 先提交事务再由 Outbox 异步投递 Webhook"
+    output: "✓ p99 延迟 3120ms -> 24ms · 活跃连接回落至 4/32"
+    exit_code: 0
+    ansi: true
