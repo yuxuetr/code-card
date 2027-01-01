@@ -1,28 +1,28 @@
 class Codecard < Formula
   desc "Pure-Rust AI-native declarative code card and code animation engine"
   homepage "https://github.com/yuxuetr/code-card"
-  version "0.8.0"
+  version "0.9.0"
   license "MIT"
 
   on_macos do
     on_arm do
       url "https://github.com/yuxuetr/code-card/releases/download/v#{version}/codecard-v#{version}-aarch64-apple-darwin.tar.gz"
-      sha256 "ce11ef1158682ed43d3831074922ee1a6d3109b9cbf87abe857a879db90c4ab4"
+      sha256 "526c47d78ecdad97ad3bcfc2aa4a7a9012272aba229fd5b649deb7988a452655"
     end
     on_intel do
       url "https://github.com/yuxuetr/code-card/releases/download/v#{version}/codecard-v#{version}-x86_64-apple-darwin.tar.gz"
-      sha256 "a4bce1318b74fa5db0e5407549a54d01582b1875841cd6a43890e8b03fc4d0d8"
+      sha256 "d3ccc039778c141c4d45ffc1ae8c6c3c69f21013804322f3b0387165f3a4c047"
     end
   end
 
   on_linux do
     on_arm do
       url "https://github.com/yuxuetr/code-card/releases/download/v#{version}/codecard-v#{version}-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "5c05b8ad4d61f76ec7b570c59a9b5d58e5b25bc4c1df481dc32e4c496a08a033"
+      sha256 "0b29dec29f3f41003619e36d87cba23ce7f134d234fbbda7649272ac5aea689b"
     end
     on_intel do
       url "https://github.com/yuxuetr/code-card/releases/download/v#{version}/codecard-v#{version}-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "eff8943b5ab8962583dc8b8c4e2a7b31337f8e06c42822bc9cbfcd2d58793feb"
+      sha256 "47ece382f69c6dbe2997730a7b25a92b51aaf6c51520eae47b78fe8a599ffc80"
     end
   end
 
