@@ -244,9 +244,10 @@ When asked to deliver a complete technical presentation, architecture review pac
 1. **Architecture + Code Keynote Deck (`.pptx`)**:
    - Author system topology in `arch.specdraw.yaml` (`specdraw validate --strict`) + real code slices via `codecard from-file` (`codecard validate --strict`).
    - Run `codecard pptx inject template.pptx *.codecard.yaml --specdraw arch.specdraw.yaml -o final-deck.pptx`.
-2. **Git Refactor → Explainer Short Video (`.mp4`)**:
-   - Extract real commit progression: `codecard from-file src/auth.rs --git HEAD~3..HEAD --sequence --preset video-16x9 -o refactor.codecard.yaml`.
-   - Align with narration SRT/TTS + SFX + burned subtitles: `codecard video render refactor.codecard.yaml --format webm-alpha --srt script.srt --burn-subtitles --sfx mechanical -o refactor.webm`.
+2. **Git Refactor / Multi-File PR → Explainer Short Video (`.mp4`)**:
+   - Single-file commit evolution: `codecard from-file src/auth.rs --git HEAD~3..HEAD --sequence --preset video-16x9 -o refactor.codecard.yaml`.
+   - Multi-file PR / commit storyboard (Cover + IDE multi-file tabs + focused diff hunks): `codecard from-file . --git HEAD~1..HEAD --multi-file --max-steps 6 -o pr.codecard.yaml` (or MCP `codecard_from_file` with `multi_file: true`).
+   - Align with narration SRT/TTS or `step.narration` (`--emit-srt` / `--tts-cmd`) + SFX + burned subtitles: `codecard video render refactor.codecard.yaml --format webm-alpha --srt script.srt --burn-subtitles --sfx mechanical -o refactor.webm`.
    - Pair side-by-side with system diagram + voiceover: `codecard video composite --base arch.specdraw.yaml --overlay refactor.webm --layout split-h --audio voiceover.mp3 -o explainer.mp4`.
 3. **Living Engineering Docs & CI Gate (`.md` / `.mdx` / Slidev / Marp)**:
    - Embed fenced ` ```specdraw ` and ` ```codecard ` blocks in Markdown; fence attributes support `format=svg|png|svg-anim|apng|html-player` (responsive `<iframe>`) and `dual-theme` (`light=github-light dark=tokyo-night` emitting `<picture>` with `prefers-color-scheme: dark`). Run `specdraw md docs/ --write` + `codecard md docs/ --write [--dual-theme]`, and enforce zero staleness in CI with `--check --strict`.

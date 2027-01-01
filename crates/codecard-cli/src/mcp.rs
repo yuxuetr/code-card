@@ -386,15 +386,16 @@ fn tool_definitions() -> Value {
     }),
     json!({
       "name": "codecard_from_file",
-      "description": "Deterministically extracts a real source file line slice (`single`), Git diff (`diff`), or Git commit history (`sequence`) directly into CodeCard IR v0.1 to eliminate manual code transcription errors.",
+      "description": "Deterministically extracts a real source file line slice (`single`), Git diff (`diff`), single-file Git commit history (`sequence`), or multi-file Git PR / commit storyboard (`multi_file: true`, Cover + IDE multi-file tabs + focused diffs) directly into CodeCard IR v0.1.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "file": { "type": "string", "description": "Local source file path." },
+          "file": { "type": "string", "description": "Local source file path (or Git repository directory when `multi_file: true`)." },
           "lines": { "type": "string", "description": "Optional 1-based inclusive line slice (e.g. `18..=28`)." },
           "git": { "type": "string", "description": "Optional Git ref/range (`HEAD~1..HEAD`, `STAGED`, `WORKTREE`)." },
-          "sequence": { "type": "boolean", "description": "When true with `git`, emit a multi-step `sequence` across commits." },
-          "max_steps": { "type": "integer", "description": "Max commits for `sequence` extraction (default 6)." },
+          "sequence": { "type": "boolean", "description": "When true with `git`, emit a multi-step `sequence` across commits touching `file`." },
+          "multi_file": { "type": "boolean", "description": "When true, synthesize a cross-file Git PR / commit storyboard (Cover + IDE multi-file tabs + focused diff hunks)." },
+          "max_steps": { "type": "integer", "description": "Max commits or files for `sequence` / `multi_file` extraction (default 6)." },
           "focus": { "type": "array", "items": { "type": "string" }, "description": "Optional substrings to highlight as focus items." },
           "preset": { "type": "string", "description": "Optional canvas preset (`ppt-16x9`, `video-16x9`, `a4-print`, ...)." },
           "theme": { "type": "string", "enum": theme_ids, "description": "Optional theme preset (`tokyo-night`, `dracula`, `nord`, `academic-print`, ...)." },
@@ -659,6 +660,10 @@ fn tool_from_file(args: &Value) -> Value {
       .map(ToOwned::to_owned),
     sequence: args
       .get("sequence")
+      .and_then(Value::as_bool)
+      .unwrap_or(false),
+    multi_file: args
+      .get("multi_file")
       .and_then(Value::as_bool)
       .unwrap_or(false),
     max_steps: args

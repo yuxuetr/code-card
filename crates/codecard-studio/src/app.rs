@@ -126,6 +126,7 @@ pub struct StudioLaunchConfig {
   pub initial_editor_font_family: Option<String>,
   pub initial_editor_font_size: Option<u16>,
   pub initial_settings_open: bool,
+  pub initial_git_import_open: bool,
   pub initial_selected_callout: Option<SelectedCallout>,
   pub initial_context_menu: Option<CanvasContextMenuState>,
   pub initial_notices: Vec<StudioNotice>,
@@ -149,6 +150,7 @@ impl Default for StudioLaunchConfig {
       initial_editor_font_family: None,
       initial_editor_font_size: None,
       initial_settings_open: false,
+      initial_git_import_open: false,
       initial_selected_callout: None,
       initial_context_menu: None,
       initial_notices: Vec::new(),
@@ -191,6 +193,24 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
   let mut dark_chrome = use_signal(move || config.initial_dark_chrome);
   let mut locale = use_signal(move || UiLocale::resolve_initial(config.initial_locale));
   let mut settings_open = use_signal(move || config.initial_settings_open);
+  let mut git_import_open = use_signal(move || config.initial_git_import_open);
+  let mut git_import_path = use_signal(move || {
+    workspace
+      .peek()
+      .file_path
+      .as_ref()
+      .and_then(|p| p.parent())
+      .map(|p| p.display().to_string())
+      .or_else(|| {
+        std::env::current_dir()
+          .ok()
+          .map(|p| p.display().to_string())
+      })
+      .unwrap_or_default()
+  });
+  let mut git_import_range = use_signal(|| "HEAD~1..HEAD".to_owned());
+  let mut git_import_multi_file = use_signal(|| true);
+  let mut git_import_max_steps = use_signal(|| 6usize);
   let init_editor_font = config.initial_editor_font_family.clone();
   let mut editor_font_family: Signal<Option<String>> = use_signal(move || {
     if let Some(ref explicit) = init_editor_font {
@@ -1098,6 +1118,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
           Key::Escape => {
             context_menu.set(None);
             settings_open.set(false);
+            git_import_open.set(false);
           }
           Key::Character(ref ch) if primary && ch == "," => {
             ev.prevent_default();
@@ -1332,6 +1353,33 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
               request_switch_action(PendingDiscardAction::ImportDialog);
             },
             {loc.t("Import", "导入")}
+          }
+
+          Button {
+            variant: ButtonVariant::Outline,
+            size: ButtonSize::Xs,
+            "data-testid": "studio-import-git-btn",
+            title: loc.t(
+              "Import Git Commit / Diff or Multi-File PR Storyboard",
+              "导入 Git Commit / Diff 或跨文件 PR 故事板",
+            ),
+            onclick: move |_| {
+              context_menu.set(None);
+              settings_open.set(false);
+              if git_import_path().trim().is_empty()
+                && let Some(dir) = workspace
+                  .read()
+                  .file_path
+                  .as_ref()
+                  .and_then(|p| p.parent())
+                  .map(|p| p.display().to_string())
+                  .or_else(|| std::env::current_dir().ok().map(|p| p.display().to_string()))
+              {
+                git_import_path.set(dir);
+              }
+              git_import_open.set(true);
+            },
+            {loc.t("Git", "导入 Git")}
           }
 
           Button {
@@ -3706,6 +3754,299 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
       }
     }
 
+    // Git Commit / PR Storyboard Import modal mounted strictly OUTSIDE ResizablePanelGroup
+    // (`overflow-hidden`) and OUTSIDE the CSS Transform canvas container (zero backdrop-filter).
+    if git_import_open() {
+      {
+        let cur_git_path = git_import_path();
+        let cur_git_range = git_import_range();
+        let cur_multi_file = git_import_multi_file();
+        let cur_max_steps = git_import_max_steps();
+        rsx! {
+          div {
+            class: "studio-modal-backdrop",
+            "data-testid": "studio-git-import-backdrop",
+            onclick: move |_| git_import_open.set(false),
+            div {
+              class: "studio-modal-card",
+              role: "dialog",
+              "aria-modal": "true",
+              "aria-label": loc.t("Import Git Commit / PR Storyboard", "导入 Git 提交 / PR 故事板"),
+              "data-testid": "studio-git-import-modal",
+              onclick: move |ev: MouseEvent| ev.stop_propagation(),
+
+              div {
+                class: "studio-modal-header",
+                div {
+                  class: "studio-modal-heading",
+                  span {
+                    class: "studio-modal-title",
+                    {loc.t("Import Git Commit / Diff", "导入 Git 提交 / Diff")}
+                  }
+                  span {
+                    class: "studio-modal-subtitle",
+                    {loc.t(
+                      "Extract a real Git diff or multi-file PR storyboard (Cover + IDE Tabs + focused hunks). Supports atomic Undo.",
+                      "从本地仓库提取真实 Git Diff 或跨文件 PR 故事板（封面 + IDE 多标签 + 聚焦变更），支持一键撤销。",
+                    )}
+                  }
+                }
+                button {
+                  r#type: "button",
+                  class: "studio-icon-btn",
+                  "data-testid": "studio-git-import-close",
+                  "aria-label": loc.t("Close Git import dialog", "关闭 Git 导入弹窗"),
+                  onclick: move |_| git_import_open.set(false),
+                  svg {
+                    width: "15",
+                    height: "15",
+                    view_box: "0 0 24 24",
+                    fill: "none",
+                    stroke: "currentColor",
+                    stroke_width: "2",
+                    stroke_linecap: "round",
+                    stroke_linejoin: "round",
+                    "aria-hidden": "true",
+                    path { d: "M18 6 6 18" }
+                    path { d: "m6 6 12 12" }
+                  }
+                }
+              }
+
+              div {
+                class: "studio-modal-body",
+                div {
+                  class: "studio-section",
+                  div {
+                    class: "studio-section-title",
+                    {loc.t("Repository or File", "仓库目录或单文件路径")}
+                  }
+                  label {
+                    class: "studio-form-field",
+                    span {
+                      class: "studio-form-label",
+                      {loc.t("Local Path", "本地路径")}
+                    }
+                    input {
+                      class: "studio-form-input",
+                      "data-testid": "studio-git-path-input",
+                      r#type: "text",
+                      placeholder: loc.t("/path/to/git/repo", "/path/to/git/repo"),
+                      value: "{cur_git_path}",
+                      oninput: move |ev: FormEvent| git_import_path.set(ev.value()),
+                    }
+                  }
+                  div {
+                    class: "studio-font-actions",
+                    Button {
+                      variant: ButtonVariant::Outline,
+                      size: ButtonSize::Xs,
+                      onclick: move |_| {
+                        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                          git_import_path.set(dir.display().to_string());
+                        }
+                      },
+                      {loc.t("Choose Repo Folder…", "选择仓库目录…")}
+                    }
+                    Button {
+                      variant: ButtonVariant::Ghost,
+                      size: ButtonSize::Xs,
+                      onclick: move |_| {
+                        if let Some(file) = rfd::FileDialog::new().pick_file() {
+                          git_import_path.set(file.display().to_string());
+                        }
+                      },
+                      {loc.t("Choose Single File…", "选择单个文件…")}
+                    }
+                  }
+                }
+
+                div {
+                  class: "studio-section",
+                  div {
+                    class: "studio-section-title",
+                    {loc.t("Commit Range & Storyboard Mode", "提交范围与故事板模式")}
+                  }
+                  label {
+                    class: "studio-form-field",
+                    span {
+                      class: "studio-form-label",
+                      {loc.t("Git Range / Ref", "Git 范围或提交引用")}
+                    }
+                    input {
+                      class: "studio-form-input",
+                      "data-testid": "studio-git-range-input",
+                      r#type: "text",
+                      placeholder: "HEAD~1..HEAD / HEAD / STAGED / WORKTREE",
+                      value: "{cur_git_range}",
+                      oninput: move |ev: FormEvent| git_import_range.set(ev.value()),
+                    }
+                  }
+                  div {
+                    class: "studio-font-actions",
+                    for preset_ref in ["HEAD~1..HEAD", "HEAD", "STAGED", "WORKTREE"] {
+                      Button {
+                        key: "git-ref-{preset_ref}",
+                        variant: ButtonVariant::Ghost,
+                        size: ButtonSize::Xs,
+                        onclick: move |_| git_import_range.set(preset_ref.to_owned()),
+                        "{preset_ref}"
+                      }
+                    }
+                  }
+                  div {
+                    class: "studio-kv",
+                    span { class: "studio-kv-key", {loc.t("Mode", "模式")} }
+                    div {
+                      class: "studio-seg-group",
+                      "data-testid": "studio-git-mode-toggle",
+                      button {
+                        r#type: "button",
+                        class: "studio-seg-btn",
+                        "data-active": if cur_multi_file { "true" } else { "false" },
+                        onclick: move |_| git_import_multi_file.set(true),
+                        {loc.t("Multi-File Storyboard", "跨文件故事板")}
+                      }
+                      button {
+                        r#type: "button",
+                        class: "studio-seg-btn",
+                        "data-active": if !cur_multi_file { "true" } else { "false" },
+                        onclick: move |_| git_import_multi_file.set(false),
+                        {loc.t("Single Diff", "单文件 Diff")}
+                      }
+                    }
+                  }
+                  if cur_multi_file {
+                    div {
+                      class: "studio-kv",
+                      span { class: "studio-kv-key", {loc.t("Max Steps", "最大步数")} }
+                      div {
+                        class: "studio-size-stepper",
+                        Button {
+                          variant: ButtonVariant::Outline,
+                          size: ButtonSize::Xs,
+                          disabled: cur_max_steps <= 2,
+                          onclick: move |_| {
+                            git_import_max_steps.set(cur_max_steps.saturating_sub(1).max(2));
+                          },
+                          "−"
+                        }
+                        span {
+                          class: "studio-size-readout",
+                          "{cur_max_steps}"
+                        }
+                        Button {
+                          variant: ButtonVariant::Outline,
+                          size: ButtonSize::Xs,
+                          disabled: cur_max_steps >= 12,
+                          onclick: move |_| {
+                            git_import_max_steps.set((cur_max_steps + 1).min(12));
+                          },
+                          "+"
+                        }
+                      }
+                    }
+                  }
+                  p {
+                    class: "text-xs text-muted-foreground",
+                    style: "margin: 0; line-height: 1.45;",
+                    {loc.t(
+                      "Lockfiles and binaries are skipped automatically. Press Cmd/Ctrl+Z anytime to restore your previous card.",
+                      "自动跳过锁文件与二进制资源；导入后可随时按 ⌘Z / Ctrl+Z 撤销恢复原卡片。",
+                    )}
+                  }
+                }
+              }
+
+              div {
+                class: "studio-modal-footer",
+                span {
+                  class: "studio-modal-path",
+                  title: "{cur_git_path}",
+                  "{cur_git_path}"
+                }
+                div {
+                  class: "studio-modal-actions",
+                  Button {
+                    variant: ButtonVariant::Outline,
+                    size: ButtonSize::Xs,
+                    onclick: move |_| git_import_open.set(false),
+                    {loc.t("Cancel", "取消")}
+                  }
+                  Button {
+                    variant: ButtonVariant::Primary,
+                    size: ButtonSize::Xs,
+                    "data-testid": "studio-git-submit-btn",
+                    onclick: move |_| {
+                      let raw_path = git_import_path();
+                      let target = raw_path.trim();
+                      if target.is_empty() {
+                        push_notice(
+                          loc.t("Git Import Failed", "Git 导入失败"),
+                          loc
+                            .t("Please select a Git repository or file path.", "请先选择 Git 仓库目录或文件路径。")
+                            .to_owned(),
+                          NoticeLevel::Warning,
+                        );
+                        return;
+                      }
+                      let range = git_import_range();
+                      let multi = git_import_multi_file();
+                      let max_s = git_import_max_steps();
+                      let res = workspace.write().import_git_in_place(
+                        Path::new(target),
+                        &range,
+                        multi,
+                        max_s,
+                      );
+                      match res {
+                        Ok(summary) => {
+                          is_playing.set(false);
+                          git_import_open.set(false);
+                          focus_source_line.set(None);
+                          selected_callout.set(None);
+                          context_menu.set(None);
+                          fit_stage_camera();
+                          let detail = if loc == UiLocale::Zh {
+                            format!(
+                              "已从 {} 提取 {}（{} 个文件，{} 步）。支持 ⌘Z 撤销。",
+                              summary.range_label,
+                              summary.card_kind,
+                              summary.file_count,
+                              summary.step_count
+                            )
+                          } else {
+                            format!(
+                              "Extracted {} from {} ({} file(s), {} step(s)). Press Cmd/Ctrl+Z to undo.",
+                              summary.card_kind,
+                              summary.range_label,
+                              summary.file_count,
+                              summary.step_count
+                            )
+                          };
+                          push_notice(
+                            loc.t("Imported Git Storyboard", "已导入 Git 故事板"),
+                            detail,
+                            NoticeLevel::Success,
+                          );
+                        }
+                        Err(err) => push_notice(
+                          loc.t("Git Import Failed", "Git 导入失败"),
+                          err,
+                          NoticeLevel::Error,
+                        ),
+                      }
+                    },
+                    {loc.t("Import", "立即导入")}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
     // Toast viewport strictly mounted OUTSIDE ResizablePanelGroup (`overflow-hidden`).
     SonnerViewport {
       placement: SonnerPlacement::BottomRight,
@@ -4047,6 +4388,7 @@ mod tests {
       );
       assert!(html.contains(r#"data-testid="studio-new-card-select""#));
       assert!(html.contains(r#"data-testid="studio-import-source-btn""#));
+      assert!(html.contains(r#"data-testid="studio-import-git-btn""#));
       assert!(html.contains(r#"data-testid="studio-save-as-btn""#));
       assert!(html.contains(r#"data-testid="studio-input-watermark""#));
       if sample == BuiltInSample::VideoSequence {
@@ -4282,6 +4624,12 @@ mod tests {
         initial_editor_font_size: Some(15),
         ..StudioLaunchConfig::default()
       },
+      StudioLaunchConfig {
+        initial_sample: BuiltInSample::PptSingle,
+        initial_locale: Some(UiLocale::Zh),
+        initial_git_import_open: true,
+        ..StudioLaunchConfig::default()
+      },
     ];
 
     let mut missing = BTreeSet::new();
@@ -4345,6 +4693,34 @@ mod tests {
     assert!(
       settings_modal_pos > settings_main_end,
       "settings modal MUST be mounted outside ResizablePanelGroup (<main>) and CSS transform"
+    );
+
+    // Verify Git Import modal mounts strictly OUTSIDE ResizablePanelGroup (`</main>`)
+    // and renders clean bilingual Chinese controls.
+    let git_cfg = StudioLaunchConfig {
+      initial_sample: BuiltInSample::PptSingle,
+      initial_locale: Some(UiLocale::Zh),
+      initial_git_import_open: true,
+      ..StudioLaunchConfig::default()
+    };
+    let mut git_dom = VirtualDom::new_with_props(StudioApp, StudioAppProps { config: git_cfg });
+    git_dom.rebuild_in_place();
+    let git_html = dioxus_ssr::render(&git_dom);
+    assert!(git_html.contains(r#"data-testid="studio-import-git-btn""#));
+    assert!(git_html.contains(r#"data-testid="studio-git-import-modal""#));
+    assert!(git_html.contains(r#"data-testid="studio-git-path-input""#));
+    assert!(git_html.contains(r#"data-testid="studio-git-range-input""#));
+    assert!(git_html.contains(r#"data-testid="studio-git-mode-toggle""#));
+    assert!(git_html.contains(r#"data-testid="studio-git-submit-btn""#));
+    assert!(git_html.contains("导入 Git 提交 / Diff"));
+    assert!(git_html.contains("跨文件故事板"));
+    let git_main_end = git_html.find("</main>").expect("</main> present");
+    let git_modal_pos = git_html
+      .find(r#"data-testid="studio-git-import-modal""#)
+      .expect("git import modal present");
+    assert!(
+      git_modal_pos > git_main_end,
+      "git import modal MUST be mounted outside ResizablePanelGroup (<main>) and CSS transform"
     );
 
     // Verify CSS helper sanitizes unsafe characters and clamps out-of-range sizes.

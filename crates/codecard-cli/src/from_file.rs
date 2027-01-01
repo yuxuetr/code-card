@@ -17,7 +17,10 @@ use codecard_core::ir::{
   Tone, TransitionKind,
 };
 pub use codecard_core::source::infer_language_from_path;
-use codecard_core::source::{derive_slug as core_derive_slug, display_path_label, slice_lines};
+use codecard_core::source::{
+  GitFileChange, GitStoryboardOptions, derive_slug as core_derive_slug, display_path_label,
+  slice_lines, synthesize_git_multifile_storyboard,
+};
 use serde_json::json;
 
 use crate::IrFormatArg;
@@ -56,7 +59,10 @@ pub struct FromFileArgs {
   /// When combined with `--git <range>`, extract each touching commit as a `sequence` step.
   #[arg(long)]
   pub sequence: bool,
-  /// Maximum number of commits to include when extracting `--git <range> --sequence`.
+  /// Synthesize a multi-file PR / commit storyboard (Cover + IDE multi-file tabs + focused diffs).
+  #[arg(long)]
+  pub multi_file: bool,
+  /// Maximum number of commits or files to include in `--sequence` or `--multi-file`.
   #[arg(long, default_value_t = 6)]
   pub max_steps: usize,
   /// Substring(s) to emphasize as semantic `focus.items` (repeatable).
@@ -98,6 +104,7 @@ pub struct ExtractOptions {
   pub lines: Option<String>,
   pub git: Option<String>,
   pub sequence: bool,
+  pub multi_file: bool,
   pub max_steps: usize,
   pub focus: Vec<String>,
   pub focus_mode: FocusMode,
@@ -128,6 +135,7 @@ pub fn run_from_file(
     lines: args.lines,
     git: args.git,
     sequence: args.sequence,
+    multi_file: args.multi_file,
     max_steps: args.max_steps.clamp(1, 20),
     focus: args.focus,
     focus_mode: FocusMode::from(args.focus_mode),
@@ -189,6 +197,10 @@ pub fn run_from_file(
 
 /// Deterministically builds a CodeCard IR [`Document`] from a local source file or Git range.
 pub fn extract_document(opts: &ExtractOptions) -> Result<Document, String> {
+  if opts.multi_file {
+    return extract_git_multifile_storyboard(opts);
+  }
+
   let language = opts
     .lang
     .clone()
@@ -487,6 +499,191 @@ fn extract_git_sequence(
   Ok((card, title, CanvasPreset::Video16x9))
 }
 
+fn extract_git_multifile_storyboard(opts: &ExtractOptions) -> Result<Document, String> {
+  let (repo_root, _) = resolve_git_repo_and_relpath(&opts.file)?;
+  let range_label = match opts.git.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    Some(spec) => spec.to_owned(),
+    None => default_git_range(&repo_root),
+  };
+
+  let (changes, commit_subject) = collect_git_multifile_changes(&repo_root, &range_label)?;
+  synthesize_git_multifile_storyboard(
+    &changes,
+    &GitStoryboardOptions {
+      range_label,
+      commit_subject,
+      max_steps: opts.max_steps.clamp(2, 20),
+      preset: opts.preset.unwrap_or(CanvasPreset::Video16x9),
+      theme: opts.theme.unwrap_or(ThemePreset::TokyoNight),
+      font_family: opts.font_family.clone(),
+      focus_mode: opts.focus_mode,
+      dedent: opts.dedent,
+      slug: opts.slug.clone(),
+      title: opts.title.clone(),
+    },
+  )
+}
+
+fn default_git_range(repo_root: &Path) -> String {
+  if run_git(repo_root, &["rev-parse", "--verify", "HEAD~1"]).is_ok() {
+    "HEAD~1..HEAD".to_owned()
+  } else if run_git(repo_root, &["rev-parse", "--verify", "HEAD"]).is_ok() {
+    "HEAD".to_owned()
+  } else {
+    "WORKTREE".to_owned()
+  }
+}
+
+fn is_skippable_storyboard_path(path: &str) -> bool {
+  let lower = path.to_ascii_lowercase();
+  let file_name = Path::new(&lower)
+    .file_name()
+    .and_then(|s| s.to_str())
+    .unwrap_or(&lower);
+  if matches!(
+    file_name,
+    "cargo.lock" | "package-lock.json" | "pnpm-lock.yaml" | "yarn.lock" | "poetry.lock" | "uv.lock"
+  ) {
+    return true;
+  }
+  matches!(
+    Path::new(&lower).extension().and_then(|e| e.to_str()),
+    Some(
+      "png"
+        | "jpg"
+        | "jpeg"
+        | "gif"
+        | "webp"
+        | "ico"
+        | "icns"
+        | "pdf"
+        | "wasm"
+        | "packdump"
+        | "ttf"
+        | "otf"
+        | "woff"
+        | "woff2"
+        | "zip"
+        | "tar"
+        | "gz"
+        | "pptx"
+        | "mp4"
+        | "mov"
+        | "webm"
+        | "apng"
+        | "mp3"
+        | "wav"
+    )
+  )
+}
+
+fn collect_git_multifile_changes(
+  repo_root: &Path,
+  git_spec: &str,
+) -> Result<(Vec<GitFileChange>, Option<String>), String> {
+  let trimmed = git_spec.trim();
+  let is_staged = trimmed.eq_ignore_ascii_case("staged") || trimmed.eq_ignore_ascii_case("index");
+  let is_worktree =
+    trimmed.eq_ignore_ascii_case("worktree") || trimmed.eq_ignore_ascii_case("unstaged");
+  let is_range = trimmed.contains("..");
+
+  let name_status_raw = if is_staged {
+    run_git(repo_root, &["diff", "--cached", "--name-status"])?
+  } else if is_worktree {
+    run_git(repo_root, &["diff", "--name-status"])?
+  } else if is_range {
+    run_git(repo_root, &["diff", "--name-status", trimmed])?
+  } else {
+    run_git(
+      repo_root,
+      &["show", "--format=", "--name-status", "--root", trimmed],
+    )?
+  };
+
+  let head_ref_for_subject = if is_staged || is_worktree {
+    None
+  } else if let Some((_, right)) = trimmed.split_once("...") {
+    Some(if right.is_empty() { "HEAD" } else { right })
+  } else if let Some((_, right)) = trimmed.split_once("..") {
+    Some(if right.is_empty() { "HEAD" } else { right })
+  } else {
+    Some(trimmed)
+  };
+  let commit_subject = head_ref_for_subject
+    .and_then(|rev| run_git(repo_root, &["show", "-s", "--format=%s", rev]).ok())
+    .map(|s| s.trim().to_owned())
+    .filter(|s| !s.is_empty());
+
+  let mut changes = Vec::new();
+  for line in name_status_raw.lines() {
+    let trimmed_line = line.trim();
+    if trimmed_line.is_empty() {
+      continue;
+    }
+    let cols: Vec<&str> = trimmed_line.split('\t').collect();
+    if cols.len() < 2 {
+      continue;
+    }
+    let status = cols[0].chars().next().unwrap_or('M').to_string();
+    let rel_path = if cols.len() >= 3 && (status == "R" || status == "C") {
+      cols[2].trim().to_owned()
+    } else {
+      cols[1].trim().to_owned()
+    };
+    if rel_path.is_empty() || is_skippable_storyboard_path(&rel_path) {
+      continue;
+    }
+
+    let raw_diff = if is_staged {
+      run_git(repo_root, &["diff", "--cached", "-U3", "--", &rel_path]).unwrap_or_default()
+    } else if is_worktree {
+      run_git(repo_root, &["diff", "-U3", "--", &rel_path]).unwrap_or_default()
+    } else if is_range {
+      run_git(repo_root, &["diff", "-U3", trimmed, "--", &rel_path]).unwrap_or_default()
+    } else {
+      run_git(
+        repo_root,
+        &[
+          "show",
+          "--format=",
+          "-U3",
+          "--root",
+          trimmed,
+          "--",
+          &rel_path,
+        ],
+      )
+      .unwrap_or_default()
+    };
+    let patch = extract_unified_hunks(&raw_diff);
+    let after_content = if patch.trim().is_empty() && status != "D" {
+      if is_worktree {
+        fs::read_to_string(repo_root.join(&rel_path)).ok()
+      } else if is_staged {
+        run_git(repo_root, &["show", &format!(":{rel_path}")]).ok()
+      } else if let Some(rev) = head_ref_for_subject {
+        run_git(repo_root, &["show", &format!("{rev}:{rel_path}")]).ok()
+      } else {
+        None
+      }
+    } else {
+      None
+    };
+
+    if patch.trim().is_empty() && after_content.is_none() {
+      continue;
+    }
+    changes.push(GitFileChange {
+      path: rel_path,
+      status,
+      patch,
+      after_content,
+    });
+  }
+
+  Ok((changes, commit_subject))
+}
+
 fn auto_changed_line_focus(
   prev: &[String],
   cur: &[String],
@@ -731,6 +928,7 @@ mod tests {
       lines: Some("2..=6".to_owned()),
       git: None,
       sequence: false,
+      multi_file: false,
       max_steps: 6,
       focus: vec!["let b = a + 2;".to_owned()],
       focus_mode: FocusMode::Spotlight,
@@ -828,6 +1026,7 @@ mod tests {
       lines: None,
       git: Some("HEAD~1..HEAD".to_owned()),
       sequence: false,
+      multi_file: false,
       max_steps: 6,
       focus: Vec::new(),
       focus_mode: FocusMode::Spotlight,
@@ -852,6 +1051,7 @@ mod tests {
       lines: None,
       git: Some("HEAD~2..HEAD".to_owned()),
       sequence: true,
+      multi_file: false,
       max_steps: 6,
       focus: Vec::new(),
       focus_mode: FocusMode::Spotlight,
@@ -879,6 +1079,73 @@ mod tests {
     let sb =
       build_storyboard(&seq_doc, &mut engine, TextRenderMode::BrowserClean).expect("storyboard");
     assert_eq!(sb.steps.len(), 3);
+
+    // 3. Multi-file PR / commit storyboard (`--git HEAD~1..HEAD --multi-file`), verifying
+    //    Cover + IDE Tabs + lockfile filtering + 0 errors / 0 warnings under strict render audit.
+    let client_ts = repo.join("client.ts");
+    fs::write(
+      &client_ts,
+      "export async function verifyToken(token: string): Promise<boolean> {\n  const res = await fetch('/api/verify', { method: 'POST', body: token });\n  return res.ok;\n}\n",
+    )
+    .expect("write client.ts");
+    fs::write(
+      &auth_rs,
+      "use subtle::ConstantTimeEq;\n\npub fn verify(sig: &[u8], expected: &[u8]) -> bool {\n  if sig.is_empty() {\n    return false;\n  }\n  sig.len() == expected.len() && bool::from(sig.ct_eq(expected))\n}\n",
+    )
+    .expect("v4 auth.rs");
+    fs::write(repo.join("Cargo.lock"), "# lockfile noise\nversion = 4\n").expect("write lock");
+    git_ok(&["add", "auth.rs", "client.ts", "Cargo.lock"]);
+    git_ok(&[
+      "commit",
+      "-m",
+      "feat(auth): add TS client and empty-sig guard",
+    ]);
+
+    let pr_doc = extract_document(&ExtractOptions {
+      file: repo.clone(),
+      lines: None,
+      git: Some("HEAD~1..HEAD".to_owned()),
+      sequence: false,
+      multi_file: true,
+      max_steps: 6,
+      focus: Vec::new(),
+      focus_mode: FocusMode::Spotlight,
+      lang: None,
+      slug: None,
+      title: None,
+      preset: Some(CanvasPreset::Video16x9),
+      theme: Some(ThemePreset::TokyoNight),
+      font_family: None,
+      dedent: true,
+    })
+    .expect("extract multi-file storyboard");
+
+    assert_eq!(pr_doc.theme.chrome, codecard_core::ir::ChromeStyle::Tabs);
+    let Card::Sequence(ref pr_seq) = pr_doc.card else {
+      panic!("expected sequence card for multi-file PR storyboard");
+    };
+    assert_eq!(
+      pr_seq.steps.len(),
+      3,
+      "Cover + auth.rs + client.ts (Cargo.lock skipped)"
+    );
+    assert!(pr_seq.steps[0].cover.is_some());
+    assert_eq!(
+      pr_seq.steps[0].cover.as_ref().expect("cover").title,
+      "feat(auth): add TS client and empty-sig guard"
+    );
+    let step_files: Vec<Option<&str>> = pr_seq.steps[1..]
+      .iter()
+      .map(|s| s.filename.as_deref())
+      .collect();
+    assert_eq!(step_files, vec![Some("auth.rs"), Some("client.ts")]);
+
+    let pr_rep = codecard_core::lint::validate_document_with_options(&pr_doc, &mut engine, true);
+    assert!(
+      pr_rep.is_strict_ok(),
+      "multi-file git storyboard must pass strict 24-gate + render audit: {:?}",
+      pr_rep.diagnostics
+    );
 
     let _ = fs::remove_dir_all(&repo);
   }

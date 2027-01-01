@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use codecard_core::anchor::resolve_anchor;
@@ -32,7 +33,9 @@ use codecard_core::lint::{FixResult, fix_document, validate_document};
 use codecard_core::render::export::{RenderedPixmap, render_svg_to_pixmap_with_fontdb};
 use codecard_core::render::{SvgTarget, render_document_step_svg};
 use codecard_core::source::{
-  build_single_card_from_source, has_explicit_ir_extension, has_yaml_or_json_extension,
+  GitFileChange, GitStoryboardOptions, build_single_card_from_source, derive_slug,
+  display_path_label, has_explicit_ir_extension, has_yaml_or_json_extension,
+  infer_language_from_path, synthesize_git_multifile_storyboard,
 };
 use codecard_core::text::{
   CodeFontPolicy, DEFAULT_CODE_FONT_FAMILY, FontBundle, FontRole, TextEngine, TextRenderMode,
@@ -122,6 +125,15 @@ pub enum PathOpenKind {
     emitted_steps: usize,
     semantic_anchors: usize,
   },
+}
+
+/// Summary returned after importing a Git commit / diff / multi-file PR storyboard in Studio.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitImportSummary {
+  pub range_label: String,
+  pub card_kind: String,
+  pub file_count: usize,
+  pub step_count: usize,
 }
 
 /// Kind selector for creating a new deterministic data-structure widget inside `visual.items[]`.
@@ -980,6 +992,146 @@ impl StudioWorkspace {
       return Ok((ws, PathOpenKind::IrFile));
     }
     Self::import_source_file_with_fonts(path_ref, font_options)
+  }
+
+  /// Imports a Git commit, range (`HEAD~1..HEAD`), `STAGED`, or `WORKTREE` diff directly
+  /// into the active workspace (multi-file Cover + IDE Tabs `sequence` storyboard or
+  /// single-file `diff` card) with full atomic Undo/Redo support.
+  pub fn import_git_in_place(
+    &mut self,
+    repo_or_file: &Path,
+    git_range: &str,
+    multi_file: bool,
+    max_steps: usize,
+  ) -> Result<GitImportSummary, String> {
+    let (repo_root, rel_opt) = resolve_studio_git_repo(repo_or_file)?;
+    let trimmed = git_range.trim();
+    let range_label = if trimmed.is_empty() {
+      studio_default_git_range(&repo_root)
+    } else {
+      trimmed.to_owned()
+    };
+
+    let preferred_theme = self.doc.theme.preset;
+    let font_family = self
+      .doc
+      .theme
+      .font_family
+      .clone()
+      .or_else(|| self.font_options.default_font_family.clone());
+
+    let (next_doc, file_count) = if multi_file {
+      let (changes, commit_subject) = studio_collect_git_changes(&repo_root, &range_label)?;
+      let count = changes.len();
+      let doc = synthesize_git_multifile_storyboard(
+        &changes,
+        &GitStoryboardOptions {
+          range_label: range_label.clone(),
+          commit_subject,
+          max_steps: max_steps.clamp(2, 20),
+          preset: CanvasPreset::Video16x9,
+          theme: preferred_theme,
+          font_family,
+          focus_mode: FocusMode::Spotlight,
+          dedent: true,
+          slug: None,
+          title: None,
+        },
+      )?;
+      (doc, count)
+    } else {
+      let target_rel = match rel_opt {
+        Some(rel) if !rel.is_empty() => rel,
+        _ => {
+          let (changes, _) = studio_collect_git_changes(&repo_root, &range_label)?;
+          changes
+            .into_iter()
+            .next()
+            .map(|c| c.path)
+            .ok_or_else(|| format!("no changed text files found in '{range_label}'"))?
+        }
+      };
+      let patch = studio_git_file_patch(&repo_root, &range_label, &target_rel)?;
+      if patch.trim().is_empty() {
+        return Err(format!(
+          "no git diff hunks found for '{target_rel}' in '{range_label}'"
+        ));
+      }
+      let target_path = Path::new(&target_rel);
+      let display_name = display_path_label(target_path);
+      let language = infer_language_from_path(target_path).to_owned();
+      let doc = Document {
+        version: IR_VERSION.to_owned(),
+        meta: Meta {
+          slug: derive_slug(target_path, Some(&range_label)),
+          title: format!("{display_name} ({range_label})"),
+          subtitle: None,
+          badges: Vec::new(),
+          caption: None,
+          watermark: None,
+          alt: None,
+          forbidden: Vec::new(),
+          allow_placeholders: false,
+        },
+        canvas: CanvasConfig {
+          preset: CanvasPreset::Ppt16x9,
+          transparent: true,
+          min_font_size: Some(CanvasPreset::Ppt16x9.recommended_min_font_size()),
+          ..CanvasConfig::default()
+        },
+        theme: ThemeConfig {
+          preset: preferred_theme,
+          font_family,
+          ..ThemeConfig::default()
+        },
+        card: Card::Diff(DiffCard {
+          filename: Some(display_name),
+          language,
+          line_start: 1,
+          view: DiffView::WordInline,
+          before: None,
+          after: None,
+          patch: Some(patch),
+          focus: None,
+          annotations: Vec::new(),
+          terminal: None,
+        }),
+        overrides: Overrides::default(),
+      };
+      (doc, 1)
+    };
+
+    let raw_yaml = next_doc.to_yaml().map_err(|e| e.to_string())?;
+    let card_kind = next_doc.card.kind_str().to_owned();
+    let step_count = match &next_doc.card {
+      Card::Sequence(seq) => seq.steps.len(),
+      _ => 1,
+    };
+
+    self.history.push_undo(HistoryEntry {
+      label: format!("Import Git ({range_label})"),
+      raw_source: self.raw_source.clone(),
+      doc: self.doc.clone(),
+      active_step: self.active_step,
+    });
+    self.file_path = None;
+    self.active_sample = None;
+    self.format = IrFormat::Yaml;
+    self.doc = next_doc;
+    self.raw_source = raw_yaml;
+    self.dirty = true;
+    self.active_step = 0;
+    self.preview_time_ms = 0;
+    self.parse_error = None;
+    self.parse_error_report = None;
+    self.rebuild_derived()?;
+
+    Ok(GitImportSummary {
+      range_label,
+      card_kind,
+      file_count,
+      step_count,
+    })
   }
 
   /// Constructs a workspace from raw YAML or JSON IR text (strict bundled fonts).
@@ -3802,6 +3954,240 @@ fn is_trace_jsonl_path(path: &Path) -> bool {
     .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl"))
 }
 
+fn studio_run_git(cwd: &Path, args: &[&str]) -> Result<String, String> {
+  let out = Command::new("git")
+    .current_dir(cwd)
+    .args(args)
+    .output()
+    .map_err(|e| format!("failed to run `git`: {e}"))?;
+  if !out.status.success() {
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+    return Err(format!("`git {}` failed: {stderr}", args.join(" ")));
+  }
+  Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn resolve_studio_git_repo(path: &Path) -> Result<(PathBuf, Option<String>), String> {
+  let abs = if path.is_absolute() {
+    path.to_path_buf()
+  } else {
+    std::env::current_dir()
+      .map_err(|e| format!("failed to resolve current directory: {e}"))?
+      .join(path)
+  };
+  let canon = std::fs::canonicalize(&abs).unwrap_or(abs);
+  let is_dir = canon.is_dir();
+  let probe_dir = if is_dir {
+    canon.clone()
+  } else {
+    canon
+      .parent()
+      .map(Path::to_path_buf)
+      .ok_or_else(|| format!("path has no parent directory: '{}'", path.display()))?
+  };
+  let root_raw = studio_run_git(&probe_dir, &["rev-parse", "--show-toplevel"])?;
+  let root_path = PathBuf::from(root_raw.trim());
+  let canon_root = std::fs::canonicalize(&root_path).unwrap_or(root_path);
+  let rel = if is_dir {
+    None
+  } else {
+    canon
+      .strip_prefix(&canon_root)
+      .ok()
+      .map(|p| p.to_string_lossy().replace('\\', "/"))
+      .filter(|s| !s.is_empty())
+  };
+  Ok((canon_root, rel))
+}
+
+fn studio_default_git_range(repo_root: &Path) -> String {
+  if studio_run_git(repo_root, &["rev-parse", "--verify", "HEAD~1"]).is_ok() {
+    "HEAD~1..HEAD".to_owned()
+  } else if studio_run_git(repo_root, &["rev-parse", "--verify", "HEAD"]).is_ok() {
+    "HEAD".to_owned()
+  } else {
+    "WORKTREE".to_owned()
+  }
+}
+
+fn studio_is_skippable_git_path(path: &str) -> bool {
+  let lower = path.to_ascii_lowercase();
+  let file_name = Path::new(&lower)
+    .file_name()
+    .and_then(|s| s.to_str())
+    .unwrap_or(&lower);
+  if matches!(
+    file_name,
+    "cargo.lock" | "package-lock.json" | "pnpm-lock.yaml" | "yarn.lock" | "poetry.lock" | "uv.lock"
+  ) {
+    return true;
+  }
+  matches!(
+    Path::new(&lower).extension().and_then(|e| e.to_str()),
+    Some(
+      "png"
+        | "jpg"
+        | "jpeg"
+        | "gif"
+        | "webp"
+        | "ico"
+        | "icns"
+        | "pdf"
+        | "wasm"
+        | "packdump"
+        | "ttf"
+        | "otf"
+        | "woff"
+        | "woff2"
+        | "zip"
+        | "tar"
+        | "gz"
+        | "pptx"
+        | "mp4"
+        | "mov"
+        | "webm"
+        | "apng"
+        | "mp3"
+        | "wav"
+    )
+  )
+}
+
+fn studio_extract_unified_hunks(raw_diff: &str) -> String {
+  let mut out = Vec::new();
+  let mut in_hunk = false;
+  for line in raw_diff.lines() {
+    if line.starts_with("@@ ") {
+      in_hunk = true;
+      out.push(line);
+    } else if in_hunk {
+      if line.starts_with("diff --git ") {
+        break;
+      }
+      if line.starts_with('+')
+        || line.starts_with('-')
+        || line.starts_with(' ')
+        || line.starts_with("\\ No newline")
+      {
+        out.push(line);
+      }
+    }
+  }
+  out.join("\n")
+}
+
+fn studio_git_file_patch(
+  repo_root: &Path,
+  git_spec: &str,
+  rel_path: &str,
+) -> Result<String, String> {
+  let trimmed = git_spec.trim();
+  let raw = if trimmed.eq_ignore_ascii_case("staged") || trimmed.eq_ignore_ascii_case("index") {
+    studio_run_git(repo_root, &["diff", "--cached", "-U3", "--", rel_path])?
+  } else if trimmed.eq_ignore_ascii_case("worktree") || trimmed.eq_ignore_ascii_case("unstaged") {
+    studio_run_git(repo_root, &["diff", "-U3", "--", rel_path])?
+  } else if trimmed.contains("..") {
+    studio_run_git(repo_root, &["diff", "-U3", trimmed, "--", rel_path])?
+  } else {
+    studio_run_git(
+      repo_root,
+      &[
+        "show",
+        "--format=",
+        "-U3",
+        "--root",
+        trimmed,
+        "--",
+        rel_path,
+      ],
+    )?
+  };
+  Ok(studio_extract_unified_hunks(&raw))
+}
+
+fn studio_collect_git_changes(
+  repo_root: &Path,
+  git_spec: &str,
+) -> Result<(Vec<GitFileChange>, Option<String>), String> {
+  let trimmed = git_spec.trim();
+  let is_staged = trimmed.eq_ignore_ascii_case("staged") || trimmed.eq_ignore_ascii_case("index");
+  let is_worktree =
+    trimmed.eq_ignore_ascii_case("worktree") || trimmed.eq_ignore_ascii_case("unstaged");
+  let is_range = trimmed.contains("..");
+
+  let name_status_raw = if is_staged {
+    studio_run_git(repo_root, &["diff", "--cached", "--name-status"])?
+  } else if is_worktree {
+    studio_run_git(repo_root, &["diff", "--name-status"])?
+  } else if is_range {
+    studio_run_git(repo_root, &["diff", "--name-status", trimmed])?
+  } else {
+    studio_run_git(
+      repo_root,
+      &["show", "--format=", "--name-status", "--root", trimmed],
+    )?
+  };
+
+  let head_ref_for_subject = if is_staged || is_worktree {
+    None
+  } else if let Some((_, right)) = trimmed.split_once("...") {
+    Some(if right.is_empty() { "HEAD" } else { right })
+  } else if let Some((_, right)) = trimmed.split_once("..") {
+    Some(if right.is_empty() { "HEAD" } else { right })
+  } else {
+    Some(trimmed)
+  };
+  let commit_subject = head_ref_for_subject
+    .and_then(|rev| studio_run_git(repo_root, &["show", "-s", "--format=%s", rev]).ok())
+    .map(|s| s.trim().to_owned())
+    .filter(|s| !s.is_empty());
+
+  let mut changes = Vec::new();
+  for line in name_status_raw.lines() {
+    let trimmed_line = line.trim();
+    if trimmed_line.is_empty() {
+      continue;
+    }
+    let cols: Vec<&str> = trimmed_line.split('\t').collect();
+    if cols.len() < 2 {
+      continue;
+    }
+    let status = cols[0].chars().next().unwrap_or('M').to_string();
+    let rel_path = if cols.len() >= 3 && (status == "R" || status == "C") {
+      cols[2].trim().to_owned()
+    } else {
+      cols[1].trim().to_owned()
+    };
+    if rel_path.is_empty() || studio_is_skippable_git_path(&rel_path) {
+      continue;
+    }
+    let patch = studio_git_file_patch(repo_root, trimmed, &rel_path).unwrap_or_default();
+    let after_content = if patch.trim().is_empty() && status != "D" {
+      if is_worktree {
+        std::fs::read_to_string(repo_root.join(&rel_path)).ok()
+      } else if is_staged {
+        studio_run_git(repo_root, &["show", &format!(":{rel_path}")]).ok()
+      } else if let Some(rev) = head_ref_for_subject {
+        studio_run_git(repo_root, &["show", &format!("{rev}:{rel_path}")]).ok()
+      } else {
+        None
+      }
+    } else {
+      None
+    };
+    if patch.trim().is_empty() && after_content.is_none() {
+      continue;
+    }
+    changes.push(GitFileChange {
+      path: rel_path,
+      status,
+      patch,
+      after_content,
+    });
+  }
+  Ok((changes, commit_subject))
+}
+
 fn default_visual_widget(kind: VisualWidgetKind) -> VisualWidget {
   match kind {
     VisualWidgetKind::Array => VisualWidget::Array(VisualArray {
@@ -5068,5 +5454,82 @@ mod tests {
     ));
     assert!(trace_ws.preview.svg.contains("id=\"visual-panel\""));
     assert!(trace_ws.lint_report.is_strict_ok());
+  }
+
+  #[test]
+  fn git_import_storyboard_and_single_diff_support_atomic_undo_redo() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let repo = dir.path();
+    let git_ok = |args: &[&str]| {
+      let out = Command::new("git")
+        .current_dir(repo)
+        .args(args)
+        .env("GIT_AUTHOR_NAME", "CodeCard Studio")
+        .env("GIT_AUTHOR_EMAIL", "studio@codecard.dev")
+        .env("GIT_COMMITTER_NAME", "CodeCard Studio")
+        .env("GIT_COMMITTER_EMAIL", "studio@codecard.dev")
+        .output()
+        .expect("git");
+      assert!(
+        out.status.success(),
+        "git {:?} failed: {}",
+        args,
+        String::from_utf8_lossy(&out.stderr)
+      );
+    };
+
+    git_ok(&["init", "-b", "main"]);
+    std::fs::write(
+      repo.join("server.rs"),
+      "pub fn ping() -> &'static str {\n  \"ok\"\n}\n",
+    )
+    .expect("v1");
+    git_ok(&["add", "server.rs"]);
+    git_ok(&["commit", "-m", "chore: initial server"]);
+
+    std::fs::write(
+      repo.join("server.rs"),
+      "pub fn ping(ready: bool) -> &'static str {\n  if ready { \"ok\" } else { \"warming\" }\n}\n",
+    )
+    .expect("v2 server");
+    std::fs::write(
+      repo.join("client.ts"),
+      "export async function checkHealth() {\n  const res = await fetch('/health');\n  return res.text();\n}\n",
+    )
+    .expect("v2 client");
+    git_ok(&["add", "server.rs", "client.ts"]);
+    git_ok(&[
+      "commit",
+      "-m",
+      "feat(health): readiness probe across server and client",
+    ]);
+
+    let mut ws = StudioWorkspace::from_sample(BuiltInSample::PptSingle).expect("load ppt");
+    let orig_slug = ws.doc.meta.slug.clone();
+
+    let summary = ws
+      .import_git_in_place(repo, "HEAD~1..HEAD", true, 6)
+      .expect("import multi-file git storyboard");
+    assert_eq!(summary.card_kind, "sequence");
+    assert_eq!(summary.file_count, 2);
+    assert_eq!(summary.step_count, 3);
+    assert!(ws.lint_report.is_strict_ok());
+    assert!(ws.preview.svg.contains("id=\"cover-slide\""));
+
+    // Single-file diff mode works cleanly too.
+    let diff_sum = ws
+      .import_git_in_place(&repo.join("server.rs"), "HEAD~1..HEAD", false, 6)
+      .expect("import single file diff");
+    assert_eq!(diff_sum.card_kind, "diff");
+    assert_eq!(diff_sum.file_count, 1);
+    assert!(ws.lint_report.is_strict_ok());
+
+    // Two Undos restore the multi-file storyboard and then the original PPT card atomically.
+    ws.undo().expect("undo diff");
+    assert_eq!(ws.doc.card.kind_str(), "sequence");
+    ws.undo().expect("undo storyboard");
+    assert_eq!(ws.doc.meta.slug, orig_slug);
+    ws.redo().expect("redo storyboard");
+    assert_eq!(ws.doc.card.kind_str(), "sequence");
   }
 }
