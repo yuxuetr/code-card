@@ -241,8 +241,7 @@ When asked to deliver a complete technical presentation, architecture review pac
    - Align with narration SRT/TTS + SFX + burned subtitles: `codecard video render refactor.codecard.yaml --format webm-alpha --srt script.srt --burn-subtitles --sfx mechanical -o refactor.webm`.
    - Pair side-by-side with system diagram + voiceover: `codecard video composite --base arch.specdraw.yaml --overlay refactor.webm --layout split-h --audio voiceover.mp3 -o explainer.mp4`.
 3. **Living Engineering Docs & CI Gate (`.md` / `.mdx` / Slidev / Marp)**:
-   - Embed fenced ` ```specdraw ` and ` ```codecard ` blocks in Markdown; run `specdraw md docs/ --write` + `codecard md docs/ --write`, and enforce zero staleness in CI with `--check --strict`.
-   - For animated README walkthroughs without video hosting, embed `--format svg-anim` or `--format apng`.
+   - Embed fenced ` ```specdraw ` and ` ```codecard ` blocks in Markdown; fence attributes support `format=svg|png|svg-anim|apng|html-player` (responsive `<iframe>`) and `dual-theme` (`light=github-light dark=tokyo-night` emitting `<picture>` with `prefers-color-scheme: dark`). Run `specdraw md docs/ --write` + `codecard md docs/ --write [--dual-theme]`, and enforce zero staleness in CI with `--check --strict`.
 
 ## 6. Quick Diagnostic Repair Reference (All 15 Gates)
 

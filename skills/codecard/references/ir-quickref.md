@@ -164,6 +164,7 @@ visual:
 - **Audio SFX & Burned Subtitles (`codecard video render`)**: `--sfx none|subtle|mechanical` (44.1 kHz PCM/WAV aligned to typewriter keystrokes & step chimes), `--burn-subtitles` (with `--srt` or `--tts-json`, pure-vector bottom safe-zone pill outside camera zoom).
 - **Dual-Engine PPTX Injection (`codecard pptx inject`)**: Recognizes `{{code:<slug>}}`, `{{diagram:<slug>}}`, `{{specdraw:<slug>}}`, `{{asset:<slug>}}`, and `descr="codecard:/specdraw:/diagram:/asset:<slug>"`; supports `--specdraw <file.specdraw.yaml>`, `--specdraw-theme`, and `--asset <slug>=<path.png>`.
 - **SpecDraw Video Compositing (`codecard video composite`)**: `--base` accepts `.mp4`, `.png`/`.jpg`, or `.specdraw.yaml`; `--layout overlay|pip|split-h|split-v`, `--specdraw-theme dark|light`, `--bg #RRGGBB`, and `--audio <narration.mp3|wav>` (smartly mixes with overlay SFX).
+- **Rich Markdown Pipeline (`codecard md --write | --check` & MCP `codecard_md`)**: Fence attributes support `format=svg|png|svg-anim|apng|html-player`, `dual-theme`, `light=<preset>`, `dark=<preset>`, `fps=<N>`, `height=<px>`, `scale=<f>`, and `step=<idx>`. Dual-theme emits `<slug>.light.<ext>` + `<slug>.dark.<ext>` inside `<picture>` (`prefers-color-scheme: dark`); `html-player` injects a responsive `<iframe>`; `--check` verifies every asset & markup byte-for-byte.
 
 ## External Timeline Sync (`--srt` / `--tts-json`)
 

@@ -425,7 +425,7 @@ fn tool_definitions() -> Value {
     }),
     json!({
       "name": "codecard_md",
-      "description": "Scans Markdown / MDX / Slidev / Marp files or directories for fenced ```codecard blocks, incrementally renders SVG/PNG assets (`mode: \"write\"`), or runs a zero-write CI freshness gate (`mode: \"check\"`).",
+      "description": "Scans Markdown / MDX / Slidev / Marp files or directories for fenced ```codecard blocks, incrementally renders SVG/PNG/Animated-SVG/APNG/HTML-Player assets (with optional light/dark `dual_theme` `<picture>` output) in `mode: \"write\"`, or runs a zero-write CI freshness gate in `mode: \"check\"`.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -436,9 +436,12 @@ fn tool_definitions() -> Value {
           },
           "mode": { "type": "string", "enum": ["write", "check"], "description": "Whether to render & update Markdown links (`write`) or verify freshness (`check`)." },
           "assets_dir": { "type": "string", "description": "Relative asset output directory next to each Markdown file (default `codecards`)." },
-          "format": { "type": "string", "enum": ["svg", "png"], "description": "Default asset format (default `svg`)." },
-          "scale": { "type": "number", "description": "PNG scale factor when rendering PNG assets (default 2.0)." },
-          "assets_only": { "type": "boolean", "description": "Export assets without inserting or modifying Markdown image links." },
+          "format": { "type": "string", "enum": ["svg", "png", "svg-anim", "apng", "html-player"], "description": "Default asset format (default `svg`)." },
+          "dual_theme": { "type": "boolean", "description": "Render `.light` + `.dark` asset pairs and emit `<picture>` with `prefers-color-scheme: dark`." },
+          "light_theme": { "type": "string", "enum": theme_ids, "description": "Light theme preset for `dual_theme` (default `github-light`)." },
+          "dark_theme": { "type": "string", "enum": theme_ids, "description": "Dark theme preset for `dual_theme` (default `tokyo-night`)." },
+          "scale": { "type": "number", "description": "PNG/APNG scale factor (default 2.0)." },
+          "assets_only": { "type": "boolean", "description": "Export assets without inserting or modifying Markdown image/embed links." },
           "strict": { "type": "boolean", "description": "Fail when any block emits lint warnings." },
           "theme": { "type": "string", "enum": theme_ids, "description": "Optional theme preset override." }
         },
@@ -1546,11 +1549,13 @@ fn tool_md(engine: &mut TextEngine, args: &Value) -> Value {
     "check" => (false, true),
     other => return tool_err(format!("invalid mode '{other}'; expected write|check")),
   };
-  let format = match args.get("format").and_then(Value::as_str).unwrap_or("svg") {
-    "svg" => MdAssetFormat::Svg,
-    "png" => MdAssetFormat::Png,
-    other => return tool_err(format!("invalid format '{other}'; expected svg|png")),
-  };
+  let format =
+    match MdAssetFormat::parse_str(args.get("format").and_then(Value::as_str).unwrap_or("svg")) {
+      Some(f) => f,
+      None => {
+        return tool_err("invalid format; expected svg|png|svg-anim|apng|html-player");
+      }
+    };
   let theme_policy = match crate::ThemePolicy::resolve(args.get("theme").and_then(Value::as_str)) {
     Ok(p) => p,
     Err(e) => return tool_err(e),
@@ -1565,6 +1570,20 @@ fn tool_md(engine: &mut TextEngine, args: &Value) -> Value {
       .unwrap_or("codecards")
       .to_owned(),
     format,
+    dual_theme: args
+      .get("dual_theme")
+      .and_then(Value::as_bool)
+      .unwrap_or(false),
+    light_theme: args
+      .get("light_theme")
+      .and_then(Value::as_str)
+      .unwrap_or("github-light")
+      .to_owned(),
+    dark_theme: args
+      .get("dark_theme")
+      .and_then(Value::as_str)
+      .unwrap_or("tokyo-night")
+      .to_owned(),
     scale: args
       .get("scale")
       .and_then(Value::as_f64)
