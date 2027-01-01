@@ -119,13 +119,47 @@ html, body {
 
 .pg-timeline {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 10px 14px;
   background: #161d2f;
   border-top: 1px solid #27324d;
 }
 
+.pg-step-btn, .pg-step-select {
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid #334155;
+  background: #1e293b;
+  color: #f1f5f9;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pg-step-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.pg-step-primary {
+  border-color: #7aa2f7;
+  background: #3b82f6;
+  color: #ffffff;
+}
+
+.pg-step-pill {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid #334155;
+  background: #0f172a;
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  color: #e2e8f0;
+}
+
 .pg-timeline input[type="range"] {
   flex: 1;
+  min-width: 140px;
 }

@@ -14,7 +14,9 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::diagnostics::{Diagnostic, DiagnosticCode, ValidationReport};
-use crate::{IR_VERSION, IrFormat, detect_ir_format, is_supported_ir_version};
+use crate::{IR_VERSION, is_supported_ir_version};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{IrFormat, detect_ir_format};
 
 pub use syntax::{
   damerau_levenshtein, extract_location_from_message, suggest_closest, syntax_error_diagnostic,
@@ -86,7 +88,15 @@ impl Document {
   }
 
   /// Auto-detects JSON vs YAML input and parses a `Document`.
+  ///
+  /// On `wasm32`, YAML 1.2 (`serde-saphyr`) parses both YAML and JSON directly so the
+  /// entire 45-struct IR schema is not double-monomorphized across two serde deserializers.
   pub fn parse(input: &str) -> Result<Self, IrError> {
+    #[cfg(target_arch = "wasm32")]
+    {
+      Self::from_yaml(input)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     match detect_ir_format(input) {
       IrFormat::Json => Self::from_json(input),
       IrFormat::Yaml => Self::from_yaml(input),

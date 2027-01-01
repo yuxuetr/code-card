@@ -96,6 +96,37 @@ const tabsRendered = engine.renderSvg(tabsYaml, 1);
 assert.equal(tabsRendered.ok, true);
 assert.ok(tabsRendered.svg.includes("web/client.ts"));
 
+// v0.7 algorithm walkthroughs: Binary Search visual array, 2D DP matrix, and offline HTML player export.
+const bsearchYaml = readFileSync(
+  join(here, "../../fixtures/algorithm-binary-search.codecard.yaml"),
+  "utf8",
+);
+const bsearchRendered = engine.renderSvg(bsearchYaml, 3);
+assert.equal(bsearchRendered.ok, true);
+assert.ok(bsearchRendered.svg.includes('id="header-badges"'));
+assert.ok(bsearchRendered.svg.includes('id="visual-panel"'));
+const bsearchMid = engine.renderSequenceFrame(bsearchYaml, 2700);
+assert.equal(bsearchMid.ok, true);
+assert.ok(bsearchMid.svg.includes('id="visual-panel"'));
+
+const dpYaml = readFileSync(
+  join(here, "../../fixtures/algorithm-dp-knapsack.codecard.yaml"),
+  "utf8",
+);
+const dpRendered = engine.renderSvg(dpYaml, 1);
+assert.equal(dpRendered.ok, true);
+assert.ok(dpRendered.svg.includes('id="visual-panel"'));
+
+const htmlExport = engine.exportHtmlPlayer(bsearchYaml, false);
+assert.equal(htmlExport.ok, true);
+assert.ok(htmlExport.html.startsWith("<!DOCTYPE html>"));
+assert.ok(htmlExport.html.includes('data-step="3"'));
+assert.ok(!htmlExport.html.includes("<foreignObject"));
+assert.ok(!htmlExport.html.includes("backdrop-filter"));
+const htmlEmbed = engine.exportHtmlPlayer(bsearchYaml, true);
+assert.equal(htmlEmbed.ok, true);
+assert.ok(htmlEmbed.html.includes("cc-embed"));
+
 console.log(
-  `wasm_smoke_test.mjs: PASS (${mib.toFixed(2)} MiB, ${info.themes.length} themes, ${info.backdrops.length} backdrops, ${info.syntax_count} syntaxes, 0 'unsafe-eval', SVG + Animated SVG + Carousel + Value Lenses + IDE Tabs verified)`,
+  `wasm_smoke_test.mjs: PASS (${mib.toFixed(2)} MiB, ${info.themes.length} themes, ${info.backdrops.length} backdrops, ${info.syntax_count} syntaxes, 0 'unsafe-eval', SVG + Animated SVG + Visual Dock + Offline HTML Player verified)`,
 );

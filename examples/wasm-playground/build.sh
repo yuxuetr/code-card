@@ -22,8 +22,9 @@ mkdir -p "$OUT_DIR"
 cp "$WASM_IN" "$WASM_OUT"
 
 if command -v wasm-opt >/dev/null 2>&1; then
-  echo "==> Running wasm-opt -Oz..."
-  wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int "$WASM_OUT" -o "$WASM_OUT"
+  echo "==> Running wasm-opt -Oz --converge..."
+  wasm-opt -Oz --converge --low-memory-unused --strip-debug --strip-producers \
+    --enable-bulk-memory --enable-nontrapping-float-to-int "$WASM_OUT" -o "$WASM_OUT"
 fi
 
 BYTES=$(wc -c < "$WASM_OUT" | tr -d ' ')

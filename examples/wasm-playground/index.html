@@ -19,10 +19,12 @@
       </div>
       <div class="pg-actions">
         <select id="sample-select" aria-label="Built-in sample">
+          <option value="bsearch">Algorithm · Binary Search (Visual)</option>
+          <option value="knapsack">Algorithm · 2D DP Knapsack (Matrix)</option>
+          <option value="trace">Algorithm · Sliding Window (Array)</option>
           <option value="ppt">PPT 16:9 · Spotlight</option>
           <option value="social">Social · Gradient + Watermark</option>
           <option value="carousel">Social 3:4 · Cover + Carousel</option>
-          <option value="trace">Algorithm · Live Value Lenses</option>
           <option value="tabs">IDE Tabs · Multi-File Fullstack</option>
           <option value="diff">Diff · Constant-Time Auth</option>
           <option value="sequence">Video · 3-Step Magic Move</option>
@@ -30,6 +32,7 @@
         <select id="theme-select" aria-label="Theme preset (20 built-in)"></select>
         <select id="backdrop-select" aria-label="Gradient backdrop (10 built-in)"></select>
         <button id="download-svg" type="button">Download SVG</button>
+        <button id="download-html" type="button">Interactive HTML</button>
         <button id="download-anim-svg" type="button" hidden>Animated SVG</button>
       </div>
     </header>
@@ -43,7 +46,17 @@
       <section class="pg-preview-pane">
         <div id="svg-stage" class="pg-stage"></div>
         <div id="timeline-bar" class="pg-timeline" hidden>
-          <span id="timeline-readout">00:00.00</span>
+          <button id="step-prev" type="button" class="pg-step-btn" title="Previous step">◀ Prev</button>
+          <button id="step-play" type="button" class="pg-step-btn pg-step-primary" title="Play / Pause">▶ Play</button>
+          <button id="step-next" type="button" class="pg-step-btn" title="Next step">Next ▶</button>
+          <select id="step-speed" class="pg-step-select" aria-label="Playback speed">
+            <option value="0.5">0.5x</option>
+            <option value="1" selected>1.0x</option>
+            <option value="1.5">1.5x</option>
+            <option value="2">2.0x</option>
+          </select>
+          <span id="step-counter" class="pg-step-pill">1 / 1</span>
+          <span id="timeline-readout" class="pg-meta">0.00s</span>
           <input id="timeline-slider" type="range" min="0" max="6000" step="33" value="0" />
         </div>
       </section>
