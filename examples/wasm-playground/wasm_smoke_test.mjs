@@ -127,6 +127,57 @@ const htmlEmbed = engine.exportHtmlPlayer(bsearchYaml, true);
 assert.equal(htmlEmbed.ok, true);
 assert.ok(htmlEmbed.html.includes("cc-embed"));
 
+// v0.8 Tree (Binary Heap), Graph (Dijkstra), and browser-side trace.jsonl compiler.
+const heapYaml = readFileSync(
+  join(here, "../../fixtures/algorithm-binary-heap.codecard.yaml"),
+  "utf8",
+);
+const heapRendered = engine.renderSvg(heapYaml, 1);
+assert.equal(heapRendered.ok, true);
+assert.ok(heapRendered.svg.includes('class="visual-tree"'));
+const heapMid = engine.renderSequenceFrame(heapYaml, 2700);
+assert.equal(heapMid.ok, true);
+assert.ok(heapMid.svg.includes('class="tree-swap-flight"'));
+
+const dijkstraYaml = readFileSync(
+  join(here, "../../fixtures/algorithm-dijkstra.codecard.yaml"),
+  "utf8",
+);
+const dijkstraRendered = engine.renderSvg(dijkstraYaml, 1);
+assert.equal(dijkstraRendered.ok, true);
+assert.ok(dijkstraRendered.svg.includes('class="visual-graph"'));
+const dijkstraMid = engine.renderSequenceFrame(dijkstraYaml, 2700);
+assert.equal(dijkstraMid.ok, true);
+assert.ok(dijkstraMid.svg.includes('class="visual-pulse"'));
+
+const sampleTrace = [
+  JSON.stringify({
+    kind: "meta",
+    title: "WASM Trace Compile",
+    language: "python",
+    code: "heap[i], heap[p] = heap[p], heap[i]\n",
+  }),
+  JSON.stringify({
+    line: 1,
+    title: "Step 1",
+    vars: { i: 3 },
+    visual: [{ kind: "tree", label: "heap", nodes: [2, 5, 4, 1], show_indices: true }],
+  }),
+  JSON.stringify({
+    line: 1,
+    title: "Step 2",
+    vars: { i: 1 },
+    visual: [{ kind: "tree", label: "heap", nodes: [2, 1, 4, 5], show_indices: true }],
+  }),
+].join("\n");
+const compiled = engine.compileTraceJsonl(sampleTrace, { dedup: true });
+assert.equal(compiled.ok, true);
+assert.equal(compiled.stats.emitted_steps, 2);
+assert.ok(compiled.stats.auto_changed_cells >= 2);
+const compiledSvg = engine.renderSvg(compiled.ir, 1);
+assert.equal(compiledSvg.ok, true);
+assert.ok(compiledSvg.svg.includes('class="visual-tree"'));
+
 console.log(
-  `wasm_smoke_test.mjs: PASS (${mib.toFixed(2)} MiB, ${info.themes.length} themes, ${info.backdrops.length} backdrops, ${info.syntax_count} syntaxes, 0 'unsafe-eval', SVG + Animated SVG + Visual Dock + Offline HTML Player verified)`,
+  `wasm_smoke_test.mjs: PASS (${mib.toFixed(2)} MiB, ${info.themes.length} themes, ${info.backdrops.length} backdrops, ${info.syntax_count} syntaxes, 0 'unsafe-eval', SVG + Animated SVG + Visual Tree/Graph + Trace Compiler + Offline HTML Player verified)`,
 );

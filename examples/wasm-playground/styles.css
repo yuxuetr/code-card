@@ -11,19 +11,121 @@ html, body {
 
 .pg-topbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  height: 46px;
-  padding: 0 14px;
+  gap: 8px 12px;
+  min-height: 46px;
+  padding: 6px 14px;
   background: #161d2f;
   border-bottom: 1px solid #27324d;
 }
 
 .pg-brand, .pg-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+}
+
+.pg-mode-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background: #121828;
+  border-bottom: 1px solid #27324d;
+}
+
+.pg-tab {
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pg-tab.is-active {
+  background: #1e293b;
+  border-color: #3b82f6;
+  color: #f8fafc;
+}
+
+.pg-showcase-link {
+  margin-left: auto;
+  color: #7aa2f7;
+  text-decoration: none;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.pg-showcase-link:hover {
+  text-decoration: underline;
+}
+
+.pg-trace-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: #0b101d;
+}
+
+.pg-trace-panel[hidden] {
+  display: none;
+}
+
+.pg-trace-head, .pg-trace-subhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #121828;
+  border-bottom: 1px solid #27324d;
+  color: #cbd5e1;
+  font-size: 11.5px;
+}
+
+.pg-trace-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pg-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #cbd5e1;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.pg-trace-area, .pg-trace-source {
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: #0b101d;
+  color: #e2e8f0;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.pg-trace-area {
+  flex: 2;
+  border-bottom: 1px solid #27324d;
+}
+
+.pg-trace-source {
+  flex: 1;
 }
 
 .pg-badge {

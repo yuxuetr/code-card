@@ -12,14 +12,16 @@
 
 use std::sync::{Mutex, OnceLock};
 
+use serde::Serialize;
 use serde_json::json;
 
 use crate::animate::{CompiledStoryboard, build_storyboard, export_animated_svg};
 use crate::export::html_player::{HtmlPlayerOptions, export_storyboard_html_player};
-use crate::ir::{Card, Document};
+use crate::ir::{CanvasPreset, Card, Document, ThemePreset};
 use crate::lint::validate_document;
 use crate::render::{SvgTarget, render_layout_svg};
 use crate::text::{FontBundle, TextEngine, TextRenderMode};
+use crate::trace::{TraceCompileOptions, compile_trace_jsonl};
 
 static WASM_ENGINE: OnceLock<Mutex<TextEngine>> = OnceLock::new();
 
@@ -53,7 +55,7 @@ pub fn engine_info_json() -> String {
     .into_iter()
     .map(|b| json!({ "id": b.id, "label": b.label }))
     .collect();
-  serde_json::to_string(&json!({
+  json!({
     "version": caps.version,
     "ir_version": caps.ir_version,
     "syntax_count": caps.syntax_count,
@@ -61,8 +63,8 @@ pub fn engine_info_json() -> String {
     "loaded_font_faces": font_faces,
     "themes": themes,
     "backdrops": backdrops,
-  }))
-  .unwrap_or_else(|_| "{}".to_owned())
+  })
+  .to_string()
 }
 
 /// Registers an external `.ttf`/`.otf` font buffer and returns total loaded font faces.
@@ -93,9 +95,33 @@ pub fn validate_ir_json(source: &str) -> String {
   serde_json::to_string(&report).unwrap_or_else(|_| r#"{"ok":false,"diagnostics":[]}"#.to_owned())
 }
 
+#[derive(Serialize)]
+struct WasmRenderEnvelope<'a> {
+  ok: bool,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  svg: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  width: Option<f32>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  height: Option<f32>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  step_count: Option<usize>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  step_index: Option<usize>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  total_duration_ms: Option<u64>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  error: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  report: Option<&'a crate::diagnostics::ValidationReport>,
+}
+
 /// Renders an IR document (or specific step of a `sequence`) to a pure SVG JSON envelope.
 #[must_use]
 pub fn render_svg_json(source: &str, step_index: usize) -> String {
+  let to_json = |env: &WasmRenderEnvelope<'_>| {
+    serde_json::to_string(env).unwrap_or_else(|_| r#"{"ok":false,"error":"serialize"}"#.to_owned())
+  };
   let doc = match Document::parse_with_diagnostics(source) {
     Ok(doc) => doc,
     Err(report) => {
@@ -104,7 +130,17 @@ pub fn render_svg_json(source: &str, step_index: usize) -> String {
         .first()
         .map(|d| d.message.clone())
         .unwrap_or_else(|| "IR parse error".to_owned());
-      return json!({ "ok": false, "error": msg, "report": report }).to_string();
+      return to_json(&WasmRenderEnvelope {
+        ok: false,
+        svg: None,
+        width: None,
+        height: None,
+        step_count: None,
+        step_index: None,
+        total_duration_ms: None,
+        error: Some(msg),
+        report: Some(&report),
+      });
     }
   };
 
@@ -115,23 +151,41 @@ pub fn render_svg_json(source: &str, step_index: usize) -> String {
         Ok(sb) => {
           let clamped = step_index.min(sb.steps.len().saturating_sub(1));
           match sb.render_step_svg(clamped, TextRenderMode::BrowserClean, SvgTarget::Web) {
-            Ok(svg) => json!({
-              "ok": true,
-              "svg": svg,
-              "width": sb.canvas_width,
-              "height": sb.canvas_height,
-              "step_count": sb.steps.len(),
-              "step_index": clamped,
-              "total_duration_ms": sb.total_duration_ms,
-              "report": report,
-            })
-            .to_string(),
-            Err(err) => {
-              json!({ "ok": false, "error": err.to_string(), "report": report }).to_string()
-            }
+            Ok(svg) => to_json(&WasmRenderEnvelope {
+              ok: true,
+              svg: Some(svg),
+              width: Some(sb.canvas_width),
+              height: Some(sb.canvas_height),
+              step_count: Some(sb.steps.len()),
+              step_index: Some(clamped),
+              total_duration_ms: Some(sb.total_duration_ms),
+              error: None,
+              report: Some(&report),
+            }),
+            Err(err) => to_json(&WasmRenderEnvelope {
+              ok: false,
+              svg: None,
+              width: None,
+              height: None,
+              step_count: None,
+              step_index: None,
+              total_duration_ms: None,
+              error: Some(err.to_string()),
+              report: Some(&report),
+            }),
           }
         }
-        Err(err) => json!({ "ok": false, "error": err.to_string(), "report": report }).to_string(),
+        Err(err) => to_json(&WasmRenderEnvelope {
+          ok: false,
+          svg: None,
+          width: None,
+          height: None,
+          step_count: None,
+          step_index: None,
+          total_duration_ms: None,
+          error: Some(err.to_string()),
+          report: Some(&report),
+        }),
       }
     } else {
       match crate::layout::layout_document_step(&doc, 0, engine, TextRenderMode::BrowserClean) {
@@ -143,19 +197,29 @@ pub fn render_svg_json(source: &str, step_index: usize) -> String {
             TextRenderMode::BrowserClean,
             SvgTarget::Web,
           );
-          json!({
-            "ok": true,
-            "svg": svg,
-            "width": layout.canvas_width,
-            "height": layout.canvas_height,
-            "step_count": 1,
-            "step_index": 0,
-            "total_duration_ms": 0,
-            "report": report,
+          to_json(&WasmRenderEnvelope {
+            ok: true,
+            svg: Some(svg),
+            width: Some(layout.canvas_width),
+            height: Some(layout.canvas_height),
+            step_count: Some(1),
+            step_index: Some(0),
+            total_duration_ms: Some(0),
+            error: None,
+            report: Some(&report),
           })
-          .to_string()
         }
-        Err(err) => json!({ "ok": false, "error": err.to_string(), "report": report }).to_string(),
+        Err(err) => to_json(&WasmRenderEnvelope {
+          ok: false,
+          svg: None,
+          width: None,
+          height: None,
+          step_count: None,
+          step_index: None,
+          total_duration_ms: None,
+          error: Some(err.to_string()),
+          report: Some(&report),
+        }),
       }
     }
   })
@@ -276,6 +340,105 @@ pub fn export_html_player_json(source: &str, embed: bool) -> String {
   )
 }
 
+/// Compiles a `trace.jsonl` stream (with optional JSON compiler options) directly into
+/// a validated CodeCard IR string inside the browser/WASM sandbox.
+#[must_use]
+pub fn compile_trace_jsonl_json(trace_jsonl: &str, opts_json: &str) -> String {
+  let mut opts = TraceCompileOptions {
+    dedup: true,
+    ..TraceCompileOptions::default()
+  };
+  if !opts_json.trim().is_empty()
+    && let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(opts_json)
+  {
+    opts.source_code = map
+      .get("source_code")
+      .and_then(serde_json::Value::as_str)
+      .filter(|s| !s.trim().is_empty())
+      .map(ToOwned::to_owned);
+    opts.source_filename = map
+      .get("source_filename")
+      .and_then(serde_json::Value::as_str)
+      .filter(|s| !s.trim().is_empty())
+      .map(ToOwned::to_owned);
+    opts.language = map
+      .get("language")
+      .and_then(serde_json::Value::as_str)
+      .filter(|s| !s.trim().is_empty())
+      .map(ToOwned::to_owned);
+    opts.preset = map
+      .get("preset")
+      .and_then(serde_json::Value::as_str)
+      .and_then(|raw| match raw.trim().to_ascii_lowercase().as_str() {
+        "auto" => Some(CanvasPreset::Auto),
+        "ppt-16x9" => Some(CanvasPreset::Ppt16x9),
+        "ppt-half" => Some(CanvasPreset::PptHalf),
+        "video-16x9" => Some(CanvasPreset::Video16x9),
+        "video-9x16" => Some(CanvasPreset::Video9x16),
+        "social-3x4" => Some(CanvasPreset::Social3x4),
+        "square" => Some(CanvasPreset::Square),
+        "a4-print" => Some(CanvasPreset::A4Print),
+        _ => None,
+      });
+    opts.theme = map
+      .get("theme")
+      .and_then(serde_json::Value::as_str)
+      .and_then(ThemePreset::parse);
+    if let Some(d) = map.get("dedup").and_then(serde_json::Value::as_bool) {
+      opts.dedup = d;
+    }
+    if let Some(m) = map.get("max_steps").and_then(serde_json::Value::as_u64) {
+      opts.max_steps = usize::try_from(m).ok().filter(|&v| v >= 2);
+    }
+    if let Some(c) = map.get("with_cover").and_then(serde_json::Value::as_bool) {
+      opts.with_cover = c;
+    }
+  }
+
+  let compiled = match compile_trace_jsonl(trace_jsonl, &opts) {
+    Ok(res) => res,
+    Err(err) => return json!({ "ok": false, "error": err.to_string() }).to_string(),
+  };
+
+  let ir_text = match serde_json::to_string(&compiled.document) {
+    Ok(js) => js,
+    Err(err) => return json!({ "ok": false, "error": err.to_string() }).to_string(),
+  };
+
+  #[derive(Serialize)]
+  struct TraceStats {
+    original_steps: usize,
+    deduped_steps: usize,
+    emitted_steps: usize,
+    auto_changed_cells: usize,
+    semantic_anchors: usize,
+  }
+  #[derive(Serialize)]
+  struct TraceEnvelope<'a> {
+    ok: bool,
+    ir: String,
+    format: &'static str,
+    stats: TraceStats,
+    report: &'a crate::diagnostics::ValidationReport,
+  }
+
+  let report = with_engine(|engine| validate_document(&compiled.document, engine));
+  serde_json::to_string(&TraceEnvelope {
+    ok: true,
+    ir: ir_text,
+    format: "json",
+    stats: TraceStats {
+      original_steps: compiled.original_steps,
+      deduped_steps: compiled.deduped_steps,
+      emitted_steps: compiled.emitted_steps,
+      auto_changed_cells: compiled.auto_changed_cells,
+      semantic_anchors: compiled.semantic_anchors,
+    },
+    report: &report,
+  })
+  .unwrap_or_else(|_| r#"{"ok":false,"error":"serialize"}"#.to_owned())
+}
+
 #[cfg(target_arch = "wasm32")]
 mod abi {
   use super::*;
@@ -358,6 +521,18 @@ mod abi {
   }
 
   #[unsafe(no_mangle)]
+  pub extern "C" fn codecard_compile_trace_jsonl(
+    trace_ptr: *const u8,
+    trace_len: usize,
+    opts_ptr: *const u8,
+    opts_len: usize,
+  ) -> u64 {
+    let trace = read_utf8(trace_ptr, trace_len);
+    let opts = read_utf8(opts_ptr, opts_len);
+    pack_string(compile_trace_jsonl_json(&trace, &opts))
+  }
+
+  #[unsafe(no_mangle)]
   pub extern "C" fn codecard_register_font(ptr: *const u8, len: usize) -> usize {
     if ptr.is_null() || len == 0 {
       return 0;
@@ -370,5 +545,28 @@ mod abi {
   #[unsafe(no_mangle)]
   pub extern "C" fn codecard_clear_fonts() {
     clear_registered_fonts();
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn wasm_compile_trace_jsonl_returns_valid_ir_and_stats() {
+    let trace = r#"{"kind":"meta","title":"Heap Trace","language":"python","code":"heap[i], heap[p] = heap[p], heap[i]\n"}
+{"line":1,"title":"Step 1","vars":{"i":3},"visual":[{"kind":"tree","label":"heap","nodes":[2,5,4,1],"show_indices":true,"pointers":[{"name":"i","index":3}]}]}
+{"line":1,"title":"Step 2","vars":{"i":1},"visual":[{"kind":"tree","label":"heap","nodes":[2,1,4,5],"show_indices":true,"pointers":[{"name":"i","index":1}]}]}
+"#;
+    let raw = compile_trace_jsonl_json(trace, r#"{"dedup":true}"#);
+    let parsed: serde_json::Value = serde_json::from_str(&raw).expect("valid json");
+    assert_eq!(parsed["ok"], true, "compile failed: {raw}");
+    assert_eq!(parsed["stats"]["emitted_steps"], 2);
+    assert!(parsed["stats"]["auto_changed_cells"].as_u64().unwrap_or(0) >= 2);
+    let ir = parsed["ir"].as_str().expect("ir string");
+    let rendered = render_svg_json(ir, 1);
+    let rval: serde_json::Value = serde_json::from_str(&rendered).expect("valid render json");
+    assert_eq!(rval["ok"], true, "render compiled ir failed: {rendered}");
+    assert!(rval["svg"].as_str().unwrap_or("").contains("visual-tree"));
   }
 }

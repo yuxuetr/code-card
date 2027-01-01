@@ -4460,31 +4460,36 @@ fn emit_tree(
   svg.push_str("      </g>\n");
 }
 
-fn emit_graph_edge(
+fn graph_edge_style(edge: &GraphEdgeLayout, theme: &ResolvedTheme) -> (Color, f32, f32) {
+  if edge.active && !edge.dimmed {
+    (
+      theme.tone(edge.tone.unwrap_or(Tone::Accent)).stroke,
+      2.4,
+      0.98,
+    )
+  } else if edge.dimmed {
+    (theme.border, 1.2, 0.36)
+  } else if let Some(t) = edge.tone {
+    (theme.tone(t).stroke, 1.8, 0.85)
+  } else {
+    (visual_muted_fg(theme), 1.5, 0.72)
+  }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_graph_edge_styled(
   svg: &mut String,
   edge: &GraphEdgeLayout,
   theme: &ResolvedTheme,
-  opacity: f32,
+  stroke_col: Color,
+  sw: f32,
+  eff_op: f32,
   text_mode: TextRenderMode,
 ) {
-  if opacity <= 0.01 {
+  if eff_op <= 0.01 {
     return;
   }
-  let (stroke_col, sw, base_op) = if edge.active && !edge.dimmed {
-    (
-      theme.tone(edge.tone.unwrap_or(Tone::Accent)).stroke,
-      2.4f32,
-      0.98f32,
-    )
-  } else if edge.dimmed {
-    (theme.border, 1.2f32, 0.36f32)
-  } else if let Some(t) = edge.tone {
-    (theme.tone(t).stroke, 1.8f32, 0.85f32)
-  } else {
-    (visual_muted_fg(theme), 1.5f32, 0.72f32)
-  };
   let color = stroke_col.to_hex();
-  let eff_op = (base_op * opacity).clamp(0.0, 1.0);
   let _ = writeln!(svg, r##"        <g opacity="{eff_op:.3}">"##);
   if edge.is_curved || edge.is_self_loop {
     let _ = writeln!(
@@ -4550,6 +4555,25 @@ fn emit_graph_edge(
     );
   }
   svg.push_str("        </g>\n");
+}
+
+fn emit_graph_edge(
+  svg: &mut String,
+  edge: &GraphEdgeLayout,
+  theme: &ResolvedTheme,
+  opacity: f32,
+  text_mode: TextRenderMode,
+) {
+  let (col, sw, base_op) = graph_edge_style(edge, theme);
+  emit_graph_edge_styled(
+    svg,
+    edge,
+    theme,
+    col,
+    sw,
+    (base_op * opacity).clamp(0.0, 1.0),
+    text_mode,
+  );
 }
 
 fn emit_graph_node(
@@ -6606,101 +6630,32 @@ fn emit_animated_graph(
       .iter()
       .find(|e| e.from == te.from && e.to == te.to)
     {
-      let src_col = if fe.active && !fe.dimmed {
-        theme.tone(fe.tone.unwrap_or(Tone::Accent)).stroke
-      } else if fe.dimmed {
-        theme.border
-      } else if let Some(t) = fe.tone {
-        theme.tone(t).stroke
-      } else {
-        visual_muted_fg(theme)
-      };
-      let dst_col = if te.active && !te.dimmed {
-        theme.tone(te.tone.unwrap_or(Tone::Accent)).stroke
-      } else if te.dimmed {
-        theme.border
-      } else if let Some(t) = te.tone {
-        theme.tone(t).stroke
-      } else {
-        visual_muted_fg(theme)
-      };
-      let src_sw = if fe.active && !fe.dimmed { 2.4 } else { 1.5 };
-      let dst_sw = if te.active && !te.dimmed { 2.4 } else { 1.5 };
-      let src_op = if fe.active && !fe.dimmed {
-        0.98
-      } else if fe.dimmed {
-        0.36
-      } else {
-        0.72
-      };
-      let dst_op = if te.active && !te.dimmed {
-        0.98
-      } else if te.dimmed {
-        0.36
-      } else {
-        0.72
-      };
-      let color = lerp_color(src_col, dst_col, move_t).to_hex();
-      let sw = lerp(src_sw, dst_sw, move_t);
-      let op = lerp(src_op, dst_op, move_t);
-      let sx = lerp(fe.start_x, te.start_x, move_t);
-      let sy = lerp(fe.start_y, te.start_y, move_t);
-      let cpx = lerp(fe.ctrl_x, te.ctrl_x, move_t);
-      let cpy = lerp(fe.ctrl_y, te.ctrl_y, move_t);
-      let ex = lerp(fe.end_x, te.end_x, move_t);
-      let ey = lerp(fe.end_y, te.end_y, move_t);
-      let tx = lerp(fe.tip_x, te.tip_x, move_t);
-      let ty = lerp(fe.tip_y, te.tip_y, move_t);
-      let _ = writeln!(svg, r##"        <g opacity="{op:.3}">"##);
-      if te.is_curved || te.is_self_loop {
-        let _ = writeln!(
-          svg,
-          r##"          <path d="M {sx:.1} {sy:.1} Q {cpx:.1} {cpy:.1} {ex:.1} {ey:.1}" fill="none" stroke="{color}" stroke-width="{sw:.1}" stroke-linecap="round"/>"##
-        );
-        if te.directed {
-          emit_arrowhead(svg, cpx, cpy, tx, ty, 6.0, &color);
-        }
-      } else {
-        let _ = writeln!(
-          svg,
-          r##"          <line x1="{sx:.1}" y1="{sy:.1}" x2="{ex:.1}" y2="{ey:.1}" stroke="{color}" stroke-width="{sw:.1}" stroke-linecap="round"/>"##
-        );
-        if te.directed {
-          emit_arrowhead(svg, sx, sy, tx, ty, 6.0, &color);
-        }
-      }
-      if let Some(dwr) = te.weight_rect {
-        let wr = fe
-          .weight_rect
-          .map_or(dwr, |swr| lerp_rect(swr, dwr, move_t));
-        let (wbg, wborder) = if te.active && !te.dimmed {
-          let t = te.tone.unwrap_or(Tone::Accent);
-          (theme.callout_pill_bg(t), theme.tone(t).stroke)
-        } else {
-          (visual_surface_bg(theme), theme.border)
-        };
-        let _ = writeln!(
-          svg,
-          r##"          <rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="4" ry="4" fill="{}" stroke="{}" stroke-width="1"/>"##,
-          wr.x,
-          wr.y,
-          wr.w,
-          wr.h,
-          wbg.to_hex(),
-          wborder.to_hex()
-        );
-        emit_text_runs(
-          svg,
-          &te.weight_runs,
-          lerp(fe.weight_x, te.weight_x, move_t),
-          lerp(fe.weight_y, te.weight_y, move_t),
-          1.0,
-          false,
-          text_mode,
-          "          ",
-        );
-      }
-      svg.push_str("        </g>\n");
+      let (src_col, src_sw, src_op) = graph_edge_style(fe, theme);
+      let (dst_col, dst_sw, dst_op) = graph_edge_style(te, theme);
+      let mut interp = te.clone();
+      interp.start_x = lerp(fe.start_x, te.start_x, move_t);
+      interp.start_y = lerp(fe.start_y, te.start_y, move_t);
+      interp.ctrl_x = lerp(fe.ctrl_x, te.ctrl_x, move_t);
+      interp.ctrl_y = lerp(fe.ctrl_y, te.ctrl_y, move_t);
+      interp.end_x = lerp(fe.end_x, te.end_x, move_t);
+      interp.end_y = lerp(fe.end_y, te.end_y, move_t);
+      interp.tip_x = lerp(fe.tip_x, te.tip_x, move_t);
+      interp.tip_y = lerp(fe.tip_y, te.tip_y, move_t);
+      interp.weight_rect = te.weight_rect.map(|dwr| {
+        fe.weight_rect
+          .map_or(dwr, |swr| lerp_rect(swr, dwr, move_t))
+      });
+      interp.weight_x = lerp(fe.weight_x, te.weight_x, move_t);
+      interp.weight_y = lerp(fe.weight_y, te.weight_y, move_t);
+      emit_graph_edge_styled(
+        svg,
+        &interp,
+        theme,
+        lerp_color(src_col, dst_col, move_t),
+        lerp(src_sw, dst_sw, move_t),
+        lerp(src_op, dst_op, move_t),
+        text_mode,
+      );
     } else if fade_t > 0.01 {
       emit_graph_edge(svg, te, theme, fade_t, text_mode);
     }

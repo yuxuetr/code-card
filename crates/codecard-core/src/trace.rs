@@ -11,7 +11,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::Deserialize;
 use serde_json::{Value, json};
 use thiserror::Error;
 
@@ -74,37 +73,22 @@ pub struct TraceCompileResult {
   pub semantic_anchors: usize,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default)]
 struct TraceMetaRecord {
-  #[serde(default)]
   slug: Option<String>,
-  #[serde(default)]
   title: Option<String>,
-  #[serde(default)]
   subtitle: Option<String>,
-  #[serde(default)]
   caption: Option<String>,
-  #[serde(default)]
   watermark: Option<String>,
-  #[serde(default)]
   filename: Option<String>,
-  #[serde(default)]
   language: Option<String>,
-  #[serde(default)]
   line_start: Option<u32>,
-  #[serde(default)]
   code: Option<String>,
-  #[serde(default)]
   preset: Option<String>,
-  #[serde(default)]
   theme: Option<String>,
-  #[serde(default)]
   backdrop: Option<String>,
-  #[serde(default)]
   badges: Vec<MetaBadge>,
-  #[serde(default)]
   visual_placement: Option<VisualPlacement>,
-  #[serde(default)]
   visual_title: Option<String>,
 }
 
@@ -548,10 +532,7 @@ fn parse_trace_records(input: &str) -> Result<(TraceMetaRecord, Vec<TraceStepRec
     };
 
     if obj.get("kind").and_then(Value::as_str) == Some("meta") {
-      meta = serde_json::from_value(val).map_err(|err| TraceError::InvalidRecord {
-        line: line_no,
-        message: format!("invalid `meta` record: {err}"),
-      })?;
+      meta = parse_meta_record(obj, line_no)?;
       continue;
     }
 
@@ -559,6 +540,59 @@ fn parse_trace_records(input: &str) -> Result<(TraceMetaRecord, Vec<TraceStepRec
   }
 
   Ok((meta, steps))
+}
+
+fn parse_meta_record(
+  obj: &serde_json::Map<String, Value>,
+  line_no: usize,
+) -> Result<TraceMetaRecord, TraceError> {
+  let str_opt = |k: &str| obj.get(k).and_then(Value::as_str).map(ToOwned::to_owned);
+  let mut badges = Vec::new();
+  if let Some(Value::Array(arr)) = obj.get("badges") {
+    for item in arr {
+      let Some(bo) = item.as_object() else {
+        return Err(TraceError::InvalidRecord {
+          line: line_no,
+          message: "meta.badges[] entries must be JSON objects with `text`".to_string(),
+        });
+      };
+      let text = bo
+        .get("text")
+        .and_then(Value::as_str)
+        .ok_or_else(|| TraceError::InvalidRecord {
+          line: line_no,
+          message: "meta.badges[] entry missing `text`".to_string(),
+        })?
+        .to_string();
+      badges.push(MetaBadge {
+        text,
+        tone: parse_tone_opt(bo.get("tone")).unwrap_or(Tone::Accent),
+      });
+    }
+  }
+  Ok(TraceMetaRecord {
+    slug: str_opt("slug"),
+    title: str_opt("title"),
+    subtitle: str_opt("subtitle"),
+    caption: str_opt("caption"),
+    watermark: str_opt("watermark"),
+    filename: str_opt("filename"),
+    language: str_opt("language"),
+    line_start: obj
+      .get("line_start")
+      .and_then(Value::as_u64)
+      .and_then(|v| u32::try_from(v).ok()),
+    code: str_opt("code"),
+    preset: str_opt("preset"),
+    theme: str_opt("theme"),
+    backdrop: str_opt("backdrop"),
+    badges,
+    visual_placement: obj
+      .get("visual_placement")
+      .and_then(Value::as_str)
+      .and_then(parse_visual_placement),
+    visual_title: str_opt("visual_title"),
+  })
 }
 
 fn parse_step_record(
@@ -683,13 +717,33 @@ fn parse_step_record(
   }
 
   let terminal = match obj.get("terminal") {
-    Some(tval) => {
-      Some(
-        serde_json::from_value(tval.clone()).map_err(|err| TraceError::InvalidRecord {
+    Some(Value::Object(to)) => {
+      let output = to
+        .get("output")
+        .and_then(Value::as_str)
+        .ok_or_else(|| TraceError::InvalidRecord {
           line: line_no,
-          message: format!("invalid `terminal` block: {err}"),
-        })?,
-      )
+          message: "terminal block missing required string `output`".to_string(),
+        })?
+        .to_string();
+      Some(TerminalDock {
+        command: to
+          .get("command")
+          .and_then(Value::as_str)
+          .map(ToOwned::to_owned),
+        output,
+        exit_code: to
+          .get("exit_code")
+          .and_then(Value::as_i64)
+          .and_then(|v| i32::try_from(v).ok()),
+        ansi: to.get("ansi").and_then(Value::as_bool).unwrap_or(true),
+      })
+    }
+    Some(_) => {
+      return Err(TraceError::InvalidRecord {
+        line: line_no,
+        message: "`terminal` must be a JSON object".to_string(),
+      });
     }
     None => None,
   };

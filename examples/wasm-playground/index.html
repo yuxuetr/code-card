@@ -7,19 +7,21 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:;"
     />
-    <title>CodeCard WASM Playground</title>
+    <title>CodeCard WASM Playground — Zero-Install Algorithm &amp; Code Card Sandbox</title>
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
     <header class="pg-topbar">
       <div class="pg-brand">
         <span class="pg-badge">&lt;/&gt;</span>
-        <strong>CodeCard WASM Playground</strong>
+        <strong>CodeCard WASM</strong>
         <span id="engine-meta" class="pg-meta">Loading WASM…</span>
       </div>
       <div class="pg-actions">
         <select id="sample-select" aria-label="Built-in sample">
-          <option value="bsearch">Algorithm · Binary Search (Visual)</option>
+          <option value="heap">Algorithm · Binary Heap (Tree)</option>
+          <option value="dijkstra">Algorithm · Dijkstra (Graph)</option>
+          <option value="bsearch">Algorithm · Binary Search (Array)</option>
           <option value="knapsack">Algorithm · 2D DP Knapsack (Matrix)</option>
           <option value="trace">Algorithm · Sliding Window (Array)</option>
           <option value="ppt">PPT 16:9 · Spotlight</option>
@@ -31,7 +33,9 @@
         </select>
         <select id="theme-select" aria-label="Theme preset (20 built-in)"></select>
         <select id="backdrop-select" aria-label="Gradient backdrop (10 built-in)"></select>
-        <button id="download-svg" type="button">Download SVG</button>
+        <button id="share-link" type="button" title="Copy compressed shareable URL">Share URL</button>
+        <button id="download-png" type="button" title="Download 2x PNG via browser canvas">2× PNG</button>
+        <button id="download-svg" type="button">SVG</button>
         <button id="download-html" type="button">Interactive HTML</button>
         <button id="download-anim-svg" type="button" hidden>Animated SVG</button>
       </div>
@@ -39,7 +43,47 @@
 
     <main class="pg-main">
       <section class="pg-editor-pane">
+        <div class="pg-mode-tabs" role="tablist">
+          <button id="tab-ir" type="button" class="pg-tab is-active" role="tab" aria-selected="true">
+            IR (YAML / JSON)
+          </button>
+          <button id="tab-trace" type="button" class="pg-tab" role="tab" aria-selected="false">
+            Trace Compiler (.jsonl)
+          </button>
+          <a class="pg-showcase-link" href="./showcase/index.html" hidden id="showcase-link">
+            Algorithm Gallery ↗
+          </a>
+        </div>
+
         <textarea id="ir-input" spellcheck="false" aria-label="CodeCard YAML/JSON IR"></textarea>
+
+        <div id="trace-panel" class="pg-trace-panel" hidden>
+          <div class="pg-trace-head">
+            <span>Paste execution <code>trace.jsonl</code> (auto-diffs vars, arrays, trees &amp; graphs)</span>
+            <div class="pg-trace-controls">
+              <label class="pg-check"><input id="trace-dedup" type="checkbox" checked /> Dedup</label>
+              <label class="pg-check"><input id="trace-cover" type="checkbox" /> Cover</label>
+              <button id="compile-trace" type="button" class="pg-step-btn pg-step-primary">
+                Compile Trace → IR
+              </button>
+            </div>
+          </div>
+          <textarea
+            id="trace-input"
+            class="pg-trace-area"
+            spellcheck="false"
+            aria-label="Execution trace.jsonl input"
+          ></textarea>
+          <div class="pg-trace-subhead">Optional external source code (overrides <code>meta.code</code>)</div>
+          <textarea
+            id="trace-source"
+            class="pg-trace-source"
+            spellcheck="false"
+            placeholder="Optional: paste algorithm source code here if omitted from trace meta record…"
+            aria-label="Optional source code for trace compilation"
+          ></textarea>
+        </div>
+
         <div id="lint-bar" class="pg-lint-bar">Ready</div>
       </section>
 

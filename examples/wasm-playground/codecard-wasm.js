@@ -81,6 +81,24 @@ export async function loadCodeCardWasm(wasmInput) {
         callWithString(exports.codecard_export_html_player, source, embed ? 1 : 0),
       );
     },
+    compileTraceJsonl(traceJsonl, options = {}) {
+      const traceBytes = encoder.encode(traceJsonl);
+      const optsBytes = encoder.encode(
+        typeof options === "string" ? options : JSON.stringify(options || {}),
+      );
+      const tBuf = writeBytes(traceBytes);
+      const oBuf = writeBytes(optsBytes);
+      try {
+        return JSON.parse(
+          readAndFree(
+            exports.codecard_compile_trace_jsonl(tBuf.ptr, tBuf.len, oBuf.ptr, oBuf.len),
+          ),
+        );
+      } finally {
+        exports.codecard_dealloc(tBuf.ptr, tBuf.len);
+        exports.codecard_dealloc(oBuf.ptr, oBuf.len);
+      }
+    },
     registerFont(fontBytes) {
       const bytes = fontBytes instanceof Uint8Array ? fontBytes : new Uint8Array(fontBytes);
       const { ptr, len } = writeBytes(bytes);
