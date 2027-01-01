@@ -54,6 +54,14 @@ pub enum DiagnosticCode {
   VisualOutOfBounds,
   /// Visual data-structure panel exceeds readable element/dimension density budget.
   VisualDensityExceeded,
+  /// Duplicate key in the same YAML mapping or JSON object (first + repeated line numbers).
+  DuplicateKey,
+  /// Pre-parse IR hygiene issue (stray Markdown code fences, YAML Tab indent, unquoted `version: 0.1`).
+  IrSyntaxHygiene,
+  /// Semantic `match` or `range` anchor omits `occurrence` while matching multiple lines.
+  AmbiguousAnchor,
+  /// Layout engine error or pure-vector SVG render invariant violation (`NaN`, `<foreignObject>`, duplicate `id`).
+  RenderInvariantViolation,
 }
 
 impl DiagnosticCode {
@@ -77,6 +85,10 @@ impl DiagnosticCode {
       Self::InvalidTimeline => "INVALID_TIMELINE",
       Self::VisualOutOfBounds => "VISUAL_OUT_OF_BOUNDS",
       Self::VisualDensityExceeded => "VISUAL_DENSITY_EXCEEDED",
+      Self::DuplicateKey => "DUPLICATE_KEY",
+      Self::IrSyntaxHygiene => "IR_SYNTAX_HYGIENE",
+      Self::AmbiguousAnchor => "AMBIGUOUS_ANCHOR",
+      Self::RenderInvariantViolation => "RENDER_INVARIANT_VIOLATION",
     }
   }
 }

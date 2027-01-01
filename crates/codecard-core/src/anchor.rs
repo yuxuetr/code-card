@@ -4,6 +4,45 @@
 use crate::ir::Anchor;
 use crate::ir::syntax::damerau_levenshtein;
 
+/// Recorded when a semantic `match` or `range` anchor omits explicit `occurrence`
+/// while matching more than one line/position in the code block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnchorAmbiguity {
+  pub pattern: String,
+  /// All matched 1-based display line numbers (in order of appearance).
+  pub matched_lines: Vec<u32>,
+  /// Total matches found in the searched region.
+  pub match_count: usize,
+  /// IR field name to disambiguate (`"occurrence"`, `"start_occurrence"`, or `"end_occurrence"`).
+  pub occurrence_field: &'static str,
+}
+
+impl AnchorAmbiguity {
+  /// Formats a concise human-readable diagnostic message listing every matched line.
+  #[must_use]
+  pub fn message(&self) -> String {
+    let line_list = self
+      .matched_lines
+      .iter()
+      .map(|n| format!("L{n}"))
+      .collect::<Vec<_>>()
+      .join(", ");
+    format!(
+      "Ambiguous anchor pattern '{}' matched {} times ({line_list}) without explicit `{}`; defaulted to 1st match",
+      self.pattern, self.match_count, self.occurrence_field
+    )
+  }
+
+  /// Formats an actionable remediation hint for AI Agents and authors.
+  #[must_use]
+  pub fn suggestion(&self) -> String {
+    format!(
+      "Use a longer unique substring or explicitly set `{}: 1` (1..={}) to disambiguate.",
+      self.occurrence_field, self.match_count
+    )
+  }
+}
+
 /// A successfully resolved anchor mapped to 0-based line indices and optional inline token span.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedAnchor {
@@ -13,6 +52,8 @@ pub struct ResolvedAnchor {
   pub end_line: usize,
   /// Optional UTF-8 byte range `[start..end]` on `start_line` (populated for `Anchor::Match`).
   pub token_span: Option<(usize, usize)>,
+  /// Populated when `occurrence` was omitted and the pattern matched `> 1` occurrences.
+  pub ambiguity: Option<AnchorAmbiguity>,
 }
 
 /// Deterministic failure returned when an [`Anchor`] cannot be matched against source lines.
@@ -57,6 +98,7 @@ pub fn resolve_anchor(
         start_line: idx,
         end_line: idx,
         token_span: None,
+        ambiguity: None,
       })
     }
     Anchor::Lines {
@@ -82,6 +124,7 @@ pub fn resolve_anchor(
         start_line: (*start - first_display) as usize,
         end_line: (*end - first_display) as usize,
         token_span: None,
+        ambiguity: None,
       })
     }
     Anchor::Match {
@@ -94,7 +137,8 @@ pub fn resolve_anchor(
           suggestion: Some("Provide a non-empty code substring to match.".to_string()),
         });
       }
-      if *occurrence == 0 {
+      let target_occurrence = occurrence.unwrap_or(1);
+      if target_occurrence == 0 {
         return Err(AnchorError {
           message: "Anchor `occurrence` is 1-based and must be >= 1".to_string(),
           suggestion: Some("Set `occurrence: 1` or omit `occurrence`.".to_string()),
@@ -102,21 +146,42 @@ pub fn resolve_anchor(
       }
 
       let mut seen = 0usize;
+      let mut resolved: Option<(usize, usize, usize)> = None;
+      let mut matched_lines: Vec<u32> = Vec::new();
       for (line_idx, line) in lines.iter().enumerate() {
         let mut search_from = 0usize;
         while let Some(rel) = line[search_from..].find(pattern.as_str()) {
           seen += 1;
           let abs_start = search_from + rel;
           let abs_end = abs_start + pattern.len();
-          if seen == *occurrence {
-            return Ok(ResolvedAnchor {
-              start_line: line_idx,
-              end_line: line_idx,
-              token_span: Some((abs_start, abs_end)),
-            });
+          let display_line = first_display.saturating_add(line_idx as u32);
+          if matched_lines.last().copied() != Some(display_line) {
+            matched_lines.push(display_line);
+          }
+          if seen == target_occurrence {
+            resolved = Some((line_idx, abs_start, abs_end));
           }
           search_from = abs_end.max(abs_start + 1);
         }
+      }
+
+      if let Some((line_idx, abs_start, abs_end)) = resolved {
+        let ambiguity = if occurrence.is_none() && seen > 1 {
+          Some(AnchorAmbiguity {
+            pattern: pattern.clone(),
+            matched_lines,
+            match_count: seen,
+            occurrence_field: "occurrence",
+          })
+        } else {
+          None
+        };
+        return Ok(ResolvedAnchor {
+          start_line: line_idx,
+          end_line: line_idx,
+          token_span: Some((abs_start, abs_end)),
+          ambiguity,
+        });
       }
 
       let suggestion = if seen > 0 {
@@ -128,7 +193,7 @@ pub fn resolve_anchor(
       };
       Err(AnchorError {
         message: format!(
-          "Match target '{pattern}' (occurrence {occurrence}) was not found in {} line(s) of code",
+          "Match target '{pattern}' (occurrence {target_occurrence}) was not found in {} line(s) of code",
           lines.len()
         ),
         suggestion,
@@ -143,7 +208,9 @@ pub fn resolve_anchor(
           ),
         });
       }
-      if range.start_occurrence == 0 || range.end_occurrence == 0 {
+      let target_start_occ = range.start_occurrence.unwrap_or(1);
+      let target_end_occ = range.end_occurrence.unwrap_or(1);
+      if target_start_occ == 0 || target_end_occ == 0 {
         return Err(AnchorError {
           message: "Anchor range occurrences are 1-based and must be >= 1".to_string(),
           suggestion: Some("Use `start_occurrence >= 1` and `end_occurrence >= 1`.".to_string()),
@@ -152,12 +219,13 @@ pub fn resolve_anchor(
 
       let mut start_seen = 0usize;
       let mut start_idx = None;
+      let mut start_matched_lines: Vec<u32> = Vec::new();
       for (idx, line) in lines.iter().enumerate() {
         if line.contains(range.start_match.as_str()) {
           start_seen += 1;
-          if start_seen == range.start_occurrence {
+          start_matched_lines.push(first_display.saturating_add(idx as u32));
+          if start_seen == target_start_occ {
             start_idx = Some(idx);
-            break;
           }
         }
       }
@@ -165,9 +233,8 @@ pub fn resolve_anchor(
       let Some(start_line) = start_idx else {
         return Err(AnchorError {
           message: format!(
-            "Range start_match '{}' (occurrence {}) was not found in {} line(s) of code",
+            "Range start_match '{}' (occurrence {target_start_occ}) was not found in {} line(s) of code",
             range.start_match,
-            range.start_occurrence,
             lines.len()
           ),
           suggestion: closest_line_hint(&range.start_match, lines, first_display),
@@ -176,12 +243,13 @@ pub fn resolve_anchor(
 
       let mut end_seen = 0usize;
       let mut end_idx = None;
+      let mut end_matched_lines: Vec<u32> = Vec::new();
       for (idx, line) in lines.iter().enumerate().skip(start_line) {
         if line.contains(range.end_match.as_str()) {
           end_seen += 1;
-          if end_seen == range.end_occurrence {
+          end_matched_lines.push(first_display.saturating_add(idx as u32));
+          if end_seen == target_end_occ {
             end_idx = Some(idx);
-            break;
           }
         }
       }
@@ -189,9 +257,8 @@ pub fn resolve_anchor(
       let Some(end_line) = end_idx else {
         return Err(AnchorError {
           message: format!(
-            "Range end_match '{}' (occurrence {}) was not found on or after L{}",
+            "Range end_match '{}' (occurrence {target_end_occ}) was not found on or after L{}",
             range.end_match,
-            range.end_occurrence,
             first_display + start_line as u32
           ),
           suggestion: closest_line_hint(
@@ -202,10 +269,29 @@ pub fn resolve_anchor(
         });
       };
 
+      let ambiguity = if range.start_occurrence.is_none() && start_seen > 1 {
+        Some(AnchorAmbiguity {
+          pattern: range.start_match.clone(),
+          matched_lines: start_matched_lines,
+          match_count: start_seen,
+          occurrence_field: "start_occurrence",
+        })
+      } else if range.end_occurrence.is_none() && end_seen > 1 {
+        Some(AnchorAmbiguity {
+          pattern: range.end_match.clone(),
+          matched_lines: end_matched_lines,
+          match_count: end_seen,
+          occurrence_field: "end_occurrence",
+        })
+      } else {
+        None
+      };
+
       Ok(ResolvedAnchor {
         start_line,
         end_line,
         token_span: None,
+        ambiguity,
       })
     }
   }
@@ -319,13 +405,14 @@ mod tests {
     let r3 = resolve_anchor(
       &Anchor::Match {
         pattern: "guard.snapshot()".to_string(),
-        occurrence: 1,
+        occurrence: None,
       },
       &lines,
       line_start,
     )
     .expect("match");
     assert_eq!(r3.start_line, 3);
+    assert!(r3.ambiguity.is_none());
     let (bs, be) = r3.token_span.expect("token span");
     assert_eq!(&lines[3][bs..be], "guard.snapshot()");
 
@@ -334,8 +421,8 @@ mod tests {
         range: AnchorRange {
           start_match: "let payload = {".to_string(),
           end_match: "};".to_string(),
-          start_occurrence: 1,
-          end_occurrence: 1,
+          start_occurrence: None,
+          end_occurrence: None,
         },
       },
       &lines,
@@ -343,6 +430,56 @@ mod tests {
     )
     .expect("range");
     assert_eq!((r4.start_line, r4.end_line), (1, 4));
+    assert!(r4.ambiguity.is_none());
+  }
+
+  #[test]
+  fn flags_ambiguous_anchor_when_occurrence_omitted_and_clears_when_explicit() {
+    let lines = vec![
+      "fn work(x: i32) -> i32 {".to_string(),
+      "  if x < 0 { return -1; }".to_string(),
+      "  if x == 0 { return 0; }".to_string(),
+      "  return x * 2;".to_string(),
+      "}".to_string(),
+    ];
+    let amb = resolve_anchor(
+      &Anchor::Match {
+        pattern: "return".to_string(),
+        occurrence: None,
+      },
+      &lines,
+      10,
+    )
+    .expect("still resolves 1st match");
+    assert_eq!(amb.start_line, 1);
+    let info = amb.ambiguity.expect("must report ambiguity");
+    assert_eq!(info.match_count, 3);
+    assert_eq!(info.matched_lines, vec![11, 12, 13]);
+    assert_eq!(info.occurrence_field, "occurrence");
+
+    let explicit = resolve_anchor(
+      &Anchor::Match {
+        pattern: "return".to_string(),
+        occurrence: Some(1),
+      },
+      &lines,
+      10,
+    )
+    .expect("explicit occurrence");
+    assert_eq!(explicit.start_line, 1);
+    assert!(explicit.ambiguity.is_none());
+
+    let unique = resolve_anchor(
+      &Anchor::Match {
+        pattern: "return x * 2;".to_string(),
+        occurrence: None,
+      },
+      &lines,
+      10,
+    )
+    .expect("unique substring");
+    assert_eq!(unique.start_line, 3);
+    assert!(unique.ambiguity.is_none());
   }
 
   #[test]
@@ -351,7 +488,7 @@ mod tests {
     let err = resolve_anchor(
       &Anchor::Match {
         pattern: "state.tx.send_async(payload)".to_string(),
-        occurrence: 1,
+        occurrence: None,
       },
       &lines,
       18,

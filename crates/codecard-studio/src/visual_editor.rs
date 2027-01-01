@@ -2199,7 +2199,7 @@ pub fn VisualCardEditor(
                               |a| {
                                 a.target = Anchor::Match {
                                   pattern: val,
-                                  occurrence: 1,
+                                  occurrence: None,
                                 };
                               },
                             );

@@ -542,7 +542,7 @@ fn build_focus_spec(patterns: &[String], mode: FocusMode) -> Option<FocusSpec> {
     .map(|(idx, pat)| FocusItem {
       target: Anchor::Match {
         pattern: pat.to_owned(),
-        occurrence: 1,
+        occurrence: None,
       },
       tone: if idx % 2 == 0 {
         Tone::Accent

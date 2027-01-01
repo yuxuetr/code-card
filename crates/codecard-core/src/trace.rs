@@ -1482,10 +1482,16 @@ fn synthesize_step_anchor(
   if let Some(pat) = explicit_match.map(str::trim).filter(|s| !s.is_empty()) {
     let cand = Anchor::Match {
       pattern: pat.to_string(),
-      occurrence: 1,
+      occurrence: None,
     };
-    if resolve_anchor(&cand, code_lines, line_start).is_ok() {
+    if let Ok(res) = resolve_anchor(&cand, code_lines, line_start) {
       *semantic_counter += 1;
+      if res.ambiguity.is_some() {
+        return Some(Anchor::Match {
+          pattern: pat.to_string(),
+          occurrence: Some(1),
+        });
+      }
       return Some(cand);
     }
   }
@@ -1506,12 +1512,13 @@ fn synthesize_step_anchor(
       while let Some(rel) = row[from..].find(trimmed) {
         occ += 1;
         if idx == target_idx {
+          let total_matches: usize = code_lines.iter().map(|r| r.matches(trimmed).count()).sum();
           let cand = Anchor::Match {
             pattern: trimmed.to_string(),
-            occurrence: occ,
+            occurrence: if total_matches > 1 { Some(occ) } else { None },
           };
           if resolve_anchor(&cand, code_lines, line_start)
-            .is_ok_and(|res| res.start_line == target_idx)
+            .is_ok_and(|res| res.start_line == target_idx && res.ambiguity.is_none())
           {
             *semantic_counter += 1;
             return Some(cand);
@@ -1543,18 +1550,28 @@ fn build_step_focus(
       let s_trim = code_lines.get(s_idx).map(|s| s.trim()).unwrap_or("");
       let e_trim = code_lines.get(e_idx).map(|s| s.trim()).unwrap_or("");
       let range_cand = if s_trim.chars().count() >= 2 && e_trim.chars().count() >= 2 {
-        let cand = Anchor::Range {
+        let mut cand = Anchor::Range {
           range: AnchorRange {
             start_match: s_trim.to_string(),
             end_match: e_trim.to_string(),
-            start_occurrence: 1,
-            end_occurrence: 1,
+            start_occurrence: None,
+            end_occurrence: None,
           },
         };
-        resolve_anchor(&cand, code_lines, line_start)
-          .ok()
-          .filter(|r| r.start_line == s_idx && r.end_line == e_idx)
-          .map(|_| cand)
+        if let Ok(res) = resolve_anchor(&cand, code_lines, line_start)
+          && res.start_line == s_idx
+          && res.end_line == e_idx
+        {
+          if res.ambiguity.is_some()
+            && let Anchor::Range { ref mut range } = cand
+          {
+            range.start_occurrence = Some(1);
+            range.end_occurrence = Some(1);
+          }
+          Some(cand)
+        } else {
+          None
+        }
       } else {
         None
       };

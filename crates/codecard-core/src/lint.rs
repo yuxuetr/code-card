@@ -72,11 +72,27 @@ pub fn parse_timestamp_ms(raw: &str) -> Option<u64> {
   Some(((hours * 60 + minutes) * 60 + secs) * 1000 + millis)
 }
 
-/// Parses raw YAML/JSON IR source and runs all deterministic lint gates.
+/// Parses raw YAML/JSON IR source (including pre-parse hygiene & duplicate-key checks)
+/// and runs all deterministic lint gates.
 #[must_use]
 pub fn validate_source(source: &str, text_engine: &mut TextEngine) -> ValidationReport {
+  let prescan = crate::ir::prescan_ir_source(source);
+  let prescan_warnings: Vec<Diagnostic> = prescan
+    .iter()
+    .filter(|d| d.severity == crate::diagnostics::DiagnosticSeverity::Warning)
+    .cloned()
+    .collect();
+
   match Document::parse_with_diagnostics(source) {
-    Ok(doc) => validate_document(&doc, text_engine),
+    Ok(doc) => {
+      let mut report = validate_document(&doc, text_engine);
+      if !prescan_warnings.is_empty() {
+        let mut combined = prescan_warnings;
+        combined.extend(report.diagnostics);
+        report = ValidationReport::from_diagnostics(combined);
+      }
+      report
+    }
     Err(report) => report,
   }
 }
@@ -164,10 +180,24 @@ pub fn validate_document(doc: &Document, text_engine: &mut TextEngine) -> Valida
     {
       break;
     }
-    if let Ok(layout) = layout_document_step(doc, step_idx, text_engine, TextRenderMode::UsvgExact)
-    {
-      collect_layout_diagnostics(doc, &layout, step_idx, step_count > 1, &mut diagnostics);
-      layouts.push(layout);
+    match layout_document_step(doc, step_idx, text_engine, TextRenderMode::UsvgExact) {
+      Ok(layout) => {
+        collect_layout_diagnostics(doc, &layout, step_idx, step_count > 1, &mut diagnostics);
+        layouts.push(layout);
+      }
+      Err(err) => {
+        let path = if step_count > 1 {
+          format!("card.steps[{step_idx}]")
+        } else {
+          "card".to_string()
+        };
+        diagnostics.push(Diagnostic::error(
+          DiagnosticCode::RenderInvariantViolation,
+          Some(path),
+          format!("Layout engine failed: {err}"),
+          Some("Fix the invalid canvas/card/theme configuration before rendering."),
+        ));
+      }
     }
   }
 
@@ -1709,6 +1739,15 @@ fn collect_layout_diagnostics(
     ));
   }
 
+  for anchor_warn in &layout.metrics.anchor_warnings {
+    out.push(Diagnostic::warning(
+      DiagnosticCode::AmbiguousAnchor,
+      Some(anchor_warn.path.clone()),
+      anchor_warn.message.clone(),
+      anchor_warn.suggestion.clone(),
+    ));
+  }
+
   for ov in &layout.metrics.overflow_lines {
     out.push(
       Diagnostic::error(
@@ -2012,7 +2051,7 @@ card:
     {
       f.items[1].target = crate::ir::Anchor::Match {
         pattern: "state.tx.nonexistent_call()".to_string(),
-        occurrence: 1,
+        occurrence: None,
       };
     }
     let r_red = validate_document(&doc, &mut engine);
@@ -2498,7 +2537,7 @@ card:
     if let Card::Single(ref mut c) = bad_anchor.card {
       c.values[0].target = crate::ir::Anchor::Match {
         pattern: "does_not_exist()".to_string(),
-        occurrence: 1,
+        occurrence: None,
       };
     }
     assert!(
@@ -2792,7 +2831,7 @@ card:
     if let Card::Single(ref mut c) = bad_cursor.card {
       c.cursor = Some(crate::ir::Anchor::Match {
         pattern: "does_not_exist()".to_string(),
-        occurrence: 1,
+        occurrence: None,
       });
     }
     let r_cursor = validate_document(&bad_cursor, &mut engine);
@@ -3038,5 +3077,265 @@ card:
 
     // Green: original clean doc passes strictly
     assert!(validate_document(&clean, &mut engine).is_strict_ok());
+  }
+
+  #[test]
+  fn red_green_duplicate_key_yaml_and_json_with_zero_false_positives_on_list_items() {
+    let mut engine = TextEngine::with_default_fonts();
+
+    // Red 1: YAML block mapping duplicate key (`title` repeated in `meta`).
+    let dup_yaml = r#"version: "0.1"
+meta:
+  slug: "dup-test"
+  title: "First Title"
+  title: "Second Title"
+card:
+  kind: "single"
+  language: "rust"
+  code: |
+    fn main() {}
+"#;
+    let r1 = validate_source(dup_yaml, &mut engine);
+    assert!(!r1.ok, "duplicate YAML key must fail validation");
+    let d1 = r1
+      .diagnostics
+      .iter()
+      .find(|d| d.code == DiagnosticCode::DuplicateKey)
+      .expect("DUPLICATE_KEY diagnostic");
+    assert_eq!(d1.line, Some(5));
+    assert!(d1.message.contains("line 4") && d1.message.contains("line 5"));
+
+    // Red 2: YAML inline flow mapping duplicate key.
+    let dup_inline = r#"version: "0.1"
+meta:
+  slug: "dup-inline"
+  title: "Inline Dup"
+card:
+  kind: "single"
+  language: "rust"
+  code: |
+    fn main() { let x = 1; }
+  focus:
+    items:
+      - { target: { match: "let x = 1;" }, tone: "accent", tone: "success" }
+"#;
+    let r2 = validate_source(dup_inline, &mut engine);
+    assert!(!r2.ok);
+    assert!(
+      r2.diagnostics
+        .iter()
+        .any(|d| d.code == DiagnosticCode::DuplicateKey && d.line == Some(12))
+    );
+
+    // Red 3: JSON duplicate key.
+    let dup_json = r#"{
+  "version": "0.1",
+  "meta": {
+    "slug": "dup-json",
+    "title": "One",
+    "title": "Two"
+  },
+  "card": {
+    "kind": "single",
+    "language": "rust",
+    "code": "fn main() {}\n"
+  }
+}"#;
+    let r3 = validate_source(dup_json, &mut engine);
+    assert!(!r3.ok);
+    let d3 = r3
+      .diagnostics
+      .iter()
+      .find(|d| d.code == DiagnosticCode::DuplicateKey)
+      .expect("JSON DUPLICATE_KEY");
+    assert_eq!(d3.line, Some(6));
+    assert!(d3.message.contains("line 5") && d3.message.contains("line 6"));
+
+    // Green: distinct YAML list items sharing the same keys (`id`/`title`) + clean `meta`.
+    let clean_yaml = r#"version: "0.1"
+meta:
+  slug: "clean-list"
+  title: "Distinct List Items"
+card:
+  kind: "sequence"
+  language: "rust"
+  steps:
+    - id: "s1"
+      title: "Step 1"
+      code: |
+        let a = 1;
+        let b = 2;
+    - id: "s2"
+      title: "Step 2"
+      code: |
+        let a = 1;
+        let b = 3;
+"#;
+    let r_ok = validate_source(clean_yaml, &mut engine);
+    assert!(
+      r_ok.is_strict_ok(),
+      "clean YAML sequence must pass strictly: {:?}",
+      r_ok.diagnostics
+    );
+  }
+
+  #[test]
+  fn red_green_ir_syntax_hygiene_fences_tabs_and_unquoted_version() {
+    let mut engine = TextEngine::with_default_fonts();
+
+    // Red 1: Stray Markdown fences around YAML.
+    let fenced = "```yaml\nversion: \"0.1\"\nmeta:\n  slug: \"fenced\"\n  title: \"Fenced\"\ncard:\n  kind: \"single\"\n  language: \"rust\"\n  code: |\n    fn main() {}\n```\n";
+    let r_fence = validate_source(fenced, &mut engine);
+    assert!(!r_fence.ok);
+    assert!(
+      r_fence
+        .diagnostics
+        .iter()
+        .any(|d| d.code == DiagnosticCode::IrSyntaxHygiene && d.fixable && d.line == Some(1))
+    );
+
+    // Red 2: Leading Tab indentation in YAML mapping.
+    let tabbed = "version: \"0.1\"\nmeta:\n\tslug: \"tabbed\"\n  title: \"Tabbed\"\ncard:\n  kind: \"single\"\n  language: \"rust\"\n  code: |\n    fn main() {}\n";
+    let r_tab = validate_source(tabbed, &mut engine);
+    assert!(!r_tab.ok);
+    assert!(
+      r_tab
+        .diagnostics
+        .iter()
+        .any(|d| d.code == DiagnosticCode::IrSyntaxHygiene && d.fixable && d.line == Some(3))
+    );
+
+    // Red 3: Unquoted numeric `version: 0.1`.
+    let unquoted = "version: 0.1\nmeta:\n  slug: \"ver\"\n  title: \"Unquoted Version\"\ncard:\n  kind: \"single\"\n  language: \"rust\"\n  code: |\n    fn main() {}\n";
+    let r_ver = validate_source(unquoted, &mut engine);
+    assert!(
+      !r_ver.is_strict_ok(),
+      "unquoted version: 0.1 must fail strict check"
+    );
+    assert!(
+      r_ver
+        .diagnostics
+        .iter()
+        .any(|d| d.code == DiagnosticCode::IrSyntaxHygiene
+          && d.path.as_deref() == Some("version")
+          && d.fixable),
+      "expected fixable IR_SYNTAX_HYGIENE on version, got: {:?}",
+      r_ver.diagnostics
+    );
+
+    // Green: Tabs INSIDE a YAML `code: |` block scalar (e.g. Makefile) must NOT trigger Tab hygiene error.
+    let makefile_card = "version: \"0.1\"\nmeta:\n  slug: \"make-tabs\"\n  title: \"Makefile Tabs\"\ncard:\n  kind: \"single\"\n  language: \"makefile\"\n  code: |\n    build:\n    \tcargo build --release\n";
+    let r_make = validate_source(makefile_card, &mut engine);
+    assert!(
+      r_make.is_strict_ok(),
+      "tabs inside code block scalar must not trigger IR_SYNTAX_HYGIENE: {:?}",
+      r_make.diagnostics
+    );
+  }
+
+  #[test]
+  fn red_green_ambiguous_anchor_blocks_strict_until_disambiguated() {
+    let mut engine = TextEngine::with_default_fonts();
+
+    // Red 1: Ambiguous `match` without explicit `occurrence`.
+    let amb_match = r#"version: "0.1"
+meta:
+  slug: "amb-match"
+  title: "Ambiguous Match"
+card:
+  kind: "single"
+  language: "rust"
+  line_start: 10
+  code: |
+    fn check(x: i32) -> i32 {
+      if x < 0 { return -1; }
+      if x == 0 { return 0; }
+      return x * 2;
+    }
+  focus:
+    items:
+      - target: { match: "return" }
+        tone: "accent"
+"#;
+    let r_red = validate_source(amb_match, &mut engine);
+    assert!(
+      !r_red.is_strict_ok(),
+      "ambiguous match anchor must fail --strict"
+    );
+    let diag = r_red
+      .diagnostics
+      .iter()
+      .find(|d| d.code == DiagnosticCode::AmbiguousAnchor)
+      .expect("AMBIGUOUS_ANCHOR diagnostic");
+    assert!(
+      diag.message.contains("L11") && diag.message.contains("L12") && diag.message.contains("L13"),
+      "expected all matched lines listed: {}",
+      diag.message
+    );
+
+    // Green 1a: Explicit `occurrence: 1` clears AMBIGUOUS_ANCHOR and survives YAML round-trip.
+    let explicit_occ = amb_match.replace(
+      r#"{ match: "return" }"#,
+      r#"{ match: "return", occurrence: 1 }"#,
+    );
+    let parsed_explicit = Document::parse_with_diagnostics(&explicit_occ).expect("parse explicit");
+    let roundtripped = parsed_explicit.to_yaml().expect("serialize");
+    assert!(
+      roundtripped.contains("occurrence: 1"),
+      "explicit occurrence: 1 must survive YAML serialization round-trip:\n{roundtripped}"
+    );
+    assert!(
+      validate_source(&roundtripped, &mut engine).is_strict_ok(),
+      "explicit occurrence must pass strictly"
+    );
+
+    // Green 1b: Unique longer substring also clears AMBIGUOUS_ANCHOR.
+    let unique_sub = amb_match.replace(r#"{ match: "return" }"#, r#"{ match: "return x * 2;" }"#);
+    assert!(
+      validate_source(&unique_sub, &mut engine).is_strict_ok(),
+      "unique substring must pass strictly"
+    );
+
+    // Red 2 -> Green 2: Ambiguous `range` start_match/end_match.
+    let amb_range = r#"version: "0.1"
+meta:
+  slug: "amb-range"
+  title: "Ambiguous Range"
+card:
+  kind: "single"
+  language: "rust"
+  code: |
+    let a = {
+      1
+    };
+    let b = {
+      2
+    };
+  focus:
+    items:
+      - target:
+          range:
+            start_match: "let a = {"
+            end_match: "};"
+        tone: "accent"
+"#;
+    let r_range_red = validate_source(amb_range, &mut engine);
+    assert!(
+      r_range_red
+        .diagnostics
+        .iter()
+        .any(|d| d.code == DiagnosticCode::AmbiguousAnchor && d.message.contains("end_occurrence")),
+      "ambiguous end_match must emit AMBIGUOUS_ANCHOR: {:?}",
+      r_range_red.diagnostics
+    );
+
+    let fixed_range = amb_range.replace(
+      "end_match: \"};\"",
+      "end_match: \"};\"\n            end_occurrence: 1",
+    );
+    assert!(
+      validate_source(&fixed_range, &mut engine).is_strict_ok(),
+      "explicit end_occurrence must pass strictly"
+    );
   }
 }

@@ -593,9 +593,10 @@ pub fn synthesize_line_anchor(
   if lo == hi {
     if let Some(pattern) = extract_line_snippet(&lines[lo]) {
       let occ = count_occurrences_before(lines, lo, &pattern) + 1;
+      let total: usize = lines.iter().map(|l| l.matches(&pattern).count()).sum();
       let candidate = Anchor::Match {
         pattern,
-        occurrence: occ,
+        occurrence: if total > 1 { Some(occ) } else { None },
       };
       if let Ok(res) = resolve_anchor(&candidate, lines, first_display)
         && res.start_line == lo
@@ -613,14 +614,23 @@ pub fn synthesize_line_anchor(
     extract_line_snippet(&lines[lo]),
     extract_line_snippet(&lines[hi]),
   ) {
-    let start_occurrence = count_line_matches_before(lines, lo, &start_match) + 1;
-    let end_occurrence = count_line_matches_in_range(lines, lo, hi, &end_match) + 1;
+    let start_occ = count_line_matches_before(lines, lo, &start_match) + 1;
+    let total_start = lines.iter().filter(|l| l.contains(&start_match)).count();
+    let end_occ = count_line_matches_in_range(lines, lo, hi, &end_match) + 1;
+    let total_end = lines[lo..]
+      .iter()
+      .filter(|l| l.contains(&end_match))
+      .count();
     let candidate = Anchor::Range {
       range: AnchorRange {
         start_match,
         end_match,
-        start_occurrence,
-        end_occurrence,
+        start_occurrence: if total_start > 1 {
+          Some(start_occ)
+        } else {
+          None
+        },
+        end_occurrence: if total_end > 1 { Some(end_occ) } else { None },
       },
     };
     if let Ok(res) = resolve_anchor(&candidate, lines, first_display)
@@ -647,9 +657,10 @@ pub fn synthesize_token_anchor(lines: &[String], line_start: u32, line_idx: usiz
     && let Some(token) = extract_inline_token(line)
   {
     let occ = count_occurrences_before(lines, line_idx, &token) + 1;
+    let total: usize = lines.iter().map(|l| l.matches(&token).count()).sum();
     let candidate = Anchor::Match {
       pattern: token,
-      occurrence: occ,
+      occurrence: if total > 1 { Some(occ) } else { None },
     };
     if let Ok(res) = resolve_anchor(&candidate, lines, first_display)
       && res.start_line == line_idx
@@ -670,8 +681,10 @@ pub fn format_anchor_summary(anchor: &Anchor) -> String {
       pattern,
       occurrence,
     } => {
-      if *occurrence > 1 {
-        format!("match \"{pattern}\" (#{occurrence})")
+      if let Some(occ) = occurrence
+        && *occ > 1
+      {
+        format!("match \"{pattern}\" (#{occ})")
       } else {
         format!("match \"{pattern}\"")
       }
@@ -2063,7 +2076,8 @@ impl StudioWorkspace {
       return Err("token substring cannot be empty".to_owned());
     }
     let snap = self.pane_authoring_snapshot(scope);
-    let occurrence = if let Some(hint) = line_idx_hint
+    let total: usize = snap.lines.iter().map(|l| l.matches(clean).count()).sum();
+    let occ = if let Some(hint) = line_idx_hint
       && snap.lines.get(hint).is_some_and(|l| l.contains(clean))
     {
       count_occurrences_before(&snap.lines, hint, clean) + 1
@@ -2072,7 +2086,7 @@ impl StudioWorkspace {
     };
     let target = Anchor::Match {
       pattern: clean.to_owned(),
-      occurrence,
+      occurrence: if total > 1 { Some(occ) } else { None },
     };
     let existing_ids = self.doc.card.annotation_ids();
     let mut seq_num = 1usize;
@@ -4201,7 +4215,7 @@ fn build_new_starter_document(
               items: vec![FocusItem {
                 target: Anchor::Match {
                   pattern: "raw.trim().parse()".to_owned(),
-                  occurrence: 1,
+                  occurrence: None,
                 },
                 tone: Tone::Success,
                 badge: Some("1".to_owned()),
@@ -4542,7 +4556,7 @@ mod tests {
       synthesize_line_anchor(&lines, 10, 2, 2),
       Anchor::Match {
         pattern: "let b = compute(a);".to_owned(),
-        occurrence: 2,
+        occurrence: Some(2),
       }
     );
     // Multi-line prefers `Anchor::Range`.

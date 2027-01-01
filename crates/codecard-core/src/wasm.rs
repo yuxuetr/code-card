@@ -88,10 +88,7 @@ pub fn clear_registered_fonts() {
 /// Parses and validates IR source, returning a JSON [`crate::diagnostics::ValidationReport`].
 #[must_use]
 pub fn validate_ir_json(source: &str) -> String {
-  let report = match Document::parse_with_diagnostics(source) {
-    Ok(doc) => with_engine(|engine| validate_document(&doc, engine)),
-    Err(err_report) => err_report,
-  };
+  let report = with_engine(|engine| crate::lint::validate_source(source, engine));
   serde_json::to_string(&report).unwrap_or_else(|_| r#"{"ok":false,"diagnostics":[]}"#.to_owned())
 }
 

@@ -13,14 +13,14 @@ use schemars::{JsonSchema, Schema, schema_for};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::diagnostics::{Diagnostic, DiagnosticCode, ValidationReport};
+use crate::diagnostics::{Diagnostic, DiagnosticCode, DiagnosticSeverity, ValidationReport};
 use crate::{IR_VERSION, is_supported_ir_version};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{IrFormat, detect_ir_format};
 
 pub use syntax::{
-  damerau_levenshtein, extract_location_from_message, suggest_closest, syntax_error_diagnostic,
-  syntax_error_report,
+  damerau_levenshtein, extract_location_from_message, prescan_ir_source, suggest_closest,
+  syntax_error_diagnostic, syntax_error_report,
 };
 
 /// Errors produced while parsing or serializing CodeCard IR documents.
@@ -103,9 +103,22 @@ impl Document {
     }
   }
 
-  /// Parses `input` and converts any parse/version error into a structured [`ValidationReport`].
+  /// Parses `input` after running zero-dependency pre-parse structural checks
+  /// (`DUPLICATE_KEY`, stray Markdown fences, YAML Tab indent) and converts any
+  /// parse/version error into a structured [`ValidationReport`].
   pub fn parse_with_diagnostics(input: &str) -> Result<Self, ValidationReport> {
-    Self::parse(input).map_err(|err| syntax_error_report(input, &err))
+    let prescan = prescan_ir_source(input);
+    if prescan
+      .iter()
+      .any(|d| d.severity == DiagnosticSeverity::Error)
+    {
+      return Err(ValidationReport::from_diagnostics(prescan));
+    }
+    Self::parse(input).map_err(|err| {
+      let mut diags = prescan;
+      diags.push(syntax_error_diagnostic(input, &err));
+      ValidationReport::from_diagnostics(diags)
+    })
   }
 
   /// Serializes this document to canonical YAML.
@@ -800,16 +813,12 @@ pub enum Tone {
 pub struct AnchorRange {
   pub start_match: String,
   pub end_match: String,
-  #[serde(
-    default = "default_occurrence",
-    skip_serializing_if = "is_default_occurrence"
-  )]
-  pub start_occurrence: usize,
-  #[serde(
-    default = "default_occurrence",
-    skip_serializing_if = "is_default_occurrence"
-  )]
-  pub end_occurrence: usize,
+  /// Optional explicit 1-based occurrence for `start_match` (`None` requires unique match in `--strict`).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub start_occurrence: Option<usize>,
+  /// Optional explicit 1-based occurrence for `end_match` (`None` requires unique match after start in `--strict`).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub end_occurrence: Option<usize>,
 }
 
 /// Line-number or content-substring anchor that eliminates AI line-counting drift.
@@ -821,15 +830,12 @@ pub enum Anchor {
   Line { line: u32 },
   /// Inclusive `[start, end]` 1-based display line interval.
   Lines { lines: [u32; 2] },
-  /// Content substring match (`occurrence` is 1-based, defaults to `1`).
+  /// Content substring match (`occurrence` is optional 1-based; omit for unique matches, set explicitly to disambiguate).
   Match {
     #[serde(rename = "match")]
     pattern: String,
-    #[serde(
-      default = "default_occurrence",
-      skip_serializing_if = "is_default_occurrence"
-    )]
-    occurrence: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    occurrence: Option<usize>,
   },
   /// Content range spanning from `start_match` line to `end_match` line.
   Range { range: AnchorRange },
@@ -1831,14 +1837,6 @@ const fn default_value_tone() -> Tone {
 
 const fn default_tab_size() -> u8 {
   2
-}
-
-const fn default_occurrence() -> usize {
-  1
-}
-
-const fn is_default_occurrence(value: &usize) -> bool {
-  *value == 1
 }
 
 const fn default_line_start() -> u32 {

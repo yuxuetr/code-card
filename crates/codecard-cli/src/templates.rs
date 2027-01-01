@@ -127,8 +127,8 @@ pub fn starter_document(
                 range: AnchorRange {
                   start_match: "let payload = {".to_string(),
                   end_match: "};".to_string(),
-                  start_occurrence: 1,
-                  end_occurrence: 1,
+                  start_occurrence: None,
+                  end_occurrence: None,
                 },
               },
               tone: Tone::Accent,
@@ -138,7 +138,7 @@ pub fn starter_document(
             FocusItem {
               target: Anchor::Match {
                 pattern: "state.tx.send(payload).await?".to_string(),
-                occurrence: 1,
+                occurrence: None,
               },
               tone: Tone::Success,
               badge: Some("2".to_string()),
@@ -152,7 +152,7 @@ pub fn starter_document(
           id: "snapshot".to_string(),
           target: Anchor::Match {
             pattern: "guard.snapshot()".to_string(),
-            occurrence: 1,
+            occurrence: None,
           },
           tone: Tone::Info,
           label: "Copy lightweight snapshot".to_string(),
@@ -212,7 +212,7 @@ pub fn starter_document(
             items: vec![FocusItem {
               target: Anchor::Match {
                 pattern: "tx.send(g.read()).await?".to_string(),
-                occurrence: 1,
+                occurrence: None,
               },
               tone: Tone::Danger,
               badge: Some("!".to_string()),
@@ -242,8 +242,8 @@ pub fn starter_document(
                 range: AnchorRange {
                   start_match: "let snap = {".to_string(),
                   end_match: "};".to_string(),
-                  start_occurrence: 1,
-                  end_occurrence: 1,
+                  start_occurrence: None,
+                  end_occurrence: None,
                 },
               },
               tone: Tone::Success,
@@ -299,7 +299,7 @@ pub fn starter_document(
           items: vec![FocusItem {
             target: Anchor::Match {
               pattern: "sig.ct_eq(expected)".to_string(),
-              occurrence: 1,
+              occurrence: None,
             },
             tone: Tone::Success,
             badge: Some("1".to_string()),
@@ -365,7 +365,7 @@ pub fn starter_document(
               items: vec![FocusItem {
                 target: Anchor::Match {
                   pattern: "sig == expected".to_string(),
-                  occurrence: 1,
+                  occurrence: None,
                 },
                 tone: Tone::Danger,
                 badge: Some("1".to_string()),
@@ -402,7 +402,7 @@ pub fn starter_document(
               items: vec![FocusItem {
                 target: Anchor::Match {
                   pattern: "bool::from(sig.ct_eq(expected))".to_string(),
-                  occurrence: 1,
+                  occurrence: None,
                 },
                 tone: Tone::Success,
                 badge: Some("2".to_string()),
@@ -412,7 +412,7 @@ pub fn starter_document(
             diff: vec![DiffMark {
               target: Anchor::Match {
                 pattern: "sig.ct_eq(expected)".to_string(),
-                occurrence: 1,
+                occurrence: None,
               },
               kind: DiffMarkKind::Added,
             }],
@@ -495,7 +495,7 @@ pub fn starter_document(
             language: None,
             cursor: Some(Anchor::Match {
               pattern: "sum += nums[r];".to_string(),
-              occurrence: 1,
+              occurrence: None,
             }),
             focus: Some(FocusSpec {
               mode: FocusMode::Spotlight,
@@ -504,7 +504,7 @@ pub fn starter_document(
               items: vec![FocusItem {
                 target: Anchor::Match {
                   pattern: "sum += nums[r];".to_string(),
-                  occurrence: 1,
+                  occurrence: None,
                 },
                 tone: Tone::Info,
                 badge: Some("1".to_string()),
@@ -517,7 +517,7 @@ pub fn starter_document(
             values: vec![ValueLens {
               target: Anchor::Match {
                 pattern: "sum += nums[r];".to_string(),
-                occurrence: 1,
+                occurrence: None,
               },
               text: "sum = 8 (> 7)".to_string(),
               tone: Tone::Warning,
@@ -581,7 +581,7 @@ pub fn starter_document(
             language: None,
             cursor: Some(Anchor::Match {
               pattern: "l += 1;".to_string(),
-              occurrence: 1,
+              occurrence: None,
             }),
             focus: Some(FocusSpec {
               mode: FocusMode::Spotlight,
@@ -592,8 +592,8 @@ pub fn starter_document(
                   range: AnchorRange {
                     start_match: "while sum > limit {".to_string(),
                     end_match: "l += 1;".to_string(),
-                    start_occurrence: 1,
-                    end_occurrence: 1,
+                    start_occurrence: None,
+                    end_occurrence: None,
                   },
                 },
                 tone: Tone::Accent,
@@ -608,7 +608,7 @@ pub fn starter_document(
               ValueLens {
                 target: Anchor::Match {
                   pattern: "sum -= nums[l];".to_string(),
-                  occurrence: 1,
+                  occurrence: None,
                 },
                 text: "sum: 8 -> 6".to_string(),
                 tone: Tone::Success,
@@ -617,7 +617,7 @@ pub fn starter_document(
               ValueLens {
                 target: Anchor::Match {
                   pattern: "l += 1;".to_string(),
-                  occurrence: 1,
+                  occurrence: None,
                 },
                 text: "l: 0 -> 1".to_string(),
                 tone: Tone::Info,
@@ -682,7 +682,7 @@ pub fn starter_document(
             language: None,
             cursor: Some(Anchor::Match {
               pattern: "best = best.max(r - l + 1);".to_string(),
-              occurrence: 1,
+              occurrence: None,
             }),
             focus: Some(FocusSpec {
               mode: FocusMode::Spotlight,
@@ -691,7 +691,7 @@ pub fn starter_document(
               items: vec![FocusItem {
                 target: Anchor::Match {
                   pattern: "best = best.max(r - l + 1);".to_string(),
-                  occurrence: 1,
+                  occurrence: None,
                 },
                 tone: Tone::Success,
                 badge: Some("3".to_string()),
@@ -704,7 +704,7 @@ pub fn starter_document(
             values: vec![ValueLens {
               target: Anchor::Match {
                 pattern: "best = best.max(r - l + 1);".to_string(),
-                occurrence: 1,
+                occurrence: None,
               },
               text: "best = 3 ([1, 2, 4])".to_string(),
               tone: Tone::Success,
@@ -829,7 +829,7 @@ pub fn starter_document(
             language: None,
             cursor: Some(Anchor::Match {
               pattern: "lo = mid + 1".to_string(),
-              occurrence: 1,
+              occurrence: None,
             }),
             focus: Some(FocusSpec {
               mode: FocusMode::Spotlight,
@@ -838,7 +838,7 @@ pub fn starter_document(
               items: vec![FocusItem {
                 target: Anchor::Match {
                   pattern: "lo = mid + 1".to_string(),
-                  occurrence: 1,
+                  occurrence: None,
                 },
                 tone: Tone::Accent,
                 badge: Some("1".to_string()),
@@ -851,7 +851,7 @@ pub fn starter_document(
             values: vec![ValueLens {
               target: Anchor::Match {
                 pattern: "lo = mid + 1".to_string(),
-                occurrence: 1,
+                occurrence: None,
               },
               text: "lo: 0 -> 4 (mid=3)".to_string(),
               tone: Tone::Info,
@@ -923,7 +923,7 @@ pub fn starter_document(
             language: None,
             cursor: Some(Anchor::Match {
               pattern: "return mid".to_string(),
-              occurrence: 1,
+              occurrence: None,
             }),
             focus: Some(FocusSpec {
               mode: FocusMode::Spotlight,
@@ -932,7 +932,7 @@ pub fn starter_document(
               items: vec![FocusItem {
                 target: Anchor::Match {
                   pattern: "return mid".to_string(),
-                  occurrence: 1,
+                  occurrence: None,
                 },
                 tone: Tone::Success,
                 badge: Some("2".to_string()),
@@ -945,7 +945,7 @@ pub fn starter_document(
             values: vec![ValueLens {
               target: Anchor::Match {
                 pattern: "return mid".to_string(),
-                occurrence: 1,
+                occurrence: None,
               },
               text: "return 4".to_string(),
               tone: Tone::Success,
@@ -1100,7 +1100,7 @@ pub fn starter_document(
             language: None,
             cursor: Some(Anchor::Match {
               pattern: "dp[i][c] = max(skip, take)".to_string(),
-              occurrence: 1,
+              occurrence: None,
             }),
             focus: Some(FocusSpec {
               mode: FocusMode::Spotlight,
@@ -1111,8 +1111,8 @@ pub fn starter_document(
                   range: AnchorRange {
                     start_match: "skip = dp[i - 1][c]".to_string(),
                     end_match: "dp[i][c] = max(skip, take)".to_string(),
-                    start_occurrence: 1,
-                    end_occurrence: 1,
+                    start_occurrence: None,
+                    end_occurrence: None,
                   },
                 },
                 tone: Tone::Accent,
@@ -1126,7 +1126,7 @@ pub fn starter_document(
             values: vec![ValueLens {
               target: Anchor::Match {
                 pattern: "dp[i][c] = max(skip, take)".to_string(),
-                occurrence: 1,
+                occurrence: None,
               },
               text: "dp[2][3] = 4".to_string(),
               tone: Tone::Accent,
@@ -1183,7 +1183,7 @@ pub fn starter_document(
             language: None,
             cursor: Some(Anchor::Match {
               pattern: "return dp[n][cap]".to_string(),
-              occurrence: 1,
+              occurrence: None,
             }),
             focus: Some(FocusSpec {
               mode: FocusMode::Spotlight,
@@ -1192,7 +1192,7 @@ pub fn starter_document(
               items: vec![FocusItem {
                 target: Anchor::Match {
                   pattern: "return dp[n][cap]".to_string(),
-                  occurrence: 1,
+                  occurrence: None,
                 },
                 tone: Tone::Success,
                 badge: Some("2".to_string()),
@@ -1205,7 +1205,7 @@ pub fn starter_document(
             values: vec![ValueLens {
               target: Anchor::Match {
                 pattern: "return dp[n][cap]".to_string(),
-                occurrence: 1,
+                occurrence: None,
               },
               text: "return 5".to_string(),
               tone: Tone::Success,
@@ -1309,7 +1309,7 @@ pub fn starter_document(
             language: None,
             cursor: Some(Anchor::Match {
               pattern: "st.append(i)".to_string(),
-              occurrence: 1,
+              occurrence: None,
             }),
             focus: Some(FocusSpec {
               mode: FocusMode::Spotlight,
@@ -1318,7 +1318,7 @@ pub fn starter_document(
               items: vec![FocusItem {
                 target: Anchor::Match {
                   pattern: "st.append(i)".to_string(),
-                  occurrence: 1,
+                  occurrence: None,
                 },
                 tone: Tone::Info,
                 badge: Some("1".to_string()),
@@ -1331,7 +1331,7 @@ pub fn starter_document(
             values: vec![ValueLens {
               target: Anchor::Match {
                 pattern: "st.append(i)".to_string(),
-                occurrence: 1,
+                occurrence: None,
               },
               text: "push idx 4 (69)".to_string(),
               tone: Tone::Info,
@@ -1393,7 +1393,7 @@ pub fn starter_document(
             language: None,
             cursor: Some(Anchor::Match {
               pattern: "return ans".to_string(),
-              occurrence: 1,
+              occurrence: None,
             }),
             focus: Some(FocusSpec {
               mode: FocusMode::Spotlight,
@@ -1402,7 +1402,7 @@ pub fn starter_document(
               items: vec![FocusItem {
                 target: Anchor::Match {
                   pattern: "return ans".to_string(),
-                  occurrence: 1,
+                  occurrence: None,
                 },
                 tone: Tone::Success,
                 badge: Some("2".to_string()),
@@ -1415,7 +1415,7 @@ pub fn starter_document(
             values: vec![ValueLens {
               target: Anchor::Match {
                 pattern: "return ans".to_string(),
-                occurrence: 1,
+                occurrence: None,
               },
               text: "ans = [1, 1, 3, 2, 1, 0]".to_string(),
               tone: Tone::Success,
@@ -1519,7 +1519,7 @@ pub fn starter_document(
             language: None,
             cursor: Some(Anchor::Match {
               pattern: "if heap[i] >= heap[p] { break; }".to_string(),
-              occurrence: 1,
+              occurrence: None,
             }),
             focus: Some(FocusSpec {
               mode: FocusMode::Spotlight,
@@ -1528,7 +1528,7 @@ pub fn starter_document(
               items: vec![FocusItem {
                 target: Anchor::Match {
                   pattern: "if heap[i] >= heap[p] { break; }".to_string(),
-                  occurrence: 1,
+                  occurrence: None,
                 },
                 tone: Tone::Accent,
                 badge: None,
@@ -1541,7 +1541,7 @@ pub fn starter_document(
             values: vec![ValueLens {
               target: Anchor::Match {
                 pattern: "let p = (i - 1) / 2;".to_string(),
-                occurrence: 1,
+                occurrence: None,
               },
               text: "i=3, p=1".to_string(),
               tone: Tone::Info,
@@ -1606,7 +1606,7 @@ pub fn starter_document(
             language: None,
             cursor: Some(Anchor::Match {
               pattern: "heap.swap(i, p);".to_string(),
-              occurrence: 1,
+              occurrence: None,
             }),
             focus: Some(FocusSpec {
               mode: FocusMode::Spotlight,
@@ -1615,7 +1615,7 @@ pub fn starter_document(
               items: vec![FocusItem {
                 target: Anchor::Match {
                   pattern: "heap.swap(i, p);".to_string(),
-                  occurrence: 1,
+                  occurrence: None,
                 },
                 tone: Tone::Success,
                 badge: None,
@@ -1628,7 +1628,7 @@ pub fn starter_document(
             values: vec![ValueLens {
               target: Anchor::Match {
                 pattern: "i = p;".to_string(),
-                occurrence: 1,
+                occurrence: None,
               },
               text: "i: 3 -> 1".to_string(),
               tone: Tone::Success,
@@ -1741,7 +1741,7 @@ pub fn starter_document(
             language: None,
             cursor: Some(Anchor::Match {
               pattern: "if d + w < dist[v]:".to_string(),
-              occurrence: 1,
+              occurrence: None,
             }),
             focus: Some(FocusSpec {
               mode: FocusMode::Spotlight,
@@ -1750,7 +1750,7 @@ pub fn starter_document(
               items: vec![FocusItem {
                 target: Anchor::Match {
                   pattern: "if d + w < dist[v]:".to_string(),
-                  occurrence: 1,
+                  occurrence: None,
                 },
                 tone: Tone::Accent,
                 badge: None,
@@ -1763,7 +1763,7 @@ pub fn starter_document(
             values: vec![ValueLens {
               target: Anchor::Match {
                 pattern: "d, u = heapq.heappop(pq)".to_string(),
-                occurrence: 1,
+                occurrence: None,
               },
               text: "u=A, d=0".to_string(),
               tone: Tone::Success,
@@ -1876,7 +1876,7 @@ pub fn starter_document(
             language: None,
             cursor: Some(Anchor::Match {
               pattern: "dist[v] = d + w".to_string(),
-              occurrence: 1,
+              occurrence: None,
             }),
             focus: Some(FocusSpec {
               mode: FocusMode::Spotlight,
@@ -1885,7 +1885,7 @@ pub fn starter_document(
               items: vec![FocusItem {
                 target: Anchor::Match {
                   pattern: "dist[v] = d + w".to_string(),
-                  occurrence: 1,
+                  occurrence: None,
                 },
                 tone: Tone::Success,
                 badge: None,
@@ -1898,7 +1898,7 @@ pub fn starter_document(
             values: vec![ValueLens {
               target: Anchor::Match {
                 pattern: "dist[v] = d + w".to_string(),
-                occurrence: 1,
+                occurrence: None,
               },
               text: "dist[D]: ∞ -> 5".to_string(),
               tone: Tone::Success,
@@ -2046,7 +2046,7 @@ pub fn starter_document(
             items: vec![FocusItem {
               target: Anchor::Match {
                 pattern: "if there are any issues.".to_string(),
-                occurrence: 1,
+                occurrence: None,
               },
               tone: Tone::Danger,
               badge: Some("!".to_string()),
@@ -2074,7 +2074,7 @@ pub fn starter_document(
             items: vec![FocusItem {
               target: Anchor::Match {
                 pattern: "`{ severity, file, line, fix }`".to_string(),
-                occurrence: 1,
+                occurrence: None,
               },
               tone: Tone::Success,
               badge: Some("✓".to_string()),
@@ -2130,7 +2130,7 @@ pub fn starter_document(
             FocusItem {
               target: Anchor::Match {
                 pattern: "pool::acquire timeout after 3000ms".to_string(),
-                occurrence: 1,
+                occurrence: None,
               },
               tone: Tone::Danger,
               badge: Some("1".to_string()),
@@ -2139,7 +2139,7 @@ pub fn starter_document(
             FocusItem {
               target: Anchor::Match {
                 pattern: "txn held 2.9s awaiting external webhook".to_string(),
-                occurrence: 1,
+                occurrence: None,
               },
               tone: Tone::Warning,
               badge: Some("2".to_string()),
@@ -2247,7 +2247,7 @@ pub fn starter_document(
               items: vec![FocusItem {
                 target: Anchor::Match {
                   pattern: "st.tx.send(*g).await.ok();".to_string(),
-                  occurrence: 1,
+                  occurrence: None,
                 },
                 tone: Tone::Danger,
                 badge: Some("!".to_string()),
@@ -2286,8 +2286,8 @@ pub fn starter_document(
                   range: AnchorRange {
                     start_match: "let snap = {".to_string(),
                     end_match: "};".to_string(),
-                    start_occurrence: 1,
-                    end_occurrence: 1,
+                    start_occurrence: None,
+                    end_occurrence: None,
                   },
                 },
                 tone: Tone::Success,
@@ -2365,7 +2365,7 @@ pub fn starter_document(
               items: vec![FocusItem {
                 target: Anchor::Match {
                   pattern: "pub struct OrderStatus".to_string(),
-                  occurrence: 1,
+                  occurrence: None,
                 },
                 tone: Tone::Accent,
                 badge: Some("1".to_string()),
@@ -2402,7 +2402,7 @@ pub fn starter_document(
               items: vec![FocusItem {
                 target: Anchor::Match {
                   pattern: "await fetch(`/api/orders/${id}`)".to_string(),
-                  occurrence: 1,
+                  occurrence: None,
                 },
                 tone: Tone::Info,
                 badge: Some("2".to_string()),
@@ -2438,8 +2438,8 @@ pub fn starter_document(
               context_lines: None,
               items: vec![FocusItem {
                 target: Anchor::Match {
-                  pattern: "ord_42".to_string(),
-                  occurrence: 1,
+                  pattern: "/api/orders/ord_42".to_string(),
+                  occurrence: None,
                 },
                 tone: Tone::Success,
                 badge: Some("3".to_string()),

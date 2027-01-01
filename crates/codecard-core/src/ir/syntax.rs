@@ -1,9 +1,13 @@
-//! Structured IR syntax error analyzer: extracts 1-based `line`/`column` locations,
-//! infers YAML/JSON paths, and generates high-confidence `Did you mean "..."?` hints
-//! from `serde-saphyr` and `serde_json` parse errors.
+//! Structured IR syntax error analyzer & zero-dependency pre-parse scanner:
+//! catches duplicate YAML/JSON keys, stray Markdown fences, YAML Tab indentation,
+//! and unquoted `version: 0.1` before serde deserialization, plus extracts 1-based
+//! `line`/`column` locations and `Did you mean "..."?` suggestions on parse errors.
+
+use std::collections::BTreeMap;
 
 use crate::diagnostics::{Diagnostic, DiagnosticCode, ValidationReport};
 use crate::ir::IrError;
+use crate::{IrFormat, detect_ir_format};
 
 /// Converts an [`IrError`] and raw input source into a structured `IR_SCHEMA_ERROR` diagnostic.
 #[must_use]
@@ -371,3 +375,824 @@ const AI_SYNONYM_MAP: &[(&str, &[&str])] = &[
   ("complexity", &["badges"]),
   ("pills", &["badges"]),
 ];
+
+/// Zero-dependency pre-parse structural scanner that catches AI authoring hazards
+/// before `serde` silently clobbers duplicate keys or emits opaque parse errors:
+/// - Stray Markdown code fences (```` ```yaml ```` / ```` ```json ```` / trailing ```` ``` ````)
+/// - YAML leading Tab (`\t`) indentation outside literal/folded block scalars
+/// - Unquoted YAML float `version: 0.1`
+/// - Duplicate keys in the same YAML mapping (block or inline flow) or JSON object
+#[must_use]
+pub fn prescan_ir_source(source: &str) -> Vec<Diagnostic> {
+  let clean = source.strip_prefix('\u{feff}').unwrap_or(source);
+  let mut diagnostics = Vec::new();
+  let lines: Vec<&str> = clean.lines().collect();
+
+  // 1. Detect stray Markdown fences pasted around the IR document.
+  let first_non_empty = lines
+    .iter()
+    .enumerate()
+    .find(|(_, line)| !line.trim().is_empty());
+  let mut fenced_start = false;
+  if let Some((idx, line)) = first_non_empty {
+    let trimmed = line.trim_start();
+    if trimmed.starts_with("```") {
+      fenced_start = true;
+      let col = line.len().saturating_sub(trimmed.len()) + 1;
+      diagnostics.push(
+        Diagnostic::error(
+          DiagnosticCode::IrSyntaxHygiene,
+          None::<String>,
+          "Stray Markdown code fence (```) detected at the start of IR source",
+          Some("Remove the surrounding Markdown code fence (```yaml ... ```) or run `codecard validate --fix`."),
+        )
+        .with_location(Some(idx + 1), Some(col))
+        .with_fixable(true),
+      );
+    }
+  }
+  if let Some((idx, line)) = lines
+    .iter()
+    .enumerate()
+    .rev()
+    .find(|(_, line)| !line.trim().is_empty())
+  {
+    let is_same_as_first = first_non_empty.is_some_and(|(first_idx, _)| first_idx == idx);
+    let col0_fence = line.starts_with("```") && line.trim() == "```";
+    if !is_same_as_first && (col0_fence || (fenced_start && line.trim() == "```")) {
+      let col = line.len().saturating_sub(line.trim_start().len()) + 1;
+      diagnostics.push(
+        Diagnostic::error(
+          DiagnosticCode::IrSyntaxHygiene,
+          None::<String>,
+          "Stray closing Markdown code fence (```) detected at the end of IR source",
+          Some("Remove the trailing Markdown fence (```) or run `codecard validate --fix`."),
+        )
+        .with_location(Some(idx + 1), Some(col))
+        .with_fixable(true),
+      );
+    }
+  }
+
+  // Determine effective source slice after an opening fence (if any) so we can still
+  // report duplicate keys in the same pass.
+  let effective_start_idx = if fenced_start {
+    first_non_empty.map_or(0, |(idx, _)| idx + 1)
+  } else {
+    0
+  };
+  let effective_probe: String = lines
+    .iter()
+    .skip(effective_start_idx)
+    .copied()
+    .collect::<Vec<_>>()
+    .join("\n");
+
+  match detect_ir_format(&effective_probe) {
+    IrFormat::Json => {
+      if !fenced_start {
+        scan_json_duplicate_keys(clean, &mut diagnostics);
+      } else {
+        scan_json_duplicate_keys_with_line_offset(
+          &effective_probe,
+          effective_start_idx,
+          &mut diagnostics,
+        );
+      }
+    }
+    IrFormat::Yaml => {
+      scan_yaml_hygiene_and_duplicates(&lines, effective_start_idx, fenced_start, &mut diagnostics);
+    }
+  }
+
+  diagnostics
+}
+
+struct YamlMapScope {
+  indent: usize,
+  prefix: String,
+  keys: BTreeMap<String, usize>,
+}
+
+fn scan_yaml_hygiene_and_duplicates(
+  lines: &[&str],
+  start_idx: usize,
+  has_fences: bool,
+  out: &mut Vec<Diagnostic>,
+) {
+  let mut scopes: Vec<YamlMapScope> = Vec::new();
+  let mut block_scalar_parent_indent: Option<usize> = None;
+  let mut flow_depth: usize = 0;
+
+  for (idx, &raw_line) in lines.iter().enumerate().skip(start_idx) {
+    let line_no = idx + 1;
+    let trimmed = raw_line.trim();
+
+    // Stop before a trailing closing fence when scanning fenced input.
+    if has_fences && trimmed == "```" && raw_line.starts_with("```") {
+      break;
+    }
+
+    // Inside a YAML literal (`|`) or folded (`>`) block scalar, arbitrary code content
+    // (including Tabs in Makefiles, duplicate `key:` lines, or triple backticks) is valid.
+    if let Some(parent_indent) = block_scalar_parent_indent {
+      if trimmed.is_empty() {
+        continue;
+      }
+      let leading_spaces = raw_line.bytes().take_while(|&b| b == b' ').count();
+      if leading_spaces > parent_indent {
+        continue;
+      }
+      block_scalar_parent_indent = None;
+    }
+
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+      continue;
+    }
+    if trimmed == "---" || trimmed == "..." {
+      scopes.clear();
+      continue;
+    }
+
+    // Check leading Tab indentation outside block scalars.
+    let leading_ws_len = raw_line
+      .bytes()
+      .take_while(|&b| b == b' ' || b == b'\t')
+      .count();
+    if let Some(tab_pos) = raw_line.as_bytes()[..leading_ws_len]
+      .iter()
+      .position(|&b| b == b'\t')
+    {
+      out.push(
+        Diagnostic::error(
+          DiagnosticCode::IrSyntaxHygiene,
+          None::<String>,
+          format!(
+            "YAML indentation contains a Tab (\\t) character at line {line_no}, column {}",
+            tab_pos + 1
+          ),
+          Some("Replace leading Tab characters with 2 spaces (or run `codecard validate --fix`)."),
+        )
+        .with_location(Some(line_no), Some(tab_pos + 1))
+        .with_fixable(true),
+      );
+      continue;
+    }
+
+    let indent = leading_ws_len;
+    let rest = &raw_line[indent..];
+
+    // Track multi-line flow structures (`{ ... }` / `[ ... ]`).
+    if flow_depth > 0 {
+      flow_depth = update_flow_depth(flow_depth, rest);
+      continue;
+    }
+
+    // Handle YAML sequence items (`- ...` or bare `-`).
+    if let Some(after_dash) = strip_yaml_list_marker(rest) {
+      // Pop any previous list item's mapping scope deeper than this `-`.
+      while scopes.last().is_some_and(|s| s.indent > indent) {
+        scopes.pop();
+      }
+      let after_trimmed = after_dash.trim_start();
+      if after_trimmed.is_empty() || after_trimmed.starts_with('#') {
+        continue;
+      }
+      if after_trimmed.starts_with('{') || after_trimmed.starts_with('[') {
+        let base_col = raw_line.len().saturating_sub(after_trimmed.len()) + 1;
+        let prefix = scopes.last().map(|s| s.prefix.as_str()).unwrap_or("");
+        scan_yaml_inline_flow_maps(after_trimmed, line_no, base_col, prefix, out);
+        flow_depth = update_flow_depth(0, after_trimmed);
+        continue;
+      }
+      let key_indent = raw_line.len().saturating_sub(after_trimmed.len());
+      if let Some((key, value_part)) = parse_yaml_mapping_line(after_trimmed) {
+        let parent_prefix = scopes.last().map(|s| s.prefix.clone()).unwrap_or_default();
+        let full_prefix = if parent_prefix.is_empty() {
+          key.clone()
+        } else {
+          format!("{parent_prefix}.{key}")
+        };
+        let mut keys = BTreeMap::new();
+        keys.insert(key, line_no);
+        scopes.push(YamlMapScope {
+          indent: key_indent,
+          prefix: full_prefix.clone(),
+          keys,
+        });
+        handle_yaml_value(
+          value_part,
+          key_indent,
+          line_no,
+          raw_line,
+          &full_prefix,
+          &mut block_scalar_parent_indent,
+          &mut flow_depth,
+          out,
+        );
+      }
+      continue;
+    }
+
+    // Regular block mapping line (`key: value`).
+    if let Some((key, value_part)) = parse_yaml_mapping_line(rest) {
+      while scopes.last().is_some_and(|s| s.indent > indent) {
+        scopes.pop();
+      }
+
+      // Check top-level unquoted float `version: 0.1`.
+      if indent == 0 && key == "version" {
+        let val_clean = strip_yaml_inline_comment(value_part).trim();
+        if !val_clean.is_empty()
+          && !val_clean.starts_with('"')
+          && !val_clean.starts_with('\'')
+          && val_clean
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '.' || c == '_')
+        {
+          let val_col = raw_line.find(':').map(|p| p + 2).unwrap_or(indent + 1);
+          out.push(
+            Diagnostic::warning(
+              DiagnosticCode::IrSyntaxHygiene,
+              Some("version"),
+              format!(
+                "Unquoted numeric `version: {val_clean}` is parsed as a float in YAML; quote it as `version: \"{val_clean}\"`"
+              ),
+              Some(format!(
+                "Change `version: {val_clean}` to `version: \"{val_clean}\"` (or run `codecard validate --fix`)."
+              )),
+            )
+            .with_location(Some(line_no), Some(val_col))
+            .with_fixable(true),
+          );
+        }
+      }
+
+      let full_path = if scopes.last().is_some_and(|s| s.indent == indent) {
+        let parent_prefix = if scopes.len() >= 2 {
+          scopes[scopes.len() - 2].prefix.as_str()
+        } else {
+          ""
+        };
+        let path = if parent_prefix.is_empty() {
+          key.clone()
+        } else {
+          format!("{parent_prefix}.{key}")
+        };
+        if let Some(top) = scopes.last_mut() {
+          if let Some(&first_line) = top.keys.get(&key) {
+            out.push(
+              Diagnostic::error(
+                DiagnosticCode::DuplicateKey,
+                Some(path.clone()),
+                format!(
+                  "Duplicate YAML key '{key}' (first defined on line {first_line}, repeated on line {line_no})"
+                ),
+                Some(format!(
+                  "Remove or merge the duplicate '{key}' entry at line {line_no}; keep only one definition."
+                )),
+              )
+              .with_location(Some(line_no), Some(indent + 1)),
+            );
+          } else {
+            top.keys.insert(key, line_no);
+          }
+          top.prefix = path.clone();
+        }
+        path
+      } else {
+        let parent_prefix = scopes.last().map(|s| s.prefix.as_str()).unwrap_or("");
+        let path = if parent_prefix.is_empty() {
+          key.clone()
+        } else {
+          format!("{parent_prefix}.{key}")
+        };
+        let mut keys = BTreeMap::new();
+        keys.insert(key, line_no);
+        scopes.push(YamlMapScope {
+          indent,
+          prefix: path.clone(),
+          keys,
+        });
+        path
+      };
+
+      handle_yaml_value(
+        value_part,
+        indent,
+        line_no,
+        raw_line,
+        &full_path,
+        &mut block_scalar_parent_indent,
+        &mut flow_depth,
+        out,
+      );
+    } else if rest.starts_with('{') || rest.starts_with('[') {
+      let prefix = scopes.last().map(|s| s.prefix.as_str()).unwrap_or("");
+      scan_yaml_inline_flow_maps(rest, line_no, indent + 1, prefix, out);
+      flow_depth = update_flow_depth(0, rest);
+    }
+  }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_yaml_value(
+  value_part: &str,
+  key_indent: usize,
+  line_no: usize,
+  raw_line: &str,
+  full_path: &str,
+  block_scalar_parent_indent: &mut Option<usize>,
+  flow_depth: &mut usize,
+  out: &mut Vec<Diagnostic>,
+) {
+  let clean_val = strip_yaml_inline_comment(value_part).trim();
+  if is_yaml_block_scalar_header(clean_val) {
+    *block_scalar_parent_indent = Some(key_indent);
+    return;
+  }
+  if clean_val.starts_with('{') || clean_val.starts_with('[') {
+    let base_col = raw_line
+      .find(clean_val)
+      .map(|p| p + 1)
+      .unwrap_or(key_indent + 1);
+    scan_yaml_inline_flow_maps(clean_val, line_no, base_col, full_path, out);
+    *flow_depth = update_flow_depth(0, clean_val);
+  }
+}
+
+fn strip_yaml_list_marker(s: &str) -> Option<&str> {
+  if s == "-" {
+    return Some("");
+  }
+  if let Some(rest) = s.strip_prefix("- ") {
+    return Some(rest);
+  }
+  if let Some(rest) = s.strip_prefix("-\t") {
+    return Some(rest);
+  }
+  None
+}
+
+fn is_yaml_block_scalar_header(val: &str) -> bool {
+  let mut chars = val.chars();
+  let Some(first) = chars.next() else {
+    return false;
+  };
+  if first != '|' && first != '>' {
+    return false;
+  }
+  chars.all(|c| c == '-' || c == '+' || c.is_ascii_digit())
+}
+
+fn strip_yaml_inline_comment(s: &str) -> &str {
+  let bytes = s.as_bytes();
+  let mut in_single = false;
+  let mut in_double = false;
+  let mut escaped = false;
+  for (i, &b) in bytes.iter().enumerate() {
+    if in_double {
+      if escaped {
+        escaped = false;
+      } else if b == b'\\' {
+        escaped = true;
+      } else if b == b'"' {
+        in_double = false;
+      }
+      continue;
+    }
+    if in_single {
+      if b == b'\'' {
+        in_single = false;
+      }
+      continue;
+    }
+    match b {
+      b'"' => in_double = true,
+      b'\'' => in_single = true,
+      b'#' if i == 0 || bytes[i - 1].is_ascii_whitespace() => return &s[..i],
+      _ => {}
+    }
+  }
+  s
+}
+
+/// Parses a single YAML mapping line `key: value` outside quotes/flow brackets.
+fn parse_yaml_mapping_line(s: &str) -> Option<(String, &str)> {
+  let trimmed = s.trim_start();
+  if trimmed.is_empty()
+    || trimmed.starts_with('#')
+    || trimmed.starts_with('{')
+    || trimmed.starts_with('[')
+  {
+    return None;
+  }
+  let bytes = trimmed.as_bytes();
+  if bytes[0] == b'"' || bytes[0] == b'\'' {
+    let quote = bytes[0];
+    let mut i = 1usize;
+    let mut escaped = false;
+    while i < bytes.len() {
+      let b = bytes[i];
+      if quote == b'"' && escaped {
+        escaped = false;
+      } else if quote == b'"' && b == b'\\' {
+        escaped = true;
+      } else if b == quote {
+        let after_quote = &trimmed[i + 1..];
+        let after_ws = after_quote.trim_start_matches([' ', '\t']);
+        if let Some(after_colon) = after_ws.strip_prefix(':')
+          && (after_colon.is_empty()
+            || after_colon.starts_with(' ')
+            || after_colon.starts_with('\t'))
+        {
+          let raw_key = &trimmed[1..i];
+          if !raw_key.is_empty() {
+            return Some((raw_key.to_string(), after_colon));
+          }
+        }
+        return None;
+      }
+      i += 1;
+    }
+    return None;
+  }
+
+  for (i, &b) in bytes.iter().enumerate() {
+    if b == b':' {
+      let next_ok = i + 1 == bytes.len() || bytes[i + 1] == b' ' || bytes[i + 1] == b'\t';
+      if next_ok {
+        let key = trimmed[..i].trim();
+        if !key.is_empty() && !key.contains('#') {
+          return Some((key.to_string(), &trimmed[i + 1..]));
+        }
+      }
+    }
+  }
+  None
+}
+
+fn update_flow_depth(mut depth: usize, s: &str) -> usize {
+  let clean = strip_yaml_inline_comment(s);
+  let bytes = clean.as_bytes();
+  let mut in_single = false;
+  let mut in_double = false;
+  let mut escaped = false;
+  for &b in bytes {
+    if in_double {
+      if escaped {
+        escaped = false;
+      } else if b == b'\\' {
+        escaped = true;
+      } else if b == b'"' {
+        in_double = false;
+      }
+      continue;
+    }
+    if in_single {
+      if b == b'\'' {
+        in_single = false;
+      }
+      continue;
+    }
+    match b {
+      b'"' => in_double = true,
+      b'\'' => in_single = true,
+      b'{' | b'[' => depth += 1,
+      b'}' | b']' => depth = depth.saturating_sub(1),
+      _ => {}
+    }
+  }
+  depth
+}
+
+/// Detects duplicate keys inside single-line YAML inline flow mappings `{ a: 1, a: 2 }`.
+fn scan_yaml_inline_flow_maps(
+  s: &str,
+  line_no: usize,
+  base_col: usize,
+  prefix: &str,
+  out: &mut Vec<Diagnostic>,
+) {
+  let clean = strip_yaml_inline_comment(s);
+  let bytes = clean.as_bytes();
+  let mut i = 0usize;
+  while i < bytes.len() {
+    if bytes[i] == b'{' {
+      let mut keys: BTreeMap<String, usize> = BTreeMap::new();
+      let mut j = i + 1;
+      let mut depth = 0usize;
+      let mut in_single = false;
+      let mut in_double = false;
+      let mut escaped = false;
+      let mut entry_start = j;
+
+      while j < bytes.len() {
+        let b = bytes[j];
+        if in_double {
+          if escaped {
+            escaped = false;
+          } else if b == b'\\' {
+            escaped = true;
+          } else if b == b'"' {
+            in_double = false;
+          }
+          j += 1;
+          continue;
+        }
+        if in_single {
+          if b == b'\'' {
+            in_single = false;
+          }
+          j += 1;
+          continue;
+        }
+        match b {
+          b'"' => in_double = true,
+          b'\'' => in_single = true,
+          b'{' | b'[' => depth += 1,
+          b']' => depth = depth.saturating_sub(1),
+          b',' if depth == 0 => {
+            check_inline_flow_entry(
+              &clean[entry_start..j],
+              line_no,
+              base_col + entry_start,
+              prefix,
+              &mut keys,
+              out,
+            );
+            entry_start = j + 1;
+          }
+          b'}' => {
+            if depth == 0 {
+              check_inline_flow_entry(
+                &clean[entry_start..j],
+                line_no,
+                base_col + entry_start,
+                prefix,
+                &mut keys,
+                out,
+              );
+              break;
+            }
+            depth -= 1;
+          }
+          _ => {}
+        }
+        j += 1;
+      }
+      i += 1;
+    } else {
+      i += 1;
+    }
+  }
+}
+
+fn check_inline_flow_entry(
+  entry: &str,
+  line_no: usize,
+  col_hint: usize,
+  prefix: &str,
+  keys: &mut BTreeMap<String, usize>,
+  out: &mut Vec<Diagnostic>,
+) {
+  let trimmed = entry.trim();
+  if let Some((key, _)) = parse_yaml_mapping_line(trimmed) {
+    if let Some(&first_col) = keys.get(&key) {
+      let path = if prefix.is_empty() {
+        key.clone()
+      } else {
+        format!("{prefix}.{key}")
+      };
+      out.push(
+        Diagnostic::error(
+          DiagnosticCode::DuplicateKey,
+          Some(path),
+          format!(
+            "Duplicate inline YAML key '{key}' on line {line_no} (first at column {first_col}, repeated at column {col_hint})"
+          ),
+          Some(format!(
+            "Remove the duplicate '{key}' key in the inline mapping on line {line_no}."
+          )),
+        )
+        .with_location(Some(line_no), Some(col_hint)),
+      );
+    } else {
+      keys.insert(key, col_hint);
+    }
+  }
+}
+
+/// Zero-dependency recursive-descent JSON scanner that detects duplicate keys in any object
+/// with exact 1-based line and column locations.
+fn scan_json_duplicate_keys(source: &str, out: &mut Vec<Diagnostic>) {
+  scan_json_duplicate_keys_with_line_offset(source, 0, out);
+}
+
+fn scan_json_duplicate_keys_with_line_offset(
+  source: &str,
+  line_offset: usize,
+  out: &mut Vec<Diagnostic>,
+) {
+  let mut scanner = JsonDupScanner {
+    bytes: source.as_bytes(),
+    pos: 0,
+    line: 1 + line_offset,
+    col: 1,
+    path: Vec::new(),
+    out,
+  };
+  let _ = scanner.parse_value();
+}
+
+struct JsonDupScanner<'a> {
+  bytes: &'a [u8],
+  pos: usize,
+  line: usize,
+  col: usize,
+  path: Vec<String>,
+  out: &'a mut Vec<Diagnostic>,
+}
+
+impl JsonDupScanner<'_> {
+  fn peek(&self) -> Option<u8> {
+    self.bytes.get(self.pos).copied()
+  }
+
+  fn bump(&mut self) -> Option<u8> {
+    let b = self.peek()?;
+    self.pos += 1;
+    if b == b'\n' {
+      self.line += 1;
+      self.col = 1;
+    } else {
+      self.col += 1;
+    }
+    Some(b)
+  }
+
+  fn skip_ws(&mut self) {
+    while let Some(b) = self.peek() {
+      if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
+        let _ = self.bump();
+      } else {
+        break;
+      }
+    }
+  }
+
+  fn parse_value(&mut self) -> Option<()> {
+    self.skip_ws();
+    match self.peek()? {
+      b'{' => self.parse_object(),
+      b'[' => self.parse_array(),
+      b'"' => self.parse_string().map(|_| ()),
+      b'-' | b'0'..=b'9' => {
+        while let Some(b) = self.peek() {
+          if b.is_ascii_digit() || matches!(b, b'-' | b'+' | b'.' | b'e' | b'E') {
+            let _ = self.bump();
+          } else {
+            break;
+          }
+        }
+        Some(())
+      }
+      b't' | b'f' | b'n' => {
+        while let Some(b) = self.peek() {
+          if b.is_ascii_alphabetic() {
+            let _ = self.bump();
+          } else {
+            break;
+          }
+        }
+        Some(())
+      }
+      _ => None,
+    }
+  }
+
+  fn parse_string(&mut self) -> Option<String> {
+    if self.bump()? != b'"' {
+      return None;
+    }
+    let mut s = String::new();
+    while let Some(b) = self.bump() {
+      match b {
+        b'"' => return Some(s),
+        b'\\' => {
+          let esc = self.bump()?;
+          match esc {
+            b'"' => s.push('"'),
+            b'\\' => s.push('\\'),
+            b'/' => s.push('/'),
+            b'b' => s.push('\u{0008}'),
+            b'f' => s.push('\u{000c}'),
+            b'n' => s.push('\n'),
+            b'r' => s.push('\r'),
+            b't' => s.push('\t'),
+            b'u' => {
+              let mut hex = [0u8; 4];
+              for slot in &mut hex {
+                *slot = self.bump()?;
+              }
+              if let Ok(hex_str) = std::str::from_utf8(&hex)
+                && let Ok(code) = u32::from_str_radix(hex_str, 16)
+                && let Some(ch) = char::from_u32(code)
+              {
+                s.push(ch);
+              }
+            }
+            other => s.push(char::from(other)),
+          }
+        }
+        other => s.push(char::from(other)),
+      }
+    }
+    None
+  }
+
+  fn parse_object(&mut self) -> Option<()> {
+    if self.bump()? != b'{' {
+      return None;
+    }
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    self.skip_ws();
+    if self.peek() == Some(b'}') {
+      let _ = self.bump();
+      return Some(());
+    }
+    loop {
+      self.skip_ws();
+      let key_line = self.line;
+      let key_col = self.col;
+      let key = self.parse_string()?;
+      self.path.push(key.clone());
+      if let Some(&first_line) = seen.get(&key) {
+        let full_path = self.path.join(".");
+        self.out.push(
+          Diagnostic::error(
+            DiagnosticCode::DuplicateKey,
+            Some(full_path),
+            format!(
+              "Duplicate JSON key '{key}' (first defined on line {first_line}, repeated on line {key_line})"
+            ),
+            Some(format!(
+              "Remove or merge the duplicate '{key}' entry at line {key_line}; keep only one definition."
+            )),
+          )
+          .with_location(Some(key_line), Some(key_col)),
+        );
+      } else {
+        seen.insert(key, key_line);
+      }
+
+      self.skip_ws();
+      if self.bump()? != b':' {
+        self.path.pop();
+        return None;
+      }
+      self.parse_value()?;
+      self.path.pop();
+      self.skip_ws();
+      match self.peek()? {
+        b',' => {
+          let _ = self.bump();
+        }
+        b'}' => {
+          let _ = self.bump();
+          return Some(());
+        }
+        _ => return None,
+      }
+    }
+  }
+
+  fn parse_array(&mut self) -> Option<()> {
+    if self.bump()? != b'[' {
+      return None;
+    }
+    self.skip_ws();
+    if self.peek() == Some(b']') {
+      let _ = self.bump();
+      return Some(());
+    }
+    let mut idx = 0usize;
+    loop {
+      self.path.push(format!("[{idx}]"));
+      self.parse_value()?;
+      self.path.pop();
+      idx += 1;
+      self.skip_ws();
+      match self.peek()? {
+        b',' => {
+          let _ = self.bump();
+        }
+        b']' => {
+          let _ = self.bump();
+          return Some(());
+        }
+        _ => return None,
+      }
+    }
+  }
+}

@@ -97,6 +97,7 @@ pub struct LayoutMetrics {
   pub overflow_lines: Vec<OverflowHit>,
   pub missing_glyphs: Vec<LineMissingGlyph>,
   pub anchor_errors: Vec<AnchorDiagnostic>,
+  pub anchor_warnings: Vec<AnchorDiagnostic>,
   pub annotation_collisions: Vec<CollisionHit>,
   pub has_focus: bool,
   pub effective_dim_opacity: Option<f32>,
@@ -2363,8 +2364,16 @@ fn layout_pane(
 
     for (idx, item) in focus.items.iter().enumerate() {
       metrics.focus_tones.push(item.tone);
+      let path = format!("{}.focus.items[{idx}].target", input.path_prefix);
       match resolve_anchor(&item.target, &plain_lines, input.line_start) {
         Ok(res) => {
+          if let Some(amb) = res.ambiguity {
+            metrics.anchor_warnings.push(AnchorDiagnostic {
+              path,
+              message: amb.message(),
+              suggestion: Some(amb.suggestion()),
+            });
+          }
           let group_idx = focus_items.len();
           for line_idx in res.start_line..=res.end_line {
             focused_lines.entry(line_idx).or_insert(group_idx);
@@ -2380,7 +2389,7 @@ fn layout_pane(
         }
         Err(err) => {
           metrics.anchor_errors.push(AnchorDiagnostic {
-            path: format!("{}.focus.items[{idx}].target", input.path_prefix),
+            path,
             message: err.message,
             suggestion: err.suggestion,
           });
@@ -2399,8 +2408,16 @@ fn layout_pane(
     }
   } else {
     for (idx, mark) in input.diff_marks.iter().enumerate() {
+      let path = format!("{}.diff[{idx}].target", input.path_prefix);
       match resolve_anchor(&mark.target, &plain_lines, input.line_start) {
         Ok(res) => {
+          if let Some(amb) = res.ambiguity {
+            metrics.anchor_warnings.push(AnchorDiagnostic {
+              path,
+              message: amb.message(),
+              suggestion: Some(amb.suggestion()),
+            });
+          }
           let dk = match mark.kind {
             DiffMarkKind::Added => DiffLineKind::Added,
             DiffMarkKind::Removed => DiffLineKind::Removed,
@@ -2412,7 +2429,7 @@ fn layout_pane(
         }
         Err(err) => {
           metrics.anchor_errors.push(AnchorDiagnostic {
-            path: format!("{}.diff[{idx}].target", input.path_prefix),
+            path,
             message: err.message,
             suggestion: err.suggestion,
           });
@@ -2424,15 +2441,23 @@ fn layout_pane(
   // Resolve explicit fold ranges + `focus.context_lines` auto-folding.
   let mut hidden_labels: BTreeMap<usize, Option<String>> = BTreeMap::new();
   for (idx, fold) in input.folds.iter().enumerate() {
+    let path = format!("{}.fold[{idx}].target", input.path_prefix);
     match resolve_anchor(&fold.target, &plain_lines, input.line_start) {
       Ok(res) => {
+        if let Some(amb) = res.ambiguity {
+          metrics.anchor_warnings.push(AnchorDiagnostic {
+            path,
+            message: amb.message(),
+            suggestion: Some(amb.suggestion()),
+          });
+        }
         for line_idx in res.start_line..=res.end_line {
           hidden_labels.insert(line_idx, fold.label.clone());
         }
       }
       Err(err) => {
         metrics.anchor_errors.push(AnchorDiagnostic {
-          path: format!("{}.fold[{idx}].target", input.path_prefix),
+          path,
           message: err.message,
           suggestion: err.suggestion,
         });
@@ -2463,8 +2488,16 @@ fn layout_pane(
   // Resolve inline token annotations.
   let mut resolved_annotations: Vec<ResolvedAnnotation<'_>> = Vec::new();
   for (idx, ann) in input.annotations.iter().enumerate() {
+    let path = format!("{}.annotations[{idx}].target", input.path_prefix);
     match resolve_anchor(&ann.target, &plain_lines, input.line_start) {
       Ok(res) => {
+        if let Some(amb) = res.ambiguity {
+          metrics.anchor_warnings.push(AnchorDiagnostic {
+            path,
+            message: amb.message(),
+            suggestion: Some(amb.suggestion()),
+          });
+        }
         resolved_annotations.push(ResolvedAnnotation {
           ann,
           line_idx: res.start_line,
@@ -2473,7 +2506,7 @@ fn layout_pane(
       }
       Err(err) => {
         metrics.anchor_errors.push(AnchorDiagnostic {
-          path: format!("{}.annotations[{idx}].target", input.path_prefix),
+          path,
           message: err.message,
           suggestion: err.suggestion,
         });
@@ -2483,11 +2516,21 @@ fn layout_pane(
 
   // Resolve optional execution cursor (`▶` pointer decoupled from `focus`).
   let cursor_line = if let Some(cursor_anchor) = input.cursor {
+    let path = format!("{}.cursor", input.path_prefix);
     match resolve_anchor(cursor_anchor, &plain_lines, input.line_start) {
-      Ok(res) => Some(res.start_line),
+      Ok(res) => {
+        if let Some(amb) = res.ambiguity {
+          metrics.anchor_warnings.push(AnchorDiagnostic {
+            path,
+            message: amb.message(),
+            suggestion: Some(amb.suggestion()),
+          });
+        }
+        Some(res.start_line)
+      }
       Err(err) => {
         metrics.anchor_errors.push(AnchorDiagnostic {
-          path: format!("{}.cursor", input.path_prefix),
+          path,
           message: err.message,
           suggestion: err.suggestion,
         });
@@ -2502,8 +2545,16 @@ fn layout_pane(
   let mut resolved_values: Vec<ResolvedValueLens<'_>> = Vec::new();
   for (idx, lens) in input.values.iter().enumerate() {
     metrics.focus_tones.push(lens.tone);
+    let path = format!("{}.values[{idx}].target", input.path_prefix);
     match resolve_anchor(&lens.target, &plain_lines, input.line_start) {
       Ok(res) => {
+        if let Some(amb) = res.ambiguity {
+          metrics.anchor_warnings.push(AnchorDiagnostic {
+            path,
+            message: amb.message(),
+            suggestion: Some(amb.suggestion()),
+          });
+        }
         resolved_values.push(ResolvedValueLens {
           index: idx,
           lens,
@@ -2512,7 +2563,7 @@ fn layout_pane(
       }
       Err(err) => {
         metrics.anchor_errors.push(AnchorDiagnostic {
-          path: format!("{}.values[{idx}].target", input.path_prefix),
+          path,
           message: err.message,
           suggestion: err.suggestion,
         });
