@@ -8,7 +8,7 @@
 #   ./scripts/install-studio-app.sh --user                       # Install into ~/Applications
 #   ./scripts/install-studio-app.sh --dest /tmp/out              # Install into custom directory
 #   ./scripts/install-studio-app.sh --no-build                   # Reuse existing release binary
-#   ./scripts/install-studio-app.sh --bin path/to/codecard-studio --version 0.8.0 --dmg dist/CodeCard.dmg
+#   ./scripts/install-studio-app.sh --bin path/to/codecard-studio --version 0.9.0 --dmg dist/CodeCard.dmg
 #   ./scripts/install-studio-app.sh --sign-identity "Developer ID Application: Name (TEAMID)" --dmg dist/CodeCard.dmg
 
 set -euo pipefail
@@ -99,7 +99,7 @@ if [ -n "$VERSION_OVERRIDE" ]; then
   VERSION="$VERSION_OVERRIDE"
 else
   VERSION="$(awk -F'"' '/^version *= *"/ { print $2; exit }' "$REPO_ROOT/Cargo.toml")"
-  VERSION="${VERSION:-0.8.0}"
+  VERSION="${VERSION:-0.9.0}"
 fi
 
 # Scrub LD_LIBRARY_PATH / DYLD_LIBRARY_PATH so Apple ShareKit/ImageIO never loads Homebrew dylibs.

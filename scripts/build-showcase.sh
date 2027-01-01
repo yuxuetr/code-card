@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deterministic generator for CodeCard's open-source showcase assets (v0.8):
+# Deterministic generator for CodeCard's open-source showcase assets (v0.9):
 # 1. Lightweight pure-vector SVGs & zero-JS animated SVG under `docs/showcase/`.
 # 2. Full PPTX, 0-raster Vector PDF, 2x transparent PNG, APNG, and WebM Alpha video bundle
 #    under `dist/showcase/` (gitignored) with verified `SHA256SUMS`.
@@ -22,25 +22,8 @@ fi
 
 mkdir -p "$SVG_DIR" "$DIST_DIR"
 
-echo "==> Validating all 15 golden fixtures strictly..."
-for f in \
-  "$ROOT_DIR/fixtures/ppt-tokio-mutex.codecard.yaml" \
-  "$ROOT_DIR/fixtures/pdf-lock-comparison.codecard.yaml" \
-  "$ROOT_DIR/fixtures/diff-auth-constant-time.codecard.yaml" \
-  "$ROOT_DIR/fixtures/social-gradient-dracula.codecard.yaml" \
-  "$ROOT_DIR/fixtures/video-auth-refactor.codecard.json" \
-  "$ROOT_DIR/fixtures/algorithm-sliding-window.codecard.yaml" \
-  "$ROOT_DIR/fixtures/algorithm-binary-search.codecard.yaml" \
-  "$ROOT_DIR/fixtures/algorithm-dp-knapsack.codecard.yaml" \
-  "$ROOT_DIR/fixtures/algorithm-monotonic-stack.codecard.yaml" \
-  "$ROOT_DIR/fixtures/algorithm-binary-heap.codecard.yaml" \
-  "$ROOT_DIR/fixtures/algorithm-dijkstra.codecard.yaml" \
-  "$ROOT_DIR/fixtures/prompt-compare.codecard.yaml" \
-  "$ROOT_DIR/fixtures/log-triage.codecard.yaml" \
-  "$ROOT_DIR/fixtures/social-carousel-rust.codecard.yaml" \
-  "$ROOT_DIR/fixtures/multi-tab-fullstack.codecard.yaml"; do
-  "$BIN" validate "$f" --strict >/dev/null
-done
+echo "==> Validating all 15 golden fixtures strictly (24 gates + pure-SVG render audit)..."
+"$BIN" validate "$ROOT_DIR/fixtures" --recursive --strict --verify-render --json >/dev/null
 
 echo "==> Generating pure-vector SVGs, zero-JS Animated SVG & offline HTML sample into docs/showcase/..."
 "$BIN" render "$ROOT_DIR/fixtures/ppt-tokio-mutex.codecard.yaml" \
@@ -127,7 +110,7 @@ done
   "$ROOT_DIR/fixtures/log-triage.codecard.yaml" \
   "$ROOT_DIR/fixtures/multi-tab-fullstack.codecard.yaml" \
   "$ROOT_DIR/fixtures/video-auth-refactor.codecard.json" \
-  -o "$DIST_DIR/codecard-v0.8-showcase-deck.pptx" --scale 3.0 >/dev/null
+  -o "$DIST_DIR/codecard-v0.9-showcase-deck.pptx" --scale 3.0 >/dev/null
 
 if command -v ffmpeg >/dev/null 2>&1; then
   echo "==> Rendering 1080p WebM VP9 Alpha showcase video with procedural SFX..."

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-cc-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,7 +7,7 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%231a1b26'/%3E%3Cpath d='M5 4l6 4-6 4z' fill='%237aa2f7'/%3E%3C/svg%3E">
   <title>二分查找：闭区间不变量逐步演示</title>
   <style>
-    :root {
+    :root, [data-cc-theme="dark"] {
       --cc-page-bg: #0b0e14;
       --cc-surface: #161721;
       --cc-control: #1a1b26;
@@ -18,6 +18,17 @@
       --cc-success: #9ece6a;
       color-scheme: dark;
     }
+    [data-cc-theme="light"] {
+      --cc-page-bg: #f3f5f9;
+      --cc-surface: #f3f5f8;
+      --cc-control: #ffffff;
+      --cc-border: #d0d7de;
+      --cc-fg: #1f2328;
+      --cc-muted: #57606a;
+      --cc-accent: #0969da;
+      --cc-success: #116329;
+      color-scheme: light;
+    }
     * { box-sizing: border-box; }
     html, body {
       margin: 0;
@@ -26,6 +37,7 @@
       color: var(--cc-fg);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", "PingFang SC", "Noto Sans CJK SC", sans-serif;
       -webkit-font-smoothing: antialiased;
+      transition: background-color 180ms ease, color 180ms ease;
     }
     .cc-body {
       min-height: 100vh;
@@ -105,20 +117,53 @@
       width: 100%;
       aspect-ratio: 1280.0 / 720.0;
     }
+    .cc-theme-layer {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    [data-cc-theme="dark"] .cc-theme-layer[data-layer="light"]:not(.cc-theme-only),
+    [data-cc-theme="light"] .cc-theme-layer[data-layer="dark"]:not(.cc-theme-only) {
+      display: none;
+    }
     .cc-slide {
+      position: absolute;
+      inset: 0;
       width: 100%;
       height: 100%;
       display: flex;
       align-items: center;
       justify-content: center;
+      opacity: 0;
+      transform: translateY(5px) scale(0.994);
+      visibility: hidden;
+      pointer-events: none;
+      transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1), transform 220ms cubic-bezier(0.22, 1, 0.36, 1), visibility 220ms;
     }
-    .cc-slide[hidden] {
-      display: none;
+    .cc-slide.is-active {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+      visibility: visible;
+      pointer-events: auto;
+      z-index: 2;
     }
     .cc-slide > svg {
       display: block;
       width: 100%;
       height: 100%;
+    }
+    .cc-line-hit {
+      fill: transparent;
+      cursor: pointer;
+      transition: fill-opacity 140ms ease;
+    }
+    .cc-line-hit:hover {
+      fill: var(--cc-accent);
+      fill-opacity: 0.22;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .cc-slide { transition: none; transform: none; }
     }
     .cc-controls {
       display: flex;
@@ -250,7 +295,8 @@
     </header>
     <section class="cc-stage-shell" aria-live="polite">
       <div class="cc-stage" id="cc-stage">
-        <div class="cc-slide is-active" data-step="0">
+        <div class="cc-theme-layer" data-layer="dark">
+          <div class="cc-slide is-active" data-step="0" aria-hidden="false">
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280.0 720.0" role="img" aria-label="二分查找：闭区间不变量逐步演示 — Step 1 · 初始化闭区间 [0..6]">
   <title>二分查找：闭区间不变量逐步演示 — Step 1 · 初始化闭区间 [0..6]</title>
   <desc>二分查找：闭区间不变量逐步演示 (4-step python code sequence) (Step 1/4: Step 1 · 初始化闭区间 [0..6])</desc>
@@ -395,10 +441,15 @@
   <g id="watermark-s0" opacity="0.88">
     <text x="1088.32" y="657.00" font-size="14.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#f8fafc">@codecard · algorithm</tspan></text>
   </g>
+  <g class="cc-line-hits">
+    <rect class="cc-line-hit" data-line="6" data-jump-step="3" x="32.0" y="423.0" width="56.0" height="32.0" rx="3"><title>Line 6 &#8594; Step 4: Step 4 · mid=4 精确命中目标 16，返回下标 4</title></rect>
+    <rect class="cc-line-hit" data-line="8" data-jump-step="1" x="32.0" y="487.0" width="56.0" height="32.0" rx="3"><title>Line 8 &#8594; Step 2: Step 2 · mid=3 命中 12 &lt; 16，淘汰左半区</title></rect>
+    <rect class="cc-line-hit" data-line="10" data-jump-step="2" x="32.0" y="551.0" width="56.0" height="32.0" rx="3"><title>Line 10 &#8594; Step 3: Step 3 · mid=5 命中 23 &gt; 16，淘汰右半区</title></rect>
+  </g>
 </svg>
 
-        </div>
-        <div class="cc-slide" data-step="1" hidden>
+          </div>
+          <div class="cc-slide" data-step="1" aria-hidden="true">
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280.0 720.0" role="img" aria-label="二分查找：闭区间不变量逐步演示 — Step 2 · mid=3 命中 12 &lt; 16，淘汰左半区">
   <title>二分查找：闭区间不变量逐步演示 — Step 2 · mid=3 命中 12 &lt; 16，淘汰左半区</title>
   <desc>二分查找：闭区间不变量逐步演示 (4-step python code sequence) (Step 2/4: Step 2 · mid=3 命中 12 &lt; 16，淘汰左半区)</desc>
@@ -557,10 +608,15 @@
   <g id="watermark-s1" opacity="0.88">
     <text x="1088.32" y="657.00" font-size="14.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#f8fafc">@codecard · algorithm</tspan></text>
   </g>
+  <g class="cc-line-hits">
+    <rect class="cc-line-hit" data-line="2" data-jump-step="0" x="32.0" y="240.0" width="56.0" height="32.0" rx="3"><title>Line 2 &#8594; Step 1: Step 1 · 初始化闭区间 [0..6]</title></rect>
+    <rect class="cc-line-hit" data-line="6" data-jump-step="3" x="32.0" y="368.0" width="56.0" height="32.0" rx="3"><title>Line 6 &#8594; Step 4: Step 4 · mid=4 精确命中目标 16，返回下标 4</title></rect>
+    <rect class="cc-line-hit" data-line="10" data-jump-step="2" x="32.0" y="551.0" width="56.0" height="32.0" rx="3"><title>Line 10 &#8594; Step 3: Step 3 · mid=5 命中 23 &gt; 16，淘汰右半区</title></rect>
+  </g>
 </svg>
 
-        </div>
-        <div class="cc-slide" data-step="2" hidden>
+          </div>
+          <div class="cc-slide" data-step="2" aria-hidden="true">
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280.0 720.0" role="img" aria-label="二分查找：闭区间不变量逐步演示 — Step 3 · mid=5 命中 23 &gt; 16，淘汰右半区">
   <title>二分查找：闭区间不变量逐步演示 — Step 3 · mid=5 命中 23 &gt; 16，淘汰右半区</title>
   <desc>二分查找：闭区间不变量逐步演示 (4-step python code sequence) (Step 3/4: Step 3 · mid=5 命中 23 &gt; 16，淘汰右半区)</desc>
@@ -718,10 +774,15 @@
   <g id="watermark-s2" opacity="0.88">
     <text x="1088.32" y="657.00" font-size="14.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#f8fafc">@codecard · algorithm</tspan></text>
   </g>
+  <g class="cc-line-hits">
+    <rect class="cc-line-hit" data-line="2" data-jump-step="0" x="32.0" y="240.0" width="56.0" height="32.0" rx="3"><title>Line 2 &#8594; Step 1: Step 1 · 初始化闭区间 [0..6]</title></rect>
+    <rect class="cc-line-hit" data-line="6" data-jump-step="3" x="32.0" y="368.0" width="56.0" height="32.0" rx="3"><title>Line 6 &#8594; Step 4: Step 4 · mid=4 精确命中目标 16，返回下标 4</title></rect>
+    <rect class="cc-line-hit" data-line="8" data-jump-step="1" x="32.0" y="432.0" width="56.0" height="32.0" rx="3"><title>Line 8 &#8594; Step 2: Step 2 · mid=3 命中 12 &lt; 16，淘汰左半区</title></rect>
+  </g>
 </svg>
 
-        </div>
-        <div class="cc-slide" data-step="3" hidden>
+          </div>
+          <div class="cc-slide" data-step="3" aria-hidden="true">
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280.0 720.0" role="img" aria-label="二分查找：闭区间不变量逐步演示 — Step 4 · mid=4 精确命中目标 16，返回下标 4">
   <title>二分查找：闭区间不变量逐步演示 — Step 4 · mid=4 精确命中目标 16，返回下标 4</title>
   <desc>二分查找：闭区间不变量逐步演示 (4-step python code sequence) (Step 4/4: Step 4 · mid=4 精确命中目标 16，返回下标 4)</desc>
@@ -875,8 +936,664 @@
   <g id="watermark-s3" opacity="0.88">
     <text x="1088.32" y="657.00" font-size="14.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#f8fafc">@codecard · algorithm</tspan></text>
   </g>
+  <g class="cc-line-hits">
+    <rect class="cc-line-hit" data-line="2" data-jump-step="0" x="32.0" y="240.0" width="56.0" height="32.0" rx="3"><title>Line 2 &#8594; Step 1: Step 1 · 初始化闭区间 [0..6]</title></rect>
+    <rect class="cc-line-hit" data-line="8" data-jump-step="1" x="32.0" y="487.0" width="56.0" height="32.0" rx="3"><title>Line 8 &#8594; Step 2: Step 2 · mid=3 命中 12 &lt; 16，淘汰左半区</title></rect>
+    <rect class="cc-line-hit" data-line="10" data-jump-step="2" x="32.0" y="551.0" width="56.0" height="32.0" rx="3"><title>Line 10 &#8594; Step 3: Step 3 · mid=5 命中 23 &gt; 16，淘汰右半区</title></rect>
+  </g>
 </svg>
 
+          </div>
+        </div>
+        <div class="cc-theme-layer" data-layer="light">
+          <div class="cc-slide is-active" data-step="0" aria-hidden="false">
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280.0 720.0" role="img" aria-label="二分查找：闭区间不变量逐步演示 — Step 1 · 初始化闭区间 [0..6]">
+  <title>二分查找：闭区间不变量逐步演示 — Step 1 · 初始化闭区间 [0..6]</title>
+  <desc>二分查找：闭区间不变量逐步演示 (4-step python code sequence) (Step 1/4: Step 1 · 初始化闭区间 [0..6])</desc>
+  <defs>
+    <clipPath id="card-clip-alt-s0"><rect x="32.0" y="50.0" width="1216.0" height="581.0" rx="12.0" ry="12.0"/></clipPath>
+    <linearGradient id="canvas-backdrop-grad-alt-s0" x1="0.0%" y1="0.0%" x2="100.0%" y2="100.0%">
+      <stop offset="0.0%" stop-color="#0ea5e9"/>
+      <stop offset="52.0%" stop-color="#2563eb"/>
+      <stop offset="100.0%" stop-color="#1e1b4b"/>
+    </linearGradient>
+  </defs>
+  <rect id="canvas-backdrop-alt-s0" x="0" y="0" width="1280.0" height="720.0" fill="url(#canvas-backdrop-grad-alt-s0)"/>
+  <g id="shadow-alt-s0">
+    <rect x="30.0" y="53.4" width="1220.0" height="583.8" rx="13.0" ry="13.0" fill="#090d16" fill-opacity="0.140"/>
+    <rect x="27.0" y="60.5" width="1226.0" height="588.0" rx="14.5" ry="14.5" fill="#090d16" fill-opacity="0.100"/>
+    <rect x="23.0" y="69.3" width="1234.0" height="593.6" rx="16.5" ry="16.5" fill="#090d16" fill-opacity="0.055"/>
+  </g>
+  <rect x="32.0" y="50.0" width="1216.0" height="581.0" rx="12.0" ry="12.0" fill="#ffffff"/>
+  <g clip-path="url(#card-clip-alt-s0)">
+    <rect x="32.0" y="50.0" width="1216.0" height="40.0" fill="#f3f5f8"/>
+    <line x1="32.0" y1="90.0" x2="1248.0" y2="90.0" stroke="#d0d7de" stroke-width="1"/>
+    <circle cx="52.0" cy="70.0" r="5.5" fill="#ff5f56"/>
+    <circle cx="70.0" cy="70.0" r="5.5" fill="#ffbd2e"/>
+    <circle cx="88.0" cy="70.0" r="5.5" fill="#27c93f"/>
+    <text x="604.13" y="74.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#1f2328" font-weight="700">bsearch.py</tspan></text>
+    <rect x="1178.2" y="60.0" width="55.8" height="20.0" rx="5" fill="#eef2f7" stroke="#d0d7de" stroke-width="0.9"/>
+    <text x="1186.23" y="74.00" font-size="11.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#57606a" font-weight="700">python</tspan></text>
+    <rect x="32.0" y="90.0" width="1216.0" height="104.0" fill="#f9fafc"/>
+    <line x1="32.0" y1="194.0" x2="1248.0" y2="194.0" stroke="#d0d7de" stroke-width="1" stroke-opacity="0.7"/>
+    <text x="52.00" y="123.09" font-size="21.84" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#1f2328" font-weight="700">二分查找：闭区间不变量逐步演示</tspan></text>
+    <text x="52.00" y="145.41" font-size="16.38" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#57606a">Step 1 · 初始化闭区间 [0..6]</tspan></text>
+    <g id="header-badges-alt-s0" opacity="1.000">
+      <rect x="52.0" y="159.0" width="103.8" height="22.0" rx="11.0" ry="11.0" fill="#e5eee7" stroke="#116329" stroke-opacity="0.52" stroke-width="1"/>
+      <text x="61.00" y="174.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#116329" font-weight="700">Time O(log n)</tspan></text>
+      <rect x="162.8" y="159.0" width="86.3" height="22.0" rx="11.0" ry="11.0" fill="#e4eef1" stroke="#0c6682" stroke-opacity="0.52" stroke-width="1"/>
+      <text x="171.82" y="174.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0c6682" font-weight="700">Space O(1)</tspan></text>
+      <rect x="256.1" y="159.0" width="106.8" height="22.0" rx="11.0" ry="11.0" fill="#e4effb" stroke="#0969da" stroke-opacity="0.52" stroke-width="1"/>
+      <text x="265.10" y="174.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f58ae" font-weight="700">Binary Search</tspan></text>
+    </g>
+    <g id="progress-badge-alt-s0" opacity="1.000">
+      <rect x="1162.0" y="129.1" width="66.0" height="25.9" rx="12.9" ry="12.9" fill="#0969da" fill-opacity="0.120" stroke="#0969da" stroke-opacity="0.55" stroke-width="1.1"/>
+      <text x="1172.01" y="146.71" font-size="13.86" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f58ae" font-weight="700">01 / 04</tspan></text>
+    </g>
+    <rect x="36.0" y="238.0" width="697.0" height="36.0" rx="4" fill="#0c6682" fill-opacity="0.100"/>
+    <rect x="36.0" y="238.0" width="4" height="36.0" rx="2" fill="#0c6682"/>
+    <rect x="701.0" y="245.0" width="22.0" height="22.0" rx="11.0" fill="#0c6682"/>
+    <text x="708.92" y="260.86" font-size="14.28" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#ffffff" font-weight="700">1</tspan></text>
+    <g class="execution-cursor" opacity="1.000">
+      <polygon points="44.5,249.8 53.0,256.0 44.5,262.2" fill="#0969da"/>
+    </g>
+    <text x="85.2" y="231.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">1</text>
+    <text x="115.20" y="231.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#be1c2a" font-weight="700">def</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#6639ba">binary_search</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">(</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">nums</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">,</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> target</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">)</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">-&gt;</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#953800">int</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">:</tspan></text>
+    <text x="85.2" y="263.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74">2</text>
+    <text x="115.20" y="263.56" font-size="21.00" xml:space="preserve"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">  lo, hi </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">=</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">0</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">, </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#6639ba">len(nums)</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">-</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">1</tspan></text>
+    <g class="codecard-callout" data-entity-kind="focus-label" data-entity-id="init:1" data-callout-placement="inline" data-base-x="115.2" data-base-y="281.0">
+      <path d="M 134.4 281.5 L 139.2 276.0 L 144.0 281.5 Z" fill="#0c6682" fill-opacity="0.9"/>
+      <rect x="115.2" y="281.0" width="282.0" height="35.0" rx="6" fill="#e4eef1" stroke="#0c6682" stroke-opacity="0.78" stroke-width="1.2"/>
+      <rect x="123.2" y="288.5" width="20.0" height="20.0" rx="10.0" fill="#0c6682"/>
+      <text x="130.18" y="303.26" font-size="14.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#ffffff" font-weight="700">1</tspan></text>
+      <text x="153.20" y="301.04" font-size="15.96" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0c6682">闭区间 [lo, hi] 覆盖整个有序数组</tspan></text>
+    </g>
+    <text x="85.2" y="350.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">3</text>
+    <text x="115.20" y="350.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">  </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#be1c2a" font-weight="700">while</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> lo </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">&lt;=</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> hi</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">:</tspan></text>
+    <text x="85.2" y="382.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">4</text>
+    <text x="115.20" y="382.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">    mid </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">=</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">(</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">lo </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">+</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> hi</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">)</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">//</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">2</tspan></text>
+    <text x="85.2" y="414.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">5</text>
+    <text x="115.20" y="414.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">    </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#be1c2a" font-weight="700">if</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> nums</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">[</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">mid</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">]</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">==</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> target</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">:</tspan></text>
+    <text x="85.2" y="446.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">6</text>
+    <text x="115.20" y="446.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">      </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#be1c2a" font-weight="700">return</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> mid</tspan></text>
+    <text x="85.2" y="478.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">7</text>
+    <text x="115.20" y="478.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">    </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#be1c2a" font-weight="700">if</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> nums</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">[</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">mid</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">]</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">&lt;</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> target</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">:</tspan></text>
+    <text x="85.2" y="510.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">8</text>
+    <text x="115.20" y="510.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">      lo </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">=</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> mid </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">+</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">1</tspan></text>
+    <text x="85.2" y="542.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">9</text>
+    <text x="115.20" y="542.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">    </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#be1c2a" font-weight="700">else</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">:</tspan></text>
+    <text x="85.2" y="574.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">10</text>
+    <text x="115.20" y="574.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">      hi </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">=</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> mid </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">-</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">1</tspan></text>
+    <text x="85.2" y="606.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">11</text>
+    <text x="115.20" y="606.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">  </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#be1c2a" font-weight="700">return</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">-1</tspan></text>
+    <g class="value-lens" opacity="1.000">
+      <line x1="461.4" y1="256.0" x2="470.4" y2="256.0" stroke="#0c6682" stroke-opacity="0.38" stroke-width="1" stroke-dasharray="2,2"/>
+      <rect x="473.4" y="244.2" width="148.2" height="23.5" rx="6" ry="6" fill="#0c6682" fill-opacity="0.095" stroke="#0c6682" stroke-opacity="0.45" stroke-width="1.0"/>
+      <text x="482.40" y="261.27" font-size="15.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0c6682">lo = 0, hi = 6</tspan></text>
+    </g>
+    <g id="visual-panel-alt-s0" opacity="1.000">
+      <rect x="737.0" y="194.0" width="511.0" height="437.0" fill="#fafbfc"/>
+      <line x1="737.0" y1="194.0" x2="737.0" y2="631.0" stroke="#d0d7de" stroke-width="1"/>
+      <text x="755.00" y="219.60" font-size="14.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#57606a" font-weight="700">有序数组搜索空间</tspan></text>
+      <g class="visual-array">
+      <text x="755.00" y="244.05" font-size="14.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328" font-weight="700">nums</tspan></text>
+        <rect x="752.0" y="284.0" width="337.0" height="41.5" rx="8" ry="8" fill="#0c6682" fill-opacity="0.080" stroke="#0c6682" stroke-opacity="0.55" stroke-width="1.2"/>
+        <rect x="755.0" y="287.0" width="43.0" height="35.5" rx="6" ry="6" fill="#ffffff" stroke="#d0d7de" stroke-opacity="0.90" stroke-width="1.2"/>
+        <text x="771.25" y="310.88" font-size="17.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">2</tspan></text>
+        <text x="772.90" y="338.50" font-size="12.00" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#57606a">0</tspan></text>
+        <rect x="803.0" y="287.0" width="43.0" height="35.5" rx="6" ry="6" fill="#ffffff" stroke="#d0d7de" stroke-opacity="0.90" stroke-width="1.2"/>
+        <text x="819.25" y="310.88" font-size="17.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">5</tspan></text>
+        <text x="820.90" y="338.50" font-size="12.00" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#57606a">1</tspan></text>
+        <rect x="851.0" y="287.0" width="43.0" height="35.5" rx="6" ry="6" fill="#ffffff" stroke="#d0d7de" stroke-opacity="0.90" stroke-width="1.2"/>
+        <text x="867.25" y="310.88" font-size="17.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">8</tspan></text>
+        <text x="868.90" y="338.50" font-size="12.00" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#57606a">2</tspan></text>
+        <rect x="899.0" y="287.0" width="43.0" height="35.5" rx="6" ry="6" fill="#ffffff" stroke="#d0d7de" stroke-opacity="0.90" stroke-width="1.2"/>
+        <text x="910.00" y="310.88" font-size="17.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">12</tspan></text>
+        <text x="916.90" y="338.50" font-size="12.00" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#57606a">3</tspan></text>
+        <rect x="947.0" y="287.0" width="43.0" height="35.5" rx="6" ry="6" fill="#ffffff" stroke="#d0d7de" stroke-opacity="0.90" stroke-width="1.2"/>
+        <text x="958.00" y="310.88" font-size="17.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">16</tspan></text>
+        <text x="964.90" y="338.50" font-size="12.00" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#57606a">4</tspan></text>
+        <rect x="995.0" y="287.0" width="43.0" height="35.5" rx="6" ry="6" fill="#ffffff" stroke="#d0d7de" stroke-opacity="0.90" stroke-width="1.2"/>
+        <text x="1006.00" y="310.88" font-size="17.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">23</tspan></text>
+        <text x="1012.90" y="338.50" font-size="12.00" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#57606a">5</tspan></text>
+        <rect x="1043.0" y="287.0" width="43.0" height="35.5" rx="6" ry="6" fill="#ffffff" stroke="#d0d7de" stroke-opacity="0.90" stroke-width="1.2"/>
+        <text x="1054.00" y="310.88" font-size="17.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">38</tspan></text>
+        <text x="1060.90" y="338.50" font-size="12.00" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#57606a">6</tspan></text>
+        <path d="M 757.0 343.5 L 757.0 347.5 L 1084.0 347.5 L 1084.0 343.5" fill="none" stroke="#0c6682" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="874.4" y="351.5" width="92.3" height="20.5" rx="5" ry="5" fill="#e4eef1" stroke="#0c6682" stroke-opacity="0.5" stroke-width="1"/>
+        <text x="881.35" y="366.00" font-size="12.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0c6682" font-weight="700">search [0..6]</tspan></text>
+        <g class="visual-pointer-stem" opacity="1.000">
+          <line x1="776.5" y1="276.0" x2="776.5" y2="280.5" stroke="#0c6682" stroke-width="1.5" stroke-linecap="round"/>
+          <polygon points="776.5,285.0 772.5,280.5 780.5,280.5" fill="#0c6682"/>
+        </g>
+        <g class="visual-pointer-stem" opacity="1.000">
+          <line x1="1064.5" y1="276.0" x2="1064.5" y2="280.5" stroke="#8a4b08" stroke-width="1.5" stroke-linecap="round"/>
+          <polygon points="1064.5,285.0 1060.5,280.5 1068.5,280.5" fill="#8a4b08"/>
+        </g>
+        <g class="visual-pointer" data-pointer="lo" opacity="1.000">
+          <rect x="764.0" y="254.5" width="25.1" height="21.5" rx="10.0" ry="10.0" fill="#0c6682"/>
+          <text x="770.97" y="269.50" font-size="12.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#ffffff" font-weight="700">lo</tspan></text>
+        </g>
+        <g class="visual-pointer" data-pointer="hi" opacity="1.000">
+          <rect x="1051.9" y="254.5" width="25.2" height="21.5" rx="10.0" ry="10.0" fill="#8a4b08"/>
+          <text x="1058.92" y="269.50" font-size="12.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#ffffff" font-weight="700">hi</tspan></text>
+        </g>
+      </g>
+      <rect x="755.0" y="386.0" width="475.0" height="34.1" rx="6" ry="6" fill="#e4eef1" stroke="#0c6682" stroke-opacity="0.38" stroke-width="1"/>
+      <rect x="756.0" y="387.0" width="3.5" height="32.1" rx="1.8" fill="#0c6682"/>
+      <text x="769.00" y="406.76" font-size="14.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0c6682">循环不变量：若 target 存在，必然位于闭区间 nums[lo..=hi] 内</tspan></text>
+    </g>
+  </g>
+  <rect x="32.0" y="50.0" width="1216.0" height="581.0" rx="12.0" ry="12.0" fill="none" stroke="#d0d7de" stroke-width="1.2"/>
+  <g id="caption-alt-s0">
+    <text x="413.31" y="657.00" font-size="15.96" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#f8fafc">每次比较淘汰一半搜索空间，lo/hi/mid 指针逐步收敛至目标下标</tspan></text>
+  </g>
+  <g id="watermark-alt-s0" opacity="0.88">
+    <text x="1088.32" y="657.00" font-size="14.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#f8fafc">@codecard · algorithm</tspan></text>
+  </g>
+  <g class="cc-line-hits">
+    <rect class="cc-line-hit" data-line="6" data-jump-step="3" x="32.0" y="423.0" width="56.0" height="32.0" rx="3"><title>Line 6 &#8594; Step 4: Step 4 · mid=4 精确命中目标 16，返回下标 4</title></rect>
+    <rect class="cc-line-hit" data-line="8" data-jump-step="1" x="32.0" y="487.0" width="56.0" height="32.0" rx="3"><title>Line 8 &#8594; Step 2: Step 2 · mid=3 命中 12 &lt; 16，淘汰左半区</title></rect>
+    <rect class="cc-line-hit" data-line="10" data-jump-step="2" x="32.0" y="551.0" width="56.0" height="32.0" rx="3"><title>Line 10 &#8594; Step 3: Step 3 · mid=5 命中 23 &gt; 16，淘汰右半区</title></rect>
+  </g>
+</svg>
+
+          </div>
+          <div class="cc-slide" data-step="1" aria-hidden="true">
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280.0 720.0" role="img" aria-label="二分查找：闭区间不变量逐步演示 — Step 2 · mid=3 命中 12 &lt; 16，淘汰左半区">
+  <title>二分查找：闭区间不变量逐步演示 — Step 2 · mid=3 命中 12 &lt; 16，淘汰左半区</title>
+  <desc>二分查找：闭区间不变量逐步演示 (4-step python code sequence) (Step 2/4: Step 2 · mid=3 命中 12 &lt; 16，淘汰左半区)</desc>
+  <defs>
+    <clipPath id="card-clip-alt-s1"><rect x="32.0" y="50.0" width="1216.0" height="581.0" rx="12.0" ry="12.0"/></clipPath>
+    <linearGradient id="canvas-backdrop-grad-alt-s1" x1="0.0%" y1="0.0%" x2="100.0%" y2="100.0%">
+      <stop offset="0.0%" stop-color="#0ea5e9"/>
+      <stop offset="52.0%" stop-color="#2563eb"/>
+      <stop offset="100.0%" stop-color="#1e1b4b"/>
+    </linearGradient>
+  </defs>
+  <rect id="canvas-backdrop-alt-s1" x="0" y="0" width="1280.0" height="720.0" fill="url(#canvas-backdrop-grad-alt-s1)"/>
+  <g id="shadow-alt-s1">
+    <rect x="30.0" y="53.4" width="1220.0" height="583.8" rx="13.0" ry="13.0" fill="#090d16" fill-opacity="0.140"/>
+    <rect x="27.0" y="60.5" width="1226.0" height="588.0" rx="14.5" ry="14.5" fill="#090d16" fill-opacity="0.100"/>
+    <rect x="23.0" y="69.3" width="1234.0" height="593.6" rx="16.5" ry="16.5" fill="#090d16" fill-opacity="0.055"/>
+  </g>
+  <rect x="32.0" y="50.0" width="1216.0" height="581.0" rx="12.0" ry="12.0" fill="#ffffff"/>
+  <g clip-path="url(#card-clip-alt-s1)">
+    <rect x="32.0" y="50.0" width="1216.0" height="40.0" fill="#f3f5f8"/>
+    <line x1="32.0" y1="90.0" x2="1248.0" y2="90.0" stroke="#d0d7de" stroke-width="1"/>
+    <circle cx="52.0" cy="70.0" r="5.5" fill="#ff5f56"/>
+    <circle cx="70.0" cy="70.0" r="5.5" fill="#ffbd2e"/>
+    <circle cx="88.0" cy="70.0" r="5.5" fill="#27c93f"/>
+    <text x="604.13" y="74.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#1f2328" font-weight="700">bsearch.py</tspan></text>
+    <rect x="1178.2" y="60.0" width="55.8" height="20.0" rx="5" fill="#eef2f7" stroke="#d0d7de" stroke-width="0.9"/>
+    <text x="1186.23" y="74.00" font-size="11.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#57606a" font-weight="700">python</tspan></text>
+    <rect x="32.0" y="90.0" width="1216.0" height="104.0" fill="#f9fafc"/>
+    <line x1="32.0" y1="194.0" x2="1248.0" y2="194.0" stroke="#d0d7de" stroke-width="1" stroke-opacity="0.7"/>
+    <text x="52.00" y="123.09" font-size="21.84" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#1f2328" font-weight="700">二分查找：闭区间不变量逐步演示</tspan></text>
+    <text x="52.00" y="145.41" font-size="16.38" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#57606a">Step 2 · mid=3 命中 12 &lt; 16，淘汰左半区</tspan></text>
+    <g id="header-badges-alt-s1" opacity="1.000">
+      <rect x="52.0" y="159.0" width="103.8" height="22.0" rx="11.0" ry="11.0" fill="#e5eee7" stroke="#116329" stroke-opacity="0.52" stroke-width="1"/>
+      <text x="61.00" y="174.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#116329" font-weight="700">Time O(log n)</tspan></text>
+      <rect x="162.8" y="159.0" width="86.3" height="22.0" rx="11.0" ry="11.0" fill="#e4eef1" stroke="#0c6682" stroke-opacity="0.52" stroke-width="1"/>
+      <text x="171.82" y="174.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0c6682" font-weight="700">Space O(1)</tspan></text>
+      <rect x="256.1" y="159.0" width="106.8" height="22.0" rx="11.0" ry="11.0" fill="#e4effb" stroke="#0969da" stroke-opacity="0.52" stroke-width="1"/>
+      <text x="265.10" y="174.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f58ae" font-weight="700">Binary Search</tspan></text>
+    </g>
+    <g id="progress-badge-alt-s1" opacity="1.000">
+      <rect x="1159.3" y="129.1" width="68.7" height="25.9" rx="12.9" ry="12.9" fill="#0969da" fill-opacity="0.120" stroke="#0969da" stroke-opacity="0.55" stroke-width="1.1"/>
+      <text x="1169.26" y="146.71" font-size="13.86" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f58ae" font-weight="700">02 / 04</tspan></text>
+    </g>
+    <rect x="36.0" y="430.0" width="697.0" height="36.0" rx="4" fill="#0969da" fill-opacity="0.100"/>
+    <rect x="36.0" y="430.0" width="4" height="36.0" rx="2" fill="#0969da"/>
+    <rect x="701.0" y="437.0" width="22.0" height="22.0" rx="11.0" fill="#0969da"/>
+    <text x="707.50" y="452.86" font-size="14.28" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#ffffff" font-weight="700">2</tspan></text>
+    <g class="execution-cursor" opacity="1.000">
+      <polygon points="44.5,441.8 53.0,448.0 44.5,454.2" fill="#0969da"/>
+    </g>
+    <text x="85.2" y="231.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">1</text>
+    <text x="115.20" y="231.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#be1c2a" font-weight="700">def</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#6639ba">binary_search</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">(</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">nums</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">,</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> target</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">)</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">-&gt;</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#953800">int</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">:</tspan></text>
+    <text x="85.2" y="263.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">2</text>
+    <text x="115.20" y="263.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">  lo, hi </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">=</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">0</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">, </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#6639ba">len(nums)</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">-</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">1</tspan></text>
+    <text x="85.2" y="295.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">3</text>
+    <text x="115.20" y="295.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">  </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#be1c2a" font-weight="700">while</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> lo </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">&lt;=</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> hi</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">:</tspan></text>
+    <text x="85.2" y="327.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">4</text>
+    <text x="115.20" y="327.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">    mid </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">=</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">(</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">lo </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">+</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> hi</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">)</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">//</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">2</tspan></text>
+    <text x="85.2" y="359.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">5</text>
+    <text x="115.20" y="359.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">    </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#be1c2a" font-weight="700">if</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> nums</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">[</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">mid</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">]</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">==</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> target</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">:</tspan></text>
+    <text x="85.2" y="391.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">6</text>
+    <text x="115.20" y="391.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">      </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#be1c2a" font-weight="700">return</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> mid</tspan></text>
+    <text x="85.2" y="423.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">7</text>
+    <text x="115.20" y="423.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">    </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#be1c2a" font-weight="700">if</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> nums</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">[</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">mid</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">]</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">&lt;</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> target</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">:</tspan></text>
+    <text x="85.2" y="455.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74">8</text>
+    <text x="115.20" y="455.56" font-size="21.00" xml:space="preserve"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">      lo </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">=</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> mid </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">+</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">1</tspan></text>
+    <g class="codecard-callout" data-entity-kind="focus-label" data-entity-id="discard_left:2" data-callout-placement="inline" data-base-x="115.2" data-base-y="473.0">
+      <path d="M 134.4 473.5 L 139.2 468.0 L 144.0 473.5 Z" fill="#0969da" fill-opacity="0.9"/>
+      <rect x="115.2" y="473.0" width="422.4" height="35.0" rx="6" fill="#e4effb" stroke="#0969da" stroke-opacity="0.78" stroke-width="1.2"/>
+      <rect x="123.2" y="480.5" width="20.0" height="20.0" rx="10.0" fill="#0969da"/>
+      <text x="128.79" y="495.26" font-size="14.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#ffffff" font-weight="700">2</tspan></text>
+      <text x="153.20" y="493.04" font-size="15.96" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f58ae">nums[3] = 12 &lt; 16，[0..3] 均小于目标，安全右移 lo</tspan></text>
+    </g>
+    <text x="85.2" y="542.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">9</text>
+    <text x="115.20" y="542.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">    </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#be1c2a" font-weight="700">else</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">:</tspan></text>
+    <text x="85.2" y="574.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">10</text>
+    <text x="115.20" y="574.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">      hi </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">=</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> mid </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">-</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">1</tspan></text>
+    <text x="85.2" y="606.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">11</text>
+    <text x="115.20" y="606.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">  </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#be1c2a" font-weight="700">return</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">-1</tspan></text>
+    <g class="value-lens" opacity="1.000">
+      <line x1="423.6" y1="320.0" x2="432.6" y2="320.0" stroke="#0969da" stroke-opacity="0.38" stroke-width="1" stroke-dasharray="2,2"/>
+      <rect x="435.6" y="308.2" width="222.6" height="23.5" rx="6" ry="6" fill="#0969da" fill-opacity="0.095" stroke="#0969da" stroke-opacity="0.45" stroke-width="1.0"/>
+      <text x="444.60" y="325.27" font-size="15.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0f58ae">mid = 3 (nums[3] = 12)</tspan></text>
+    </g>
+    <g class="value-lens" opacity="1.000">
+      <line x1="348.0" y1="448.0" x2="357.0" y2="448.0" stroke="#0c6682" stroke-opacity="0.38" stroke-width="1" stroke-dasharray="2,2"/>
+      <rect x="360.0" y="436.2" width="124.0" height="23.5" rx="6" ry="6" fill="#0c6682" fill-opacity="0.145" stroke="#0c6682" stroke-opacity="0.92" stroke-width="1.4"/>
+      <circle cx="371.0" cy="448.0" r="3.2" fill="#0c6682"/>
+      <text x="382.00" y="453.27" font-size="15.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0c6682" font-weight="700">lo: 0 -&gt; 4</tspan></text>
+    </g>
+    <g id="visual-panel-alt-s1" opacity="1.000">
+      <rect x="737.0" y="194.0" width="511.0" height="437.0" fill="#fafbfc"/>
+      <line x1="737.0" y1="194.0" x2="737.0" y2="631.0" stroke="#d0d7de" stroke-width="1"/>
+      <text x="755.00" y="219.60" font-size="14.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#57606a" font-weight="700">有序数组搜索空间</tspan></text>
+      <g class="visual-array">
+      <text x="755.00" y="244.05" font-size="14.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328" font-weight="700">nums</tspan></text>
+        <rect x="944.0" y="284.0" width="145.0" height="41.5" rx="8" ry="8" fill="#0969da" fill-opacity="0.080" stroke="#0969da" stroke-opacity="0.55" stroke-width="1.2"/>
+        <rect x="755.0" y="287.0" width="43.0" height="35.5" rx="6" ry="6" fill="#eef2f7" stroke="#d0d7de" stroke-opacity="0.55" stroke-width="1.0"/>
+        <text x="771.25" y="310.88" font-size="17.50" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.60"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">2</tspan></text>
+        <text x="772.90" y="338.50" font-size="12.00" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.55"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#57606a">0</tspan></text>
+        <rect x="803.0" y="287.0" width="43.0" height="35.5" rx="6" ry="6" fill="#eef2f7" stroke="#d0d7de" stroke-opacity="0.55" stroke-width="1.0"/>
+        <text x="819.25" y="310.88" font-size="17.50" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.60"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">5</tspan></text>
+        <text x="820.90" y="338.50" font-size="12.00" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.55"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#57606a">1</tspan></text>
+        <rect x="851.0" y="287.0" width="43.0" height="35.5" rx="6" ry="6" fill="#eef2f7" stroke="#d0d7de" stroke-opacity="0.55" stroke-width="1.0"/>
+        <text x="867.25" y="310.88" font-size="17.50" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.60"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">8</tspan></text>
+        <text x="868.90" y="338.50" font-size="12.00" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.55"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#57606a">2</tspan></text>
+        <rect x="899.0" y="287.0" width="43.0" height="35.5" rx="6" ry="6" fill="#eef2f7" stroke="#d0d7de" stroke-opacity="0.55" stroke-width="1.0"/>
+        <text x="910.00" y="310.88" font-size="17.50" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.60"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">12</tspan></text>
+        <text x="916.90" y="338.50" font-size="12.00" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.55"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#57606a">3</tspan></text>
+        <rect x="947.0" y="287.0" width="43.0" height="35.5" rx="6" ry="6" fill="#ffffff" stroke="#d0d7de" stroke-opacity="0.90" stroke-width="1.2"/>
+        <text x="958.00" y="310.88" font-size="17.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">16</tspan></text>
+        <text x="964.90" y="338.50" font-size="12.00" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#57606a">4</tspan></text>
+        <rect x="995.0" y="287.0" width="43.0" height="35.5" rx="6" ry="6" fill="#ffffff" stroke="#d0d7de" stroke-opacity="0.90" stroke-width="1.2"/>
+        <text x="1006.00" y="310.88" font-size="17.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">23</tspan></text>
+        <text x="1012.90" y="338.50" font-size="12.00" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#57606a">5</tspan></text>
+        <rect x="1043.0" y="287.0" width="43.0" height="35.5" rx="6" ry="6" fill="#ffffff" stroke="#d0d7de" stroke-opacity="0.90" stroke-width="1.2"/>
+        <text x="1054.00" y="310.88" font-size="17.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">38</tspan></text>
+        <text x="1060.90" y="338.50" font-size="12.00" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#57606a">6</tspan></text>
+        <path d="M 949.0 379.0 L 949.0 383.0 L 1084.0 383.0 L 1084.0 379.0" fill="none" stroke="#0969da" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="970.4" y="387.0" width="92.3" height="20.5" rx="5" ry="5" fill="#e4effb" stroke="#0969da" stroke-opacity="0.5" stroke-width="1"/>
+        <text x="977.37" y="401.50" font-size="12.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f58ae" font-weight="700">search [4..6]</tspan></text>
+        <g class="visual-pointer-stem" opacity="1.000">
+          <line x1="968.5" y1="276.0" x2="968.5" y2="280.5" stroke="#0c6682" stroke-width="1.5" stroke-linecap="round"/>
+          <polygon points="968.5,285.0 964.5,280.5 972.5,280.5" fill="#0c6682"/>
+        </g>
+        <g class="visual-pointer-stem" opacity="1.000">
+          <line x1="1064.5" y1="276.0" x2="1064.5" y2="280.5" stroke="#8a4b08" stroke-width="1.5" stroke-linecap="round"/>
+          <polygon points="1064.5,285.0 1060.5,280.5 1068.5,280.5" fill="#8a4b08"/>
+        </g>
+        <g class="visual-pointer-stem" opacity="1.000">
+          <line x1="920.5" y1="351.5" x2="920.5" y2="347.0" stroke="#0969da" stroke-width="1.5" stroke-linecap="round"/>
+          <polygon points="920.5,342.5 916.5,347.0 924.5,347.0" fill="#0969da"/>
+        </g>
+        <g class="visual-pointer" data-pointer="lo" opacity="1.000">
+          <rect x="956.0" y="254.5" width="25.1" height="21.5" rx="10.0" ry="10.0" fill="#0c6682"/>
+          <text x="962.97" y="269.50" font-size="12.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#ffffff" font-weight="700">lo</tspan></text>
+        </g>
+        <g class="visual-pointer" data-pointer="hi" opacity="1.000">
+          <rect x="1051.9" y="254.5" width="25.2" height="21.5" rx="10.0" ry="10.0" fill="#8a4b08"/>
+          <text x="1058.92" y="269.50" font-size="12.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#ffffff" font-weight="700">hi</tspan></text>
+        </g>
+        <g class="visual-pointer" data-pointer="mid" opacity="1.000">
+          <rect x="902.2" y="351.5" width="36.7" height="21.5" rx="10.0" ry="10.0" fill="#0969da"/>
+          <text x="909.16" y="366.50" font-size="12.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#ffffff" font-weight="700">mid</tspan></text>
+        </g>
+      </g>
+      <rect x="755.0" y="421.5" width="475.0" height="34.1" rx="6" ry="6" fill="#e4eef1" stroke="#0c6682" stroke-opacity="0.38" stroke-width="1"/>
+      <rect x="756.0" y="422.5" width="3.5" height="32.1" rx="1.8" fill="#0c6682"/>
+      <text x="769.00" y="442.26" font-size="14.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0c6682">一次比较直接排除 4 个元素，搜索区间折半至 [4..6]</tspan></text>
+    </g>
+  </g>
+  <rect x="32.0" y="50.0" width="1216.0" height="581.0" rx="12.0" ry="12.0" fill="none" stroke="#d0d7de" stroke-width="1.2"/>
+  <g id="caption-alt-s1">
+    <text x="413.31" y="657.00" font-size="15.96" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#f8fafc">每次比较淘汰一半搜索空间，lo/hi/mid 指针逐步收敛至目标下标</tspan></text>
+  </g>
+  <g id="watermark-alt-s1" opacity="0.88">
+    <text x="1088.32" y="657.00" font-size="14.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#f8fafc">@codecard · algorithm</tspan></text>
+  </g>
+  <g class="cc-line-hits">
+    <rect class="cc-line-hit" data-line="2" data-jump-step="0" x="32.0" y="240.0" width="56.0" height="32.0" rx="3"><title>Line 2 &#8594; Step 1: Step 1 · 初始化闭区间 [0..6]</title></rect>
+    <rect class="cc-line-hit" data-line="6" data-jump-step="3" x="32.0" y="368.0" width="56.0" height="32.0" rx="3"><title>Line 6 &#8594; Step 4: Step 4 · mid=4 精确命中目标 16，返回下标 4</title></rect>
+    <rect class="cc-line-hit" data-line="10" data-jump-step="2" x="32.0" y="551.0" width="56.0" height="32.0" rx="3"><title>Line 10 &#8594; Step 3: Step 3 · mid=5 命中 23 &gt; 16，淘汰右半区</title></rect>
+  </g>
+</svg>
+
+          </div>
+          <div class="cc-slide" data-step="2" aria-hidden="true">
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280.0 720.0" role="img" aria-label="二分查找：闭区间不变量逐步演示 — Step 3 · mid=5 命中 23 &gt; 16，淘汰右半区">
+  <title>二分查找：闭区间不变量逐步演示 — Step 3 · mid=5 命中 23 &gt; 16，淘汰右半区</title>
+  <desc>二分查找：闭区间不变量逐步演示 (4-step python code sequence) (Step 3/4: Step 3 · mid=5 命中 23 &gt; 16，淘汰右半区)</desc>
+  <defs>
+    <clipPath id="card-clip-alt-s2"><rect x="32.0" y="50.0" width="1216.0" height="581.0" rx="12.0" ry="12.0"/></clipPath>
+    <linearGradient id="canvas-backdrop-grad-alt-s2" x1="0.0%" y1="0.0%" x2="100.0%" y2="100.0%">
+      <stop offset="0.0%" stop-color="#0ea5e9"/>
+      <stop offset="52.0%" stop-color="#2563eb"/>
+      <stop offset="100.0%" stop-color="#1e1b4b"/>
+    </linearGradient>
+  </defs>
+  <rect id="canvas-backdrop-alt-s2" x="0" y="0" width="1280.0" height="720.0" fill="url(#canvas-backdrop-grad-alt-s2)"/>
+  <g id="shadow-alt-s2">
+    <rect x="30.0" y="53.4" width="1220.0" height="583.8" rx="13.0" ry="13.0" fill="#090d16" fill-opacity="0.140"/>
+    <rect x="27.0" y="60.5" width="1226.0" height="588.0" rx="14.5" ry="14.5" fill="#090d16" fill-opacity="0.100"/>
+    <rect x="23.0" y="69.3" width="1234.0" height="593.6" rx="16.5" ry="16.5" fill="#090d16" fill-opacity="0.055"/>
+  </g>
+  <rect x="32.0" y="50.0" width="1216.0" height="581.0" rx="12.0" ry="12.0" fill="#ffffff"/>
+  <g clip-path="url(#card-clip-alt-s2)">
+    <rect x="32.0" y="50.0" width="1216.0" height="40.0" fill="#f3f5f8"/>
+    <line x1="32.0" y1="90.0" x2="1248.0" y2="90.0" stroke="#d0d7de" stroke-width="1"/>
+    <circle cx="52.0" cy="70.0" r="5.5" fill="#ff5f56"/>
+    <circle cx="70.0" cy="70.0" r="5.5" fill="#ffbd2e"/>
+    <circle cx="88.0" cy="70.0" r="5.5" fill="#27c93f"/>
+    <text x="604.13" y="74.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#1f2328" font-weight="700">bsearch.py</tspan></text>
+    <rect x="1178.2" y="60.0" width="55.8" height="20.0" rx="5" fill="#eef2f7" stroke="#d0d7de" stroke-width="0.9"/>
+    <text x="1186.23" y="74.00" font-size="11.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#57606a" font-weight="700">python</tspan></text>
+    <rect x="32.0" y="90.0" width="1216.0" height="104.0" fill="#f9fafc"/>
+    <line x1="32.0" y1="194.0" x2="1248.0" y2="194.0" stroke="#d0d7de" stroke-width="1" stroke-opacity="0.7"/>
+    <text x="52.00" y="123.09" font-size="21.84" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#1f2328" font-weight="700">二分查找：闭区间不变量逐步演示</tspan></text>
+    <text x="52.00" y="145.41" font-size="16.38" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#57606a">Step 3 · mid=5 命中 23 &gt; 16，淘汰右半区</tspan></text>
+    <g id="header-badges-alt-s2" opacity="1.000">
+      <rect x="52.0" y="159.0" width="103.8" height="22.0" rx="11.0" ry="11.0" fill="#e5eee7" stroke="#116329" stroke-opacity="0.52" stroke-width="1"/>
+      <text x="61.00" y="174.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#116329" font-weight="700">Time O(log n)</tspan></text>
+      <rect x="162.8" y="159.0" width="86.3" height="22.0" rx="11.0" ry="11.0" fill="#e4eef1" stroke="#0c6682" stroke-opacity="0.52" stroke-width="1"/>
+      <text x="171.82" y="174.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0c6682" font-weight="700">Space O(1)</tspan></text>
+      <rect x="256.1" y="159.0" width="106.8" height="22.0" rx="11.0" ry="11.0" fill="#e4effb" stroke="#0969da" stroke-opacity="0.52" stroke-width="1"/>
+      <text x="265.10" y="174.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f58ae" font-weight="700">Binary Search</tspan></text>
+    </g>
+    <g id="progress-badge-alt-s2" opacity="1.000">
+      <rect x="1159.0" y="129.1" width="69.0" height="25.9" rx="12.9" ry="12.9" fill="#0969da" fill-opacity="0.120" stroke="#0969da" stroke-opacity="0.55" stroke-width="1.1"/>
+      <text x="1169.04" y="146.71" font-size="13.86" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f58ae" font-weight="700">03 / 04</tspan></text>
+    </g>
+    <rect x="36.0" y="494.0" width="697.0" height="36.0" rx="4" fill="#8a4b08" fill-opacity="0.110"/>
+    <rect x="36.0" y="494.0" width="4" height="36.0" rx="2" fill="#8a4b08"/>
+    <rect x="701.0" y="501.0" width="22.0" height="22.0" rx="11.0" fill="#8a4b08"/>
+    <text x="707.39" y="516.86" font-size="14.28" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#ffffff" font-weight="700">3</tspan></text>
+    <g class="execution-cursor" opacity="1.000">
+      <polygon points="44.5,505.8 53.0,512.0 44.5,518.2" fill="#0969da"/>
+    </g>
+    <text x="85.2" y="231.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">1</text>
+    <text x="115.20" y="231.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#be1c2a" font-weight="700">def</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#6639ba">binary_search</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">(</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">nums</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">,</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> target</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">)</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">-&gt;</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#953800">int</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">:</tspan></text>
+    <text x="85.2" y="263.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">2</text>
+    <text x="115.20" y="263.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">  lo, hi </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">=</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">0</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">, </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#6639ba">len(nums)</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">-</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">1</tspan></text>
+    <text x="85.2" y="295.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">3</text>
+    <text x="115.20" y="295.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">  </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#be1c2a" font-weight="700">while</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> lo </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">&lt;=</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> hi</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">:</tspan></text>
+    <text x="85.2" y="327.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">4</text>
+    <text x="115.20" y="327.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">    mid </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">=</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">(</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">lo </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">+</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> hi</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">)</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">//</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">2</tspan></text>
+    <text x="85.2" y="359.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">5</text>
+    <text x="115.20" y="359.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">    </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#be1c2a" font-weight="700">if</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> nums</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">[</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">mid</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">]</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">==</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> target</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">:</tspan></text>
+    <text x="85.2" y="391.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">6</text>
+    <text x="115.20" y="391.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">      </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#be1c2a" font-weight="700">return</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> mid</tspan></text>
+    <text x="85.2" y="423.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">7</text>
+    <text x="115.20" y="423.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">    </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#be1c2a" font-weight="700">if</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> nums</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">[</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">mid</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">]</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">&lt;</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> target</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">:</tspan></text>
+    <text x="85.2" y="455.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">8</text>
+    <text x="115.20" y="455.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">      lo </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">=</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> mid </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">+</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">1</tspan></text>
+    <text x="85.2" y="487.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">9</text>
+    <text x="115.20" y="487.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">    </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#be1c2a" font-weight="700">else</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">:</tspan></text>
+    <text x="85.2" y="519.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74">10</text>
+    <text x="115.20" y="519.56" font-size="21.00" xml:space="preserve"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">      hi </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">=</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> mid </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">-</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">1</tspan></text>
+    <g class="codecard-callout" data-entity-kind="focus-label" data-entity-id="discard_right:3" data-callout-placement="inline" data-base-x="115.2" data-base-y="537.0">
+      <path d="M 134.4 537.5 L 139.2 532.0 L 144.0 537.5 Z" fill="#8a4b08" fill-opacity="0.9"/>
+      <rect x="115.2" y="537.0" width="392.7" height="35.0" rx="6" fill="#f2ebe4" stroke="#8a4b08" stroke-opacity="0.78" stroke-width="1.2"/>
+      <rect x="123.2" y="544.5" width="20.0" height="20.0" rx="10.0" fill="#8a4b08"/>
+      <text x="128.68" y="559.26" font-size="14.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#ffffff" font-weight="700">3</tspan></text>
+      <text x="153.20" y="557.04" font-size="15.96" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#8a4b08">nums[5] = 23 &gt; 16，[5..6] 均大于目标，左移 hi</tspan></text>
+    </g>
+    <text x="85.2" y="606.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">11</text>
+    <text x="115.20" y="606.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">  </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#be1c2a" font-weight="700">return</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">-1</tspan></text>
+    <g class="value-lens" opacity="1.000">
+      <line x1="423.6" y1="320.0" x2="432.6" y2="320.0" stroke="#0969da" stroke-opacity="0.38" stroke-width="1" stroke-dasharray="2,2"/>
+      <rect x="435.6" y="308.2" width="222.6" height="23.5" rx="6" ry="6" fill="#0969da" fill-opacity="0.095" stroke="#0969da" stroke-opacity="0.45" stroke-width="1.0"/>
+      <text x="444.60" y="325.27" font-size="15.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0f58ae">mid = 5 (nums[5] = 23)</tspan></text>
+    </g>
+    <g class="value-lens" opacity="1.000">
+      <line x1="348.0" y1="512.0" x2="357.0" y2="512.0" stroke="#8a4b08" stroke-opacity="0.38" stroke-width="1" stroke-dasharray="2,2"/>
+      <rect x="360.0" y="500.2" width="124.0" height="23.5" rx="6" ry="6" fill="#8a4b08" fill-opacity="0.160" stroke="#8a4b08" stroke-opacity="0.92" stroke-width="1.4"/>
+      <circle cx="371.0" cy="512.0" r="3.2" fill="#8a4b08"/>
+      <text x="382.00" y="517.27" font-size="15.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#8a4b08" font-weight="700">hi: 6 -&gt; 4</tspan></text>
+    </g>
+    <g id="visual-panel-alt-s2" opacity="1.000">
+      <rect x="737.0" y="194.0" width="511.0" height="437.0" fill="#fafbfc"/>
+      <line x1="737.0" y1="194.0" x2="737.0" y2="631.0" stroke="#d0d7de" stroke-width="1"/>
+      <text x="755.00" y="219.60" font-size="14.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#57606a" font-weight="700">有序数组搜索空间</tspan></text>
+      <g class="visual-array">
+      <text x="755.00" y="244.05" font-size="14.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328" font-weight="700">nums</tspan></text>
+        <rect x="944.0" y="309.5" width="49.0" height="41.5" rx="8" ry="8" fill="#0969da" fill-opacity="0.080" stroke="#0969da" stroke-opacity="0.55" stroke-width="1.2"/>
+        <rect x="755.0" y="312.5" width="43.0" height="35.5" rx="6" ry="6" fill="#eef2f7" stroke="#d0d7de" stroke-opacity="0.55" stroke-width="1.0"/>
+        <text x="771.25" y="336.38" font-size="17.50" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.60"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">2</tspan></text>
+        <text x="772.90" y="364.00" font-size="12.00" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.55"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#57606a">0</tspan></text>
+        <rect x="803.0" y="312.5" width="43.0" height="35.5" rx="6" ry="6" fill="#eef2f7" stroke="#d0d7de" stroke-opacity="0.55" stroke-width="1.0"/>
+        <text x="819.25" y="336.38" font-size="17.50" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.60"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">5</tspan></text>
+        <text x="820.90" y="364.00" font-size="12.00" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.55"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#57606a">1</tspan></text>
+        <rect x="851.0" y="312.5" width="43.0" height="35.5" rx="6" ry="6" fill="#eef2f7" stroke="#d0d7de" stroke-opacity="0.55" stroke-width="1.0"/>
+        <text x="867.25" y="336.38" font-size="17.50" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.60"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">8</tspan></text>
+        <text x="868.90" y="364.00" font-size="12.00" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.55"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#57606a">2</tspan></text>
+        <rect x="899.0" y="312.5" width="43.0" height="35.5" rx="6" ry="6" fill="#eef2f7" stroke="#d0d7de" stroke-opacity="0.55" stroke-width="1.0"/>
+        <text x="910.00" y="336.38" font-size="17.50" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.60"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">12</tspan></text>
+        <text x="916.90" y="364.00" font-size="12.00" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.55"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#57606a">3</tspan></text>
+        <rect x="947.0" y="312.5" width="43.0" height="35.5" rx="6" ry="6" fill="#ffffff" stroke="#d0d7de" stroke-opacity="0.90" stroke-width="1.2"/>
+        <text x="958.00" y="336.38" font-size="17.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">16</tspan></text>
+        <text x="964.90" y="364.00" font-size="12.00" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#57606a">4</tspan></text>
+        <rect x="995.0" y="312.5" width="43.0" height="35.5" rx="6" ry="6" fill="#eef2f7" stroke="#d0d7de" stroke-opacity="0.55" stroke-width="1.0"/>
+        <text x="1006.00" y="336.38" font-size="17.50" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.60"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">23</tspan></text>
+        <text x="1012.90" y="364.00" font-size="12.00" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.55"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#57606a">5</tspan></text>
+        <rect x="1043.0" y="312.5" width="43.0" height="35.5" rx="6" ry="6" fill="#eef2f7" stroke="#d0d7de" stroke-opacity="0.55" stroke-width="1.0"/>
+        <text x="1054.00" y="336.38" font-size="17.50" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.60"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">38</tspan></text>
+        <text x="1060.90" y="364.00" font-size="12.00" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.55"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#57606a">6</tspan></text>
+        <path d="M 949.0 404.5 L 949.0 408.5 L 988.0 408.5 L 988.0 404.5" fill="none" stroke="#0969da" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="922.0" y="412.5" width="93.0" height="20.5" rx="5" ry="5" fill="#e4effb" stroke="#0969da" stroke-opacity="0.5" stroke-width="1"/>
+        <text x="929.02" y="427.00" font-size="12.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f58ae" font-weight="700">search [4..4]</tspan></text>
+        <g class="visual-pointer-stem" opacity="1.000">
+          <line x1="968.5" y1="301.5" x2="968.5" y2="306.0" stroke="#0c6682" stroke-width="1.5" stroke-linecap="round"/>
+          <polygon points="968.5,310.5 964.5,306.0 972.5,306.0" fill="#0c6682"/>
+        </g>
+        <g class="visual-pointer-stem" opacity="1.000">
+          <line x1="968.5" y1="276.0" x2="968.5" y2="306.0" stroke="#8a4b08" stroke-width="1.5" stroke-linecap="round"/>
+        </g>
+        <g class="visual-pointer-stem" opacity="1.000">
+          <line x1="1016.5" y1="377.0" x2="1016.5" y2="372.5" stroke="#0969da" stroke-width="1.5" stroke-linecap="round"/>
+          <polygon points="1016.5,368.0 1012.5,372.5 1020.5,372.5" fill="#0969da"/>
+        </g>
+        <g class="visual-pointer" data-pointer="lo" opacity="1.000">
+          <rect x="956.0" y="280.0" width="25.1" height="21.5" rx="10.0" ry="10.0" fill="#0c6682"/>
+          <text x="962.97" y="295.00" font-size="12.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#ffffff" font-weight="700">lo</tspan></text>
+        </g>
+        <g class="visual-pointer" data-pointer="hi" opacity="1.000">
+          <rect x="955.9" y="254.5" width="25.2" height="21.5" rx="10.0" ry="10.0" fill="#8a4b08"/>
+          <text x="962.92" y="269.50" font-size="12.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#ffffff" font-weight="700">hi</tspan></text>
+        </g>
+        <g class="visual-pointer" data-pointer="mid" opacity="1.000">
+          <rect x="998.2" y="377.0" width="36.7" height="21.5" rx="10.0" ry="10.0" fill="#0969da"/>
+          <text x="1005.16" y="392.00" font-size="12.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#ffffff" font-weight="700">mid</tspan></text>
+        </g>
+      </g>
+      <rect x="755.0" y="447.0" width="475.0" height="34.1" rx="6" ry="6" fill="#e4eef1" stroke="#0c6682" stroke-opacity="0.38" stroke-width="1"/>
+      <rect x="756.0" y="448.0" width="3.5" height="32.1" rx="1.8" fill="#0c6682"/>
+      <text x="769.00" y="467.76" font-size="14.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0c6682">搜索空间继续收敛至单元素闭区间 [4..4]</tspan></text>
+    </g>
+  </g>
+  <rect x="32.0" y="50.0" width="1216.0" height="581.0" rx="12.0" ry="12.0" fill="none" stroke="#d0d7de" stroke-width="1.2"/>
+  <g id="caption-alt-s2">
+    <text x="413.31" y="657.00" font-size="15.96" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#f8fafc">每次比较淘汰一半搜索空间，lo/hi/mid 指针逐步收敛至目标下标</tspan></text>
+  </g>
+  <g id="watermark-alt-s2" opacity="0.88">
+    <text x="1088.32" y="657.00" font-size="14.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#f8fafc">@codecard · algorithm</tspan></text>
+  </g>
+  <g class="cc-line-hits">
+    <rect class="cc-line-hit" data-line="2" data-jump-step="0" x="32.0" y="240.0" width="56.0" height="32.0" rx="3"><title>Line 2 &#8594; Step 1: Step 1 · 初始化闭区间 [0..6]</title></rect>
+    <rect class="cc-line-hit" data-line="6" data-jump-step="3" x="32.0" y="368.0" width="56.0" height="32.0" rx="3"><title>Line 6 &#8594; Step 4: Step 4 · mid=4 精确命中目标 16，返回下标 4</title></rect>
+    <rect class="cc-line-hit" data-line="8" data-jump-step="1" x="32.0" y="432.0" width="56.0" height="32.0" rx="3"><title>Line 8 &#8594; Step 2: Step 2 · mid=3 命中 12 &lt; 16，淘汰左半区</title></rect>
+  </g>
+</svg>
+
+          </div>
+          <div class="cc-slide" data-step="3" aria-hidden="true">
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280.0 720.0" role="img" aria-label="二分查找：闭区间不变量逐步演示 — Step 4 · mid=4 精确命中目标 16，返回下标 4">
+  <title>二分查找：闭区间不变量逐步演示 — Step 4 · mid=4 精确命中目标 16，返回下标 4</title>
+  <desc>二分查找：闭区间不变量逐步演示 (4-step python code sequence) (Step 4/4: Step 4 · mid=4 精确命中目标 16，返回下标 4)</desc>
+  <defs>
+    <clipPath id="card-clip-alt-s3"><rect x="32.0" y="50.0" width="1216.0" height="581.0" rx="12.0" ry="12.0"/></clipPath>
+    <linearGradient id="canvas-backdrop-grad-alt-s3" x1="0.0%" y1="0.0%" x2="100.0%" y2="100.0%">
+      <stop offset="0.0%" stop-color="#0ea5e9"/>
+      <stop offset="52.0%" stop-color="#2563eb"/>
+      <stop offset="100.0%" stop-color="#1e1b4b"/>
+    </linearGradient>
+  </defs>
+  <rect id="canvas-backdrop-alt-s3" x="0" y="0" width="1280.0" height="720.0" fill="url(#canvas-backdrop-grad-alt-s3)"/>
+  <g id="shadow-alt-s3">
+    <rect x="30.0" y="53.4" width="1220.0" height="583.8" rx="13.0" ry="13.0" fill="#090d16" fill-opacity="0.140"/>
+    <rect x="27.0" y="60.5" width="1226.0" height="588.0" rx="14.5" ry="14.5" fill="#090d16" fill-opacity="0.100"/>
+    <rect x="23.0" y="69.3" width="1234.0" height="593.6" rx="16.5" ry="16.5" fill="#090d16" fill-opacity="0.055"/>
+  </g>
+  <rect x="32.0" y="50.0" width="1216.0" height="581.0" rx="12.0" ry="12.0" fill="#ffffff"/>
+  <g clip-path="url(#card-clip-alt-s3)">
+    <rect x="32.0" y="50.0" width="1216.0" height="40.0" fill="#f3f5f8"/>
+    <line x1="32.0" y1="90.0" x2="1248.0" y2="90.0" stroke="#d0d7de" stroke-width="1"/>
+    <circle cx="52.0" cy="70.0" r="5.5" fill="#ff5f56"/>
+    <circle cx="70.0" cy="70.0" r="5.5" fill="#ffbd2e"/>
+    <circle cx="88.0" cy="70.0" r="5.5" fill="#27c93f"/>
+    <text x="604.13" y="74.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#1f2328" font-weight="700">bsearch.py</tspan></text>
+    <rect x="1178.2" y="60.0" width="55.8" height="20.0" rx="5" fill="#eef2f7" stroke="#d0d7de" stroke-width="0.9"/>
+    <text x="1186.23" y="74.00" font-size="11.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#57606a" font-weight="700">python</tspan></text>
+    <rect x="32.0" y="90.0" width="1216.0" height="104.0" fill="#f9fafc"/>
+    <line x1="32.0" y1="194.0" x2="1248.0" y2="194.0" stroke="#d0d7de" stroke-width="1" stroke-opacity="0.7"/>
+    <text x="52.00" y="123.09" font-size="21.84" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#1f2328" font-weight="700">二分查找：闭区间不变量逐步演示</tspan></text>
+    <text x="52.00" y="145.41" font-size="16.38" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#57606a">Step 4 · mid=4 精确命中目标 16，返回下标 4</tspan></text>
+    <g id="header-badges-alt-s3" opacity="1.000">
+      <rect x="52.0" y="159.0" width="103.8" height="22.0" rx="11.0" ry="11.0" fill="#e5eee7" stroke="#116329" stroke-opacity="0.52" stroke-width="1"/>
+      <text x="61.00" y="174.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#116329" font-weight="700">Time O(log n)</tspan></text>
+      <rect x="162.8" y="159.0" width="86.3" height="22.0" rx="11.0" ry="11.0" fill="#e4eef1" stroke="#0c6682" stroke-opacity="0.52" stroke-width="1"/>
+      <text x="171.82" y="174.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0c6682" font-weight="700">Space O(1)</tspan></text>
+      <rect x="256.1" y="159.0" width="106.8" height="22.0" rx="11.0" ry="11.0" fill="#e4effb" stroke="#0969da" stroke-opacity="0.52" stroke-width="1"/>
+      <text x="265.10" y="174.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f58ae" font-weight="700">Binary Search</tspan></text>
+    </g>
+    <g id="progress-badge-alt-s3" opacity="1.000">
+      <rect x="1158.6" y="129.1" width="69.4" height="25.9" rx="12.9" ry="12.9" fill="#0969da" fill-opacity="0.120" stroke="#0969da" stroke-opacity="0.55" stroke-width="1.1"/>
+      <text x="1168.62" y="146.71" font-size="13.86" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f58ae" font-weight="700">04 / 04</tspan></text>
+    </g>
+    <rect x="36.0" y="366.0" width="697.0" height="36.0" rx="4" fill="#116329" fill-opacity="0.100"/>
+    <rect x="36.0" y="366.0" width="4" height="36.0" rx="2" fill="#116329"/>
+    <rect x="701.0" y="373.0" width="22.0" height="22.0" rx="11.0" fill="#116329"/>
+    <text x="707.17" y="388.86" font-size="14.28" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#ffffff" font-weight="700">4</tspan></text>
+    <g class="execution-cursor" opacity="1.000">
+      <polygon points="44.5,377.8 53.0,384.0 44.5,390.2" fill="#0969da"/>
+    </g>
+    <text x="85.2" y="231.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">1</text>
+    <text x="115.20" y="231.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#be1c2a" font-weight="700">def</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#6639ba">binary_search</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">(</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">nums</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">,</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> target</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">)</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">-&gt;</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#953800">int</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">:</tspan></text>
+    <text x="85.2" y="263.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">2</text>
+    <text x="115.20" y="263.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">  lo, hi </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">=</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">0</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">, </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#6639ba">len(nums)</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">-</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">1</tspan></text>
+    <text x="85.2" y="295.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">3</text>
+    <text x="115.20" y="295.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">  </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#be1c2a" font-weight="700">while</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> lo </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">&lt;=</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> hi</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">:</tspan></text>
+    <text x="85.2" y="327.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">4</text>
+    <text x="115.20" y="327.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">    mid </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">=</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">(</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">lo </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">+</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> hi</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">)</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">//</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">2</tspan></text>
+    <text x="85.2" y="359.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">5</text>
+    <text x="115.20" y="359.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">    </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#be1c2a" font-weight="700">if</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> nums</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">[</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">mid</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">]</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">==</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> target</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">:</tspan></text>
+    <text x="85.2" y="391.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74">6</text>
+    <text x="115.20" y="391.56" font-size="21.00" xml:space="preserve"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">      </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#be1c2a" font-weight="700">return</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> mid</tspan></text>
+    <g class="codecard-callout" data-entity-kind="focus-label" data-entity-id="found:4" data-callout-placement="inline" data-base-x="115.2" data-base-y="409.0">
+      <path d="M 134.4 409.5 L 139.2 404.0 L 144.0 409.5 Z" fill="#116329" fill-opacity="0.9"/>
+      <rect x="115.2" y="409.0" width="388.2" height="35.0" rx="6" fill="#e5eee7" stroke="#116329" stroke-opacity="0.78" stroke-width="1.2"/>
+      <rect x="123.2" y="416.5" width="20.0" height="20.0" rx="10.0" fill="#116329"/>
+      <text x="128.47" y="431.26" font-size="14.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#ffffff" font-weight="700">4</tspan></text>
+      <text x="153.20" y="429.04" font-size="15.96" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#116329">仅用 3 次探测定位 target = 16，返回 index = 4</tspan></text>
+    </g>
+    <text x="85.2" y="478.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">7</text>
+    <text x="115.20" y="478.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">    </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#be1c2a" font-weight="700">if</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> nums</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">[</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">mid</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">]</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">&lt;</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> target</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">:</tspan></text>
+    <text x="85.2" y="510.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">8</text>
+    <text x="115.20" y="510.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">      lo </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">=</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> mid </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">+</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">1</tspan></text>
+    <text x="85.2" y="542.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">9</text>
+    <text x="115.20" y="542.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">    </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#be1c2a" font-weight="700">else</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#484f58">:</tspan></text>
+    <text x="85.2" y="574.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">10</text>
+    <text x="115.20" y="574.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">      hi </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">=</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> mid </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">-</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">1</tspan></text>
+    <text x="85.2" y="606.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#606a74" fill-opacity="0.58">11</text>
+    <text x="115.20" y="606.56" font-size="21.00" xml:space="preserve" fill-opacity="0.58"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">  </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#be1c2a" font-weight="700">return</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#0550ae">-1</tspan></text>
+    <g class="value-lens" opacity="1.000">
+      <line x1="322.8" y1="384.0" x2="331.8" y2="384.0" stroke="#116329" stroke-opacity="0.38" stroke-width="1" stroke-dasharray="2,2"/>
+      <rect x="334.8" y="372.2" width="254.2" height="23.5" rx="6" ry="6" fill="#116329" fill-opacity="0.145" stroke="#116329" stroke-opacity="0.92" stroke-width="1.4"/>
+      <circle cx="345.8" cy="384.0" r="3.2" fill="#116329"/>
+      <text x="356.80" y="389.27" font-size="15.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#116329" font-weight="700">return 4 (nums[4] == 16)</tspan></text>
+    </g>
+    <g id="visual-panel-alt-s3" opacity="1.000">
+      <rect x="737.0" y="194.0" width="511.0" height="437.0" fill="#fafbfc"/>
+      <line x1="737.0" y1="194.0" x2="737.0" y2="631.0" stroke="#d0d7de" stroke-width="1"/>
+      <text x="755.00" y="219.60" font-size="14.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#57606a" font-weight="700">有序数组搜索空间</tspan></text>
+      <g class="visual-array">
+      <text x="755.00" y="244.05" font-size="14.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328" font-weight="700">nums</tspan></text>
+        <rect x="944.0" y="309.5" width="49.0" height="41.5" rx="8" ry="8" fill="#116329" fill-opacity="0.080" stroke="#116329" stroke-opacity="0.55" stroke-width="1.2"/>
+        <rect x="755.0" y="312.5" width="43.0" height="35.5" rx="6" ry="6" fill="#eef2f7" stroke="#d0d7de" stroke-opacity="0.55" stroke-width="1.0"/>
+        <text x="771.25" y="336.38" font-size="17.50" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.60"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">2</tspan></text>
+        <text x="772.90" y="364.00" font-size="12.00" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.55"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#57606a">0</tspan></text>
+        <rect x="803.0" y="312.5" width="43.0" height="35.5" rx="6" ry="6" fill="#eef2f7" stroke="#d0d7de" stroke-opacity="0.55" stroke-width="1.0"/>
+        <text x="819.25" y="336.38" font-size="17.50" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.60"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">5</tspan></text>
+        <text x="820.90" y="364.00" font-size="12.00" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.55"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#57606a">1</tspan></text>
+        <rect x="851.0" y="312.5" width="43.0" height="35.5" rx="6" ry="6" fill="#eef2f7" stroke="#d0d7de" stroke-opacity="0.55" stroke-width="1.0"/>
+        <text x="867.25" y="336.38" font-size="17.50" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.60"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">8</tspan></text>
+        <text x="868.90" y="364.00" font-size="12.00" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.55"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#57606a">2</tspan></text>
+        <rect x="899.0" y="312.5" width="43.0" height="35.5" rx="6" ry="6" fill="#eef2f7" stroke="#d0d7de" stroke-opacity="0.55" stroke-width="1.0"/>
+        <text x="910.00" y="336.38" font-size="17.50" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.60"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">12</tspan></text>
+        <text x="916.90" y="364.00" font-size="12.00" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.55"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#57606a">3</tspan></text>
+        <rect x="947.0" y="312.5" width="43.0" height="35.5" rx="6" ry="6" fill="#e2ece5" stroke="#116329" stroke-opacity="0.95" stroke-width="1.9"/>
+        <circle cx="984.0" cy="318.5" r="2.8" fill="#116329"/>
+        <text x="958.00" y="336.38" font-size="17.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328" font-weight="700">16</tspan></text>
+        <text x="964.90" y="364.00" font-size="12.00" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#57606a">4</tspan></text>
+        <rect x="995.0" y="312.5" width="43.0" height="35.5" rx="6" ry="6" fill="#eef2f7" stroke="#d0d7de" stroke-opacity="0.55" stroke-width="1.0"/>
+        <text x="1006.00" y="336.38" font-size="17.50" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.60"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">23</tspan></text>
+        <text x="1012.90" y="364.00" font-size="12.00" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.55"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#57606a">5</tspan></text>
+        <rect x="1043.0" y="312.5" width="43.0" height="35.5" rx="6" ry="6" fill="#eef2f7" stroke="#d0d7de" stroke-opacity="0.55" stroke-width="1.0"/>
+        <text x="1054.00" y="336.38" font-size="17.50" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.60"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#1f2328">38</tspan></text>
+        <text x="1060.90" y="364.00" font-size="12.00" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.55"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#57606a">6</tspan></text>
+        <path d="M 949.0 404.5 L 949.0 408.5 L 988.0 408.5 L 988.0 404.5" fill="none" stroke="#116329" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="930.1" y="412.5" width="76.9" height="20.5" rx="5" ry="5" fill="#e5eee7" stroke="#116329" stroke-opacity="0.5" stroke-width="1"/>
+        <text x="937.05" y="427.00" font-size="12.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#116329" font-weight="700">found @ 4</tspan></text>
+        <g class="visual-pointer-stem" opacity="1.000">
+          <line x1="968.5" y1="301.5" x2="968.5" y2="306.0" stroke="#0c6682" stroke-width="1.5" stroke-linecap="round"/>
+          <polygon points="968.5,310.5 964.5,306.0 972.5,306.0" fill="#0c6682"/>
+        </g>
+        <g class="visual-pointer-stem" opacity="1.000">
+          <line x1="968.5" y1="276.0" x2="968.5" y2="306.0" stroke="#8a4b08" stroke-width="1.5" stroke-linecap="round"/>
+        </g>
+        <g class="visual-pointer-stem" opacity="1.000">
+          <line x1="968.5" y1="377.0" x2="968.5" y2="372.5" stroke="#116329" stroke-width="1.5" stroke-linecap="round"/>
+          <polygon points="968.5,368.0 964.5,372.5 972.5,372.5" fill="#116329"/>
+        </g>
+        <g class="visual-pointer" data-pointer="lo" opacity="1.000">
+          <rect x="956.0" y="280.0" width="25.1" height="21.5" rx="10.0" ry="10.0" fill="#0c6682"/>
+          <text x="962.97" y="295.00" font-size="12.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#ffffff" font-weight="700">lo</tspan></text>
+        </g>
+        <g class="visual-pointer" data-pointer="hi" opacity="1.000">
+          <rect x="955.9" y="254.5" width="25.2" height="21.5" rx="10.0" ry="10.0" fill="#8a4b08"/>
+          <text x="962.92" y="269.50" font-size="12.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#ffffff" font-weight="700">hi</tspan></text>
+        </g>
+        <g class="visual-pointer" data-pointer="mid" opacity="1.000">
+          <rect x="950.2" y="377.0" width="36.7" height="21.5" rx="10.0" ry="10.0" fill="#116329"/>
+          <text x="957.16" y="392.00" font-size="12.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#ffffff" font-weight="700">mid</tspan></text>
+        </g>
+      </g>
+      <rect x="755.0" y="447.0" width="475.0" height="34.1" rx="6" ry="6" fill="#e4eef1" stroke="#0c6682" stroke-opacity="0.38" stroke-width="1"/>
+      <rect x="756.0" y="448.0" width="3.5" height="32.1" rx="1.8" fill="#0c6682"/>
+      <text x="769.00" y="467.76" font-size="14.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0c6682">lo = hi = mid = 4 汇合命中，总比较次数 &lt;= ceil(log2(n))</tspan></text>
+    </g>
+  </g>
+  <rect x="32.0" y="50.0" width="1216.0" height="581.0" rx="12.0" ry="12.0" fill="none" stroke="#d0d7de" stroke-width="1.2"/>
+  <g id="caption-alt-s3">
+    <text x="413.31" y="657.00" font-size="15.96" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#f8fafc">每次比较淘汰一半搜索空间，lo/hi/mid 指针逐步收敛至目标下标</tspan></text>
+  </g>
+  <g id="watermark-alt-s3" opacity="0.88">
+    <text x="1088.32" y="657.00" font-size="14.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#f8fafc">@codecard · algorithm</tspan></text>
+  </g>
+  <g class="cc-line-hits">
+    <rect class="cc-line-hit" data-line="2" data-jump-step="0" x="32.0" y="240.0" width="56.0" height="32.0" rx="3"><title>Line 2 &#8594; Step 1: Step 1 · 初始化闭区间 [0..6]</title></rect>
+    <rect class="cc-line-hit" data-line="8" data-jump-step="1" x="32.0" y="487.0" width="56.0" height="32.0" rx="3"><title>Line 8 &#8594; Step 2: Step 2 · mid=3 命中 12 &lt; 16，淘汰左半区</title></rect>
+    <rect class="cc-line-hit" data-line="10" data-jump-step="2" x="32.0" y="551.0" width="56.0" height="32.0" rx="3"><title>Line 10 &#8594; Step 3: Step 3 · mid=5 命中 23 &gt; 16，淘汰右半区</title></rect>
+  </g>
+</svg>
+
+          </div>
         </div>
       </div>
     </section>
@@ -899,106 +1616,99 @@
           <span class="cc-step-label" id="cc-step-label">Step 1 · 初始化闭区间 [0..6]</span>
         </div>
         <div class="cc-group">
+          <button type="button" class="cc-btn" id="cc-theme" title="Switch Light / Dark theme (T)" aria-label="Switch Light or Dark theme">&#9728; Light</button>
           <button type="button" class="cc-btn" id="cc-copy" title="Copy current step source code (C)">Copy Code</button>
           <button type="button" class="cc-btn" id="cc-fs" title="Toggle fullscreen (F)">Fullscreen</button>
         </div>
       </div>
       <div class="cc-scrubber" id="cc-scrubber" role="tablist" aria-label="Walkthrough steps"><button type="button" class="cc-dot is-active" data-goto="0" title="Step 1 · 初始化闭区间 [0..6]" aria-label="Step 1: Step 1 · 初始化闭区间 [0..6]" aria-current="step"></button><button type="button" class="cc-dot" data-goto="1" title="Step 2 · mid=3 命中 12 &lt; 16，淘汰左半区" aria-label="Step 2: Step 2 · mid=3 命中 12 &lt; 16，淘汰左半区"></button><button type="button" class="cc-dot" data-goto="2" title="Step 3 · mid=5 命中 23 &gt; 16，淘汰右半区" aria-label="Step 3: Step 3 · mid=5 命中 23 &gt; 16，淘汰右半区"></button><button type="button" class="cc-dot" data-goto="3" title="Step 4 · mid=4 精确命中目标 16，返回下标 4" aria-label="Step 4: Step 4 · mid=4 精确命中目标 16，返回下标 4"></button></div>
     </nav>
-    <p class="cc-kbd-hint">Shortcuts: &larr;/&rarr; Step &middot; Space Play/Pause &middot; 1-9 Jump &middot; Home/End &middot; C Copy &middot; F Fullscreen</p>
+    <p class="cc-kbd-hint">Shortcuts: &larr;/&rarr; Step &middot; Space Play/Pause &middot; 1-9 Jump &middot; Click Code Line &middot; T Theme &middot; C Copy &middot; F Fullscreen</p>
   </main>
-  <script type="application/json" id="cc-data">{"autoplay":false,"embed":false,"initialStep":0,"slug":"binary-search-walkthrough","stepCount":4,"steps":[{"code":"def binary_search(nums, target) -> int:\n  lo, hi = 0, len(nums) - 1\n  while lo <= hi:\n    mid = (lo + hi) // 2\n    if nums[mid] == target:\n      return mid\n    if nums[mid] < target:\n      lo = mid + 1\n    else:\n      hi = mid - 1\n  return -1\n","duration_ms":2400,"filename":"bsearch.py","id":"init","index":0,"language":"python","note":"循环不变量：若 target 存在，必然位于闭区间 nums[lo..=hi] 内","title":"Step 1 · 初始化闭区间 [0..6]"},{"code":"def binary_search(nums, target) -> int:\n  lo, hi = 0, len(nums) - 1\n  while lo <= hi:\n    mid = (lo + hi) // 2\n    if nums[mid] == target:\n      return mid\n    if nums[mid] < target:\n      lo = mid + 1\n    else:\n      hi = mid - 1\n  return -1\n","duration_ms":2600,"filename":"bsearch.py","id":"discard_left","index":1,"language":"python","note":"一次比较直接排除 4 个元素，搜索区间折半至 [4..6]","title":"Step 2 · mid=3 命中 12 < 16，淘汰左半区"},{"code":"def binary_search(nums, target) -> int:\n  lo, hi = 0, len(nums) - 1\n  while lo <= hi:\n    mid = (lo + hi) // 2\n    if nums[mid] == target:\n      return mid\n    if nums[mid] < target:\n      lo = mid + 1\n    else:\n      hi = mid - 1\n  return -1\n","duration_ms":2600,"filename":"bsearch.py","id":"discard_right","index":2,"language":"python","note":"搜索空间继续收敛至单元素闭区间 [4..4]","title":"Step 3 · mid=5 命中 23 > 16，淘汰右半区"},{"code":"def binary_search(nums, target) -> int:\n  lo, hi = 0, len(nums) - 1\n  while lo <= hi:\n    mid = (lo + hi) // 2\n    if nums[mid] == target:\n      return mid\n    if nums[mid] < target:\n      lo = mid + 1\n    else:\n      hi = mid - 1\n  return -1\n","duration_ms":3000,"filename":"bsearch.py","id":"found","index":3,"language":"python","note":"lo = hi = mid = 4 汇合命中，总比较次数 <= ceil(log2(n))","title":"Step 4 · mid=4 精确命中目标 16，返回下标 4"}],"subtitle":"nums = [2, 5, 8, 12, 16, 23, 38], target = 16","title":"二分查找：闭区间不变量逐步演示"}</script>
+  <script type="application/json" id="cc-data">{"autoplay":false,"dualTheme":true,"embed":false,"initialStep":0,"initialTheme":"dark","slug":"binary-search-walkthrough","stepCount":4,"steps":[{"code":"def binary_search(nums, target) -> int:\n  lo, hi = 0, len(nums) - 1\n  while lo <= hi:\n    mid = (lo + hi) // 2\n    if nums[mid] == target:\n      return mid\n    if nums[mid] < target:\n      lo = mid + 1\n    else:\n      hi = mid - 1\n  return -1\n","duration_ms":2400,"filename":"bsearch.py","id":"init","index":0,"language":"python","lineJumps":[[423.0,32.0,32.0,705.0,6,[3]],[487.0,32.0,32.0,705.0,8,[1]],[551.0,32.0,32.0,705.0,10,[2]]],"note":"循环不变量：若 target 存在，必然位于闭区间 nums[lo..=hi] 内","title":"Step 1 · 初始化闭区间 [0..6]"},{"code":"def binary_search(nums, target) -> int:\n  lo, hi = 0, len(nums) - 1\n  while lo <= hi:\n    mid = (lo + hi) // 2\n    if nums[mid] == target:\n      return mid\n    if nums[mid] < target:\n      lo = mid + 1\n    else:\n      hi = mid - 1\n  return -1\n","duration_ms":2600,"filename":"bsearch.py","id":"discard_left","index":1,"language":"python","lineJumps":[[240.0,32.0,32.0,705.0,2,[0]],[368.0,32.0,32.0,705.0,6,[3]],[551.0,32.0,32.0,705.0,10,[2]]],"note":"一次比较直接排除 4 个元素，搜索区间折半至 [4..6]","title":"Step 2 · mid=3 命中 12 < 16，淘汰左半区"},{"code":"def binary_search(nums, target) -> int:\n  lo, hi = 0, len(nums) - 1\n  while lo <= hi:\n    mid = (lo + hi) // 2\n    if nums[mid] == target:\n      return mid\n    if nums[mid] < target:\n      lo = mid + 1\n    else:\n      hi = mid - 1\n  return -1\n","duration_ms":2600,"filename":"bsearch.py","id":"discard_right","index":2,"language":"python","lineJumps":[[240.0,32.0,32.0,705.0,2,[0]],[368.0,32.0,32.0,705.0,6,[3]],[432.0,32.0,32.0,705.0,8,[1]]],"note":"搜索空间继续收敛至单元素闭区间 [4..4]","title":"Step 3 · mid=5 命中 23 > 16，淘汰右半区"},{"code":"def binary_search(nums, target) -> int:\n  lo, hi = 0, len(nums) - 1\n  while lo <= hi:\n    mid = (lo + hi) // 2\n    if nums[mid] == target:\n      return mid\n    if nums[mid] < target:\n      lo = mid + 1\n    else:\n      hi = mid - 1\n  return -1\n","duration_ms":3000,"filename":"bsearch.py","id":"found","index":3,"language":"python","lineJumps":[[240.0,32.0,32.0,705.0,2,[0]],[487.0,32.0,32.0,705.0,8,[1]],[551.0,32.0,32.0,705.0,10,[2]]],"note":"lo = hi = mid = 4 汇合命中，总比较次数 <= ceil(log2(n))","title":"Step 4 · mid=4 精确命中目标 16，返回下标 4"}],"subtitle":"nums = [2, 5, 8, 12, 16, 23, 38], target = 16","title":"二分查找：闭区间不变量逐步演示","vb":[1280.0,720.0]}</script>
   <script>(function(){
 "use strict";
-var el=function(id){return document.getElementById(id);};
-var de=el("cc-data"),d;
+var D=document,Q=function(s){return D.getElementById(s);},ga=function(e,k){return e.getAttribute(k);},sa=function(e,k,v){e.setAttribute(k,v);},onE=function(e,v,f){if(e)e.addEventListener(v,f);},de=Q("cc-data"),d;
 if(!de)return;
 try{d=JSON.parse(de.textContent||"{}");}catch(_){return;}
 var st=Array.isArray(d.steps)?d.steps:[],n=st.length;
 if(!n)return;
-var sl=[].slice.call(document.querySelectorAll(".cc-slide"));
-var dt=[].slice.call(document.querySelectorAll(".cc-dot"));
-var prev=el("cc-prev"),next=el("cc-next"),play=el("cc-play"),loop=el("cc-loop"),
-    spd=el("cc-speed"),cnt=el("cc-counter"),lbl=el("cc-step-label"),
-    cp=el("cc-copy"),fs=el("cc-fs"),root=el("cc-player");
-var i=Math.max(0,Math.min(n-1,Number(d.initialStep)||0)),on=false,lp=false,rate=1,tm=null;
-function stopT(){if(tm!==null){clearTimeout(tm);tm=null;}}
+var sl=[].slice.call(D.querySelectorAll(".cc-slide")),dt=[].slice.call(D.querySelectorAll(".cc-dot"));
+var pv=Q("cc-prev"),nx=Q("cc-next"),pl=Q("cc-play"),lpB=Q("cc-loop"),sp=Q("cc-speed"),
+    cn=Q("cc-counter"),lb=Q("cc-step-label"),th=Q("cc-theme"),cp=Q("cc-copy"),
+    fs=Q("cc-fs"),rt=Q("cc-player"),sg=Q("cc-stage");
+var i=Math.max(0,Math.min(n-1,Number(d.initialStep)||0)),on=false,lp=false,rtV=1,tm=null;
+var md=ga(D.documentElement,"data-cc-theme")||d.initialTheme||"dark";
+function stop(){if(tm!==null){clearTimeout(tm);tm=null;}}
+function sTh(){sa(D.documentElement,"data-cc-theme",md);if(th)th.textContent=md==="dark"?"\u2600 Light":"\u263E Dark";}
+function flip(){md=md==="dark"?"light":"dark";sTh();}
 function sync(){
-  for(var a=0;a<sl.length;a++){var act=a===i;sl[a].hidden=!act;sl[a].classList.toggle("is-active",act);}
-  for(var b=0;b<dt.length;b++){
-    var da=b===i;dt[b].classList.toggle("is-active",da);
-    if(da)dt[b].setAttribute("aria-current","step");else dt[b].removeAttribute("aria-current");
-  }
+  sl.forEach(function(x){var a=parseInt(ga(x,"data-step")||"0",10)===i;x.classList.toggle("is-active",a);sa(x,"aria-hidden",a?"false":"true");});
+  dt.forEach(function(x,b){var a=b===i;x.classList.toggle("is-active",a);if(a)sa(x,"aria-current","step");else x.removeAttribute("aria-current");});
   var c=st[i]||{};
-  if(cnt)cnt.textContent=(i+1)+" / "+n;
-  if(lbl)lbl.textContent=c.title||("Step "+(i+1));
-  if(prev)prev.disabled=!lp&&i<=0;
-  if(next)next.disabled=!lp&&i>=n-1;
-  if(play){play.textContent=on?"\u23F8 Pause":"\u25B6 Play";play.setAttribute("aria-pressed",on?"true":"false");}
-  if(loop)loop.setAttribute("aria-pressed",lp?"true":"false");
+  if(cn)cn.textContent=(i+1)+" / "+n;
+  if(lb)lb.textContent=c.title||("Step "+(i+1));
+  if(pv)pv.disabled=!lp&&i<=0;
+  if(nx)nx.disabled=!lp&&i>=n-1;
+  if(pl){pl.textContent=on?"\u23F8 Pause":"\u25B6 Play";sa(pl,"aria-pressed",on?"true":"false");}
+  if(lpB)sa(lpB,"aria-pressed",lp?"true":"false");
 }
 function tick(){
-  stopT();if(!on||n<=1)return;
-  var ms=Math.max(250,Math.round((Number(st[i]&&st[i].duration_ms)||2400)/rate));
-  tm=setTimeout(function(){
-    if(i+1<n){i++;sync();tick();}
-    else if(lp){i=0;sync();tick();}
-    else{on=false;sync();}
-  },ms);
+  stop();if(!on||n<=1)return;
+  var ms=Math.max(250,Math.round((Number(st[i]&&st[i].duration_ms)||2400)/rtV));
+  tm=setTimeout(function(){if(i+1<n){i++;sync();tick();}else if(lp){i=0;sync();tick();}else{on=false;sync();}},ms);
 }
-function go(t,halt){
-  if(halt){on=false;stopT();}
-  i=(lp&&n>1)?((t%n)+n)%n:Math.max(0,Math.min(n-1,t));
-  sync();if(on)tick();
+function go(t,h){if(h){on=false;stop();}i=(lp&&n>1)?((t%n)+n)%n:Math.max(0,Math.min(n-1,t));sync();if(on)tick();}
+function tog(){if(n<=1)return;if(on){on=false;stop();}else{if(i>=n-1)i=0;on=true;tick();}sync();}
+function cpFb(t,ok){
+  var ta=D.createElement("textarea");ta.value=t;sa(ta,"readonly","");ta.style.cssText="position:fixed;opacity:0";
+  D.body.appendChild(ta);ta.select();try{D.execCommand("copy");ok();}catch(_){}D.body.removeChild(ta);
 }
-function toggle(){
-  if(n<=1)return;
-  if(on){on=false;stopT();}else{if(i>=n-1)i=0;on=true;tick();}
-  sync();
+function copy(){
+  var t=(st[i]&&typeof st[i].code==="string")?st[i].code:"";if(!t||!cp)return;
+  var ok=function(){cp.textContent="Copied \u2713";cp.classList.add("is-copied");setTimeout(function(){cp.textContent="Copy Code";cp.classList.remove("is-copied");},1400);};
+  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(ok,function(){cpFb(t,ok);});else cpFb(t,ok);
 }
-function cpFallback(txt,ok){
-  var ta=document.createElement("textarea");ta.value=txt;ta.setAttribute("readonly","");
-  ta.style.cssText="position:fixed;opacity:0";document.body.appendChild(ta);ta.select();
-  try{document.execCommand("copy");ok();}catch(_){}
-  document.body.removeChild(ta);
+function full(){if(!rt)return;if(D.fullscreenElement){if(D.exitFullscreen)D.exitFullscreen();}else if(rt.requestFullscreen)rt.requestFullscreen();}
+function jump(e){
+  if(n<=1||!sg)return;
+  if(window.getSelection&&String(window.getSelection()).length>0)return;
+  var h=e.target&&e.target.closest?e.target.closest(".cc-line-hit"):null;
+  if(h){var jt=parseInt(ga(h,"data-jump-step")||"-1",10);if(isFinite(jt)&&jt>=0&&jt<n){go(jt,true);return;}}
+  var js=st[i]&&Array.isArray(st[i].lineJumps)?st[i].lineJumps:[];if(!js.length||!Array.isArray(d.vb))return;
+  var r=sg.getBoundingClientRect();if(!r.width||!r.height)return;
+  var vx=(e.clientX-r.left)*(d.vb[0]/r.width),vy=(e.clientY-r.top)*(d.vb[1]/r.height);
+  for(var q=0;q<js.length;q++){
+    var j=js[q];
+    if(vx>=j[2]&&vx<=j[2]+j[3]&&vy>=j[0]&&vy<=j[0]+j[1]){
+      var ts=j[5]||[];if(!ts.length)return;
+      var pk=ts[0];for(var m=0;m<ts.length;m++){if(ts[m]>i){pk=ts[m];break;}}
+      if(pk!==i)go(pk,true);return;
+    }
+  }
 }
-function copyCode(){
-  var txt=(st[i]&&typeof st[i].code==="string")?st[i].code:"";
-  if(!txt||!cp)return;
-  var ok=function(){
-    cp.textContent="Copied \u2713";cp.classList.add("is-copied");
-    setTimeout(function(){cp.textContent="Copy Code";cp.classList.remove("is-copied");},1400);
-  };
-  if(navigator.clipboard&&navigator.clipboard.writeText)
-    navigator.clipboard.writeText(txt).then(ok,function(){cpFallback(txt,ok);});
-  else cpFallback(txt,ok);
-}
-function full(){
-  if(!root)return;
-  if(document.fullscreenElement){if(document.exitFullscreen)document.exitFullscreen();}
-  else if(root.requestFullscreen)root.requestFullscreen();
-}
-if(prev)prev.addEventListener("click",function(){go(i-1,true);});
-if(next)next.addEventListener("click",function(){go(i+1,true);});
-if(play)play.addEventListener("click",toggle);
-if(loop)loop.addEventListener("click",function(){lp=!lp;sync();});
-if(spd)spd.addEventListener("change",function(){var v=parseFloat(spd.value);if(isFinite(v)&&v>0){rate=v;if(on)tick();}});
-if(cp)cp.addEventListener("click",copyCode);
-if(fs)fs.addEventListener("click",full);
-dt.forEach(function(btn){btn.addEventListener("click",function(){var t=parseInt(btn.getAttribute("data-goto")||"0",10);if(isFinite(t))go(t,true);});});
-document.addEventListener("keydown",function(e){
+onE(pv,"click",function(){go(i-1,true);});
+onE(nx,"click",function(){go(i+1,true);});
+onE(pl,"click",tog);
+onE(lpB,"click",function(){lp=!lp;sync();});
+onE(sp,"change",function(){var v=parseFloat(sp.value);if(isFinite(v)&&v>0){rtV=v;if(on)tick();}});
+onE(th,"click",flip);onE(cp,"click",copy);onE(fs,"click",full);onE(sg,"click",jump);
+dt.forEach(function(b){onE(b,"click",function(){var t=parseInt(ga(b,"data-goto")||"0",10);if(isFinite(t))go(t,true);});});
+D.addEventListener("keydown",function(e){
   var tg=e.target&&e.target.tagName?e.target.tagName.toLowerCase():"";
   if(tg==="input"||tg==="textarea"||tg==="select"||e.metaKey||e.ctrlKey||e.altKey)return;
-  if(e.key==="ArrowLeft"){e.preventDefault();go(i-1,true);}
-  else if(e.key==="ArrowRight"){e.preventDefault();go(i+1,true);}
-  else if(e.key===" "||e.code==="Space"){e.preventDefault();toggle();}
-  else if(e.key==="Home"){e.preventDefault();go(0,true);}
-  else if(e.key==="End"){e.preventDefault();go(n-1,true);}
-  else if(e.key==="c"||e.key==="C"){copyCode();}
-  else if(e.key==="f"||e.key==="F"){full();}
-  else if(e.key>="1"&&e.key<="9"){var k=parseInt(e.key,10)-1;if(k<n){e.preventDefault();go(k,true);}}
+  var k=e.key;
+  if(k==="ArrowLeft"){e.preventDefault();go(i-1,true);}
+  else if(k==="ArrowRight"){e.preventDefault();go(i+1,true);}
+  else if(k===" "||e.code==="Space"){e.preventDefault();tog();}
+  else if(k==="Home"){e.preventDefault();go(0,true);}
+  else if(k==="End"){e.preventDefault();go(n-1,true);}
+  else if(k==="t"||k==="T"){flip();}
+  else if(k==="c"||k==="C"){copy();}
+  else if(k==="f"||k==="F"){full();}
+  else if(k>="1"&&k<="9"){var p=parseInt(k,10)-1;if(p<n){e.preventDefault();go(p,true);}}
 });
-sync();
+sTh();sync();
 if(d.autoplay&&n>1){on=true;sync();tick();}
 })();</script>
 </body>

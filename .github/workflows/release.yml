@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.8.0)"
+        description: "Release tag (e.g. v0.9.0)"
         required: true
-        default: "v0.8.0"
+        default: "v0.9.0"
 
 permissions:
   contents: write
@@ -44,6 +44,10 @@ jobs:
           ! grep -q 'backdrop-filter' crates/codecard-studio/assets/studio.css
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - name: Verify all fixtures pass 24-gate strict render validation & Homebrew formula syntax
+        run: |
+          cargo run -p codecard-cli -- validate fixtures/ --recursive --strict --verify-render --json
+          ruby -c packaging/homebrew/codecard.rb
       - run: node crates/codecard-studio/tests/viewport_js_test.mjs
       - run: cargo check -p codecard-core --target wasm32-unknown-unknown
       - run: cargo check -p codecard-core --no-default-features --features wasm --target wasm32-unknown-unknown
