@@ -6,6 +6,7 @@ mod mcp;
 mod specdraw_bridge;
 mod templates;
 mod trace;
+mod validate;
 mod video;
 
 use std::collections::BTreeMap;
@@ -22,7 +23,7 @@ use codecard_core::animate::{
   TimelineCue, bind_cues_to_document, build_storyboard, parse_srt, parse_tts_json,
 };
 use codecard_core::config::{UserConfig, apply_theme_policy};
-use codecard_core::diagnostics::{Diagnostic, DiagnosticCode, ValidationReport};
+use codecard_core::diagnostics::{Diagnostic, DiagnosticCode};
 use codecard_core::export::html_player::{HtmlPlayerOptions, export_document_html_player};
 use codecard_core::export::pdf::{
   PdfCoordOrigin, PdfOverlayPlacement, inspect_pdf_pages, overlay_document_on_pdf,
@@ -32,7 +33,7 @@ use codecard_core::export::pptx::{
   render_document_slides, render_document_step_payload, scan_pptx_placeholders,
 };
 use codecard_core::ir::{Card, Document, ThemePreset};
-use codecard_core::lint::{fix_document, validate_document};
+use codecard_core::lint::validate_document;
 use codecard_core::render::{
   SvgTarget, render_document_all_steps_pdf, render_document_step_pdf, render_document_step_png,
   render_document_step_svg,
@@ -181,26 +182,8 @@ enum Command {
     #[command(subcommand)]
     action: TraceCommand,
   },
-  /// Parses and runs all 13 deterministic readability and visual quality gates.
-  Validate {
-    /// Input `.codecard.yaml` / `.codecard.json` file (or `-` for stdin).
-    input: PathBuf,
-    /// Optional `.srt` subtitle file to bind and validate against `sequence` steps.
-    #[arg(long)]
-    srt: Option<PathBuf>,
-    /// Optional TTS/ASR word or segment timestamp JSON to bind and validate against `sequence` steps.
-    #[arg(long)]
-    tts_json: Option<PathBuf>,
-    /// Treat warnings as errors (exit non-zero if any warning exists).
-    #[arg(long)]
-    strict: bool,
-    /// Apply safe lossless auto-fixes (orphan overrides, overflow wrapping, collisions).
-    #[arg(long)]
-    fix: bool,
-    /// Output structured machine-readable JSON report.
-    #[arg(long)]
-    json: bool,
-  },
+  /// Strict IR validator with 24 deterministic quality gates, `--recursive`, `--verify-render`, `--source-root`, `--explain`, and lossless `--fix`.
+  Validate(validate::ValidateArgs),
   /// Renders a CodeCard IR file to SVG, high-DPI PNG, pure-vector PDF, 16:9 PPTX, or offline interactive HTML player.
   Render {
     /// Input `.codecard.yaml` / `.codecard.json` file (or `-` for stdin).
@@ -1026,71 +1009,10 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
       let policy = ThemePolicy::resolve(theme_override)?;
       run_trace(action, font_override, policy.default_for_generator())
     }
-    Command::Validate {
-      input,
-      srt,
-      tts_json,
-      strict,
-      fix,
-      json: as_json,
-    } => {
+    Command::Validate(args) => {
       let policy = ThemePolicy::resolve(theme_override)?;
-      let raw = read_input(&input)?;
       let mut engine = build_text_engine(font_override, font_dirs, font_files, no_system_fonts)?;
-      let mut doc = match Document::parse_with_diagnostics(&raw) {
-        Ok(mut d) => {
-          policy.apply(&mut d, &raw);
-          d
-        }
-        Err(report) => {
-          let rendered = if as_json {
-            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
-          } else {
-            format_report_human(&report)
-          };
-          return Err(rendered);
-        }
-      };
-
-      let mut report = if fix {
-        let fixed = fix_document(&mut doc, &mut engine);
-        if !fixed.actions.is_empty() && input != Path::new("-") {
-          let serialized = match detect_ir_format(&raw) {
-            IrFormat::Json => doc.to_json_pretty().map_err(|e| e.to_string())?,
-            IrFormat::Yaml => doc.to_yaml().map_err(|e| e.to_string())?,
-          };
-          fs::write(&input, serialized)
-            .map_err(|e| format!("failed to write fixed IR '{}': {e}", input.display()))?;
-        }
-        fixed.report
-      } else {
-        validate_document(&doc, &mut engine)
-      };
-
-      if srt.is_some() || tts_json.is_some() {
-        let mut extra = report.diagnostics;
-        match load_and_bind_external_timeline(&doc, srt.as_deref(), tts_json.as_deref()) {
-          Ok(schedule) => extra.extend(schedule.diagnostics),
-          Err(err_diag) => extra.push(err_diag),
-        }
-        report = ValidationReport::from_diagnostics(extra);
-      }
-
-      let passed = if strict {
-        report.is_strict_ok()
-      } else {
-        report.ok
-      };
-      let rendered = if as_json {
-        serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
-      } else {
-        format_report_human(&report)
-      };
-      if passed {
-        Ok(Some(rendered))
-      } else {
-        Err(rendered)
-      }
+      validate::run_validate(args, policy, &mut engine)
     }
     Command::Render {
       input,
@@ -1922,11 +1844,10 @@ mod tests {
     for &kind in StarterKind::ALL {
       let yaml = starter_content(kind, "starter-check", None, None, None, IrFormat::Yaml)
         .expect("generate starter");
-      let doc = Document::parse(&yaml).expect("parse starter");
-      let report = validate_document(&doc, &mut engine);
+      let report = codecard_core::lint::validate_source_with_options(&yaml, &mut engine, true);
       assert!(
         report.is_strict_ok(),
-        "{kind:?} starter failed strict lint: {} -> {:?}",
+        "{kind:?} starter failed strict + verify-render lint: {} -> {:?}",
         report.summary,
         report.diagnostics
       );
@@ -1944,11 +1865,10 @@ mod tests {
         continue;
       }
       let raw = fs::read_to_string(&path).expect("read fixture");
-      let doc = Document::parse(&raw).unwrap_or_else(|e| panic!("parse {name}: {e}"));
-      let report = validate_document(&doc, &mut engine);
+      let report = codecard_core::lint::validate_source_with_options(&raw, &mut engine, true);
       assert!(
         report.is_strict_ok(),
-        "fixture {name} failed strict lint: {} -> {:?}",
+        "fixture {name} failed strict + verify-render lint: {} -> {:?}",
         report.summary,
         report.diagnostics
       );

@@ -31,7 +31,7 @@ if ! command -v "$CODECARD_BIN" >/dev/null 2>&1; then
   exit 0
 fi
 
-if ! OUTPUT="$("$CODECARD_BIN" validate "$TARGET_PATH" --strict --json 2>&1)"; then
+if ! OUTPUT="$("$CODECARD_BIN" validate "$TARGET_PATH" --strict --verify-render --json 2>&1)"; then
   printf 'CodeCard strict validation failed for %s:\n%s\n' "$TARGET_PATH" "$OUTPUT" >&2
   exit 2
 fi

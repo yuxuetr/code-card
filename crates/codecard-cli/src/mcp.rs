@@ -251,15 +251,18 @@ fn tool_definitions() -> Value {
     }),
     json!({
       "name": "codecard_validate",
-      "description": "Validates a CodeCard IR document (inline `source` or local `path`) against all 13 deterministic lint gates, optional `.srt` or TTS JSON timeline alignment, and safe lossless `--fix`.",
+      "description": "Validates a CodeCard IR document (inline `source` or local `path`) against all 24 strict deterministic gates (including pre-parse DUPLICATE_KEY/hygiene, AMBIGUOUS_ANCHOR, PLACEHOLDER_CONTENT, DEAD_FIELD, REDUNDANT_STEP, optional `--verify-render` pure-SVG invariant audit, optional `--source-root` ground-truth SOURCE_MISMATCH check, optional `.srt`/TTS timeline binding, `--explain`, and lossless `--fix`).",
       "inputSchema": {
         "type": "object",
         "properties": {
           "source": { "type": "string", "description": "Inline YAML or JSON IR text." },
           "path": { "type": "string", "description": "Local file path to read IR from (preferred for large files)." },
+          "verify_render": { "type": "boolean", "description": "Render all steps and transition midpoints to SVG and verify zero NaN/Infinity, zero <foreignObject>, unique DOM ids, and valid viewBox." },
+          "source_root": { "type": "string", "description": "Repository root directory to verify card code & line_start against real source files (SOURCE_MISMATCH)." },
+          "explain": { "type": "string", "description": "Explain a diagnostic code (e.g. `AMBIGUOUS_ANCHOR`) or `all` without validating a file." },
           "srt_path": { "type": "string", "description": "Optional `.srt` subtitle path to bind and validate against `sequence` steps." },
           "tts_json_path": { "type": "string", "description": "Optional TTS/ASR word or segment timestamp JSON path." },
-          "fix": { "type": "boolean", "description": "Apply safe lossless fixes (orphan overrides, overflow wrapping, annotation collisions)." },
+          "fix": { "type": "boolean", "description": "Apply safe lossless fixes (stray Markdown fences, YAML tabs, unquoted version, dead cover fields, orphan overrides, overflow wrapping, annotation collisions)." },
           "strict": { "type": "boolean", "description": "Treat warnings as failure." },
           "write": { "type": "boolean", "description": "Write fixed IR back to `path` when `fix: true`." }
         }
@@ -718,6 +721,17 @@ fn tool_from_file(args: &Value) -> Value {
 }
 
 fn tool_validate(engine: &mut TextEngine, args: &Value) -> Value {
+  if let Some(explain_code) = args.get("explain").and_then(Value::as_str) {
+    if explain_code.trim().eq_ignore_ascii_case("all") {
+      let all = codecard_core::diagnostics::all_diagnostic_codes();
+      return tool_ok(json!({ "ok": true, "count": all.len(), "codes": all }));
+    }
+    return match codecard_core::diagnostics::explain_diagnostic_code(explain_code) {
+      Some(info) => tool_ok(json!({ "ok": true, "diagnostic": info })),
+      None => tool_err(format!("unknown diagnostic code '{explain_code}'")),
+    };
+  }
+
   let (source, path) = match load_source(args) {
     Ok(v) => v,
     Err(e) => return tool_err(e),
@@ -725,6 +739,14 @@ fn tool_validate(engine: &mut TextEngine, args: &Value) -> Value {
   let do_fix = args.get("fix").and_then(Value::as_bool).unwrap_or(false);
   let strict = args.get("strict").and_then(Value::as_bool).unwrap_or(false);
   let write = args.get("write").and_then(Value::as_bool).unwrap_or(false);
+  let verify_render = args
+    .get("verify_render")
+    .and_then(Value::as_bool)
+    .unwrap_or(false);
+  let source_root = args
+    .get("source_root")
+    .and_then(Value::as_str)
+    .map(PathBuf::from);
   let srt_path = args
     .get("srt_path")
     .and_then(Value::as_str)
@@ -734,27 +756,60 @@ fn tool_validate(engine: &mut TextEngine, args: &Value) -> Value {
     .and_then(Value::as_str)
     .map(PathBuf::from);
 
-  let mut doc = match Document::parse_with_diagnostics(&source) {
+  let (working_source, hygiene_actions) = if do_fix {
+    codecard_core::lint::fix_source_hygiene(&source)
+  } else {
+    (source.clone(), Vec::new())
+  };
+
+  let prescan_warnings: Vec<_> = codecard_core::ir::prescan_ir_source(&working_source)
+    .into_iter()
+    .filter(|d| d.severity == codecard_core::diagnostics::DiagnosticSeverity::Warning)
+    .collect();
+
+  let mut doc = match Document::parse_with_diagnostics(&working_source) {
     Ok(d) => d,
     Err(report) => return tool_ok(serde_json::to_value(&report).unwrap_or_else(|_| json!({}))),
   };
 
-  let merge_external = |base: ValidationReport, doc: &Document| -> ValidationReport {
-    if srt_path.is_none() && tts_json_path.is_none() {
-      return base;
-    }
-    let mut diags = base.diagnostics;
-    match load_and_bind_external_timeline(doc, srt_path.as_deref(), tts_json_path.as_deref()) {
-      Ok(sched) => diags.extend(sched.diagnostics),
-      Err(err_diag) => diags.push(err_diag),
-    }
-    ValidationReport::from_diagnostics(diags)
-  };
+  let merge_external =
+    |base: ValidationReport, doc: &Document, include_prescan: bool| -> ValidationReport {
+      let mut diags = Vec::new();
+      if include_prescan {
+        diags.extend(prescan_warnings.clone());
+      }
+      diags.extend(base.diagnostics);
+      if srt_path.is_some() || tts_json_path.is_some() {
+        match load_and_bind_external_timeline(doc, srt_path.as_deref(), tts_json_path.as_deref()) {
+          Ok(sched) => diags.extend(sched.diagnostics),
+          Err(err_diag) => diags.push(err_diag),
+        }
+      }
+      if let Some(ref root) = source_root {
+        diags.extend(crate::validate::verify_document_against_source_root(
+          doc, root,
+        ));
+      }
+      ValidationReport::from_diagnostics(diags)
+    };
 
   if do_fix {
-    let fixed = fix_document(&mut doc, engine);
-    let report = merge_external(fixed.report, &doc);
-    let serialized = match detect_ir_format(&source) {
+    let mut fixed = fix_document(&mut doc, engine);
+    let mut all_actions = hygiene_actions;
+    all_actions.extend(fixed.actions);
+    if verify_render
+      && !fixed
+        .report
+        .diagnostics
+        .iter()
+        .any(|d| d.severity == codecard_core::diagnostics::DiagnosticSeverity::Error)
+    {
+      let mut diags = fixed.report.diagnostics;
+      diags.extend(codecard_core::lint::verify_document_render(&doc, engine));
+      fixed.report = ValidationReport::from_diagnostics(diags);
+    }
+    let report = merge_external(fixed.report, &doc, false);
+    let serialized = match detect_ir_format(&working_source) {
       IrFormat::Json => doc.to_json_pretty(),
       IrFormat::Yaml => doc.to_yaml(),
     };
@@ -775,24 +830,31 @@ fn tool_validate(engine: &mut TextEngine, args: &Value) -> Value {
     };
     return tool_ok(json!({
       "ok": ok,
-      "actions": fixed.actions,
+      "actions": all_actions,
       "report": report,
       "fixed_source": fixed_source
     }));
   }
 
-  let report = merge_external(validate_document(&doc, engine), &doc);
+  let base = codecard_core::lint::validate_document_with_options(&doc, engine, verify_render);
+  let report = merge_external(base, &doc, true);
   let ok = if strict {
     report.is_strict_ok()
   } else {
     report.ok
   };
+  let repair_hints: Vec<String> = report
+    .diagnostics
+    .iter()
+    .filter_map(|d| d.suggestion.clone())
+    .collect();
   tool_ok(json!({
     "ok": ok,
     "error_count": report.error_count,
     "warning_count": report.warning_count,
     "summary": report.summary,
-    "diagnostics": report.diagnostics
+    "diagnostics": report.diagnostics,
+    "repair_hints": repair_hints
   }))
 }
 
@@ -2219,6 +2281,83 @@ card:
     )
     .expect("stale json");
     assert_eq!(stale_json["ok"], false);
+
+    let _ = fs::remove_dir_all(&tmp);
+  }
+
+  #[test]
+  fn mcp_validate_supports_verify_render_source_root_explain_and_hygiene_fix() {
+    let tmp = std::env::temp_dir().join(format!("codecard-mcp-val-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(tmp.join("src")).expect("mkdir");
+    fs::write(
+      tmp.join("src/demo.rs"),
+      "pub fn answer() -> u32 {\n  42\n}\n",
+    )
+    .expect("write rs");
+
+    let fenced_yaml = "```yaml\nversion: 0.1\nmeta:\n  slug: \"mcp-healed\"\n  title: \"MCP Healed\"\ncard:\n  kind: \"single\"\n  filename: \"src/demo.rs\"\n  language: \"rust\"\n  code: |\n    pub fn answer() -> u32 {\n      42\n    }\n```\n";
+    let reqs = [
+      json!({
+        "jsonrpc": "2.0",
+        "id": 31,
+        "method": "tools/call",
+        "params": {
+          "name": "codecard_validate",
+          "arguments": { "explain": "SOURCE_MISMATCH" }
+        }
+      }),
+      json!({
+        "jsonrpc": "2.0",
+        "id": 32,
+        "method": "tools/call",
+        "params": {
+          "name": "codecard_validate",
+          "arguments": {
+            "source": fenced_yaml,
+            "fix": true,
+            "strict": true,
+            "verify_render": true,
+            "source_root": tmp.to_str().expect("utf8")
+          }
+        }
+      }),
+    ];
+    let payload: String = reqs.iter().map(|r| format!("{r}\n")).collect();
+    let mut out = Vec::new();
+    serve_stdio(
+      Cursor::new(payload.into_bytes()),
+      &mut out,
+      TextEngine::with_default_fonts(),
+    )
+    .expect("serve mcp validate");
+    let resps: Vec<Value> = String::from_utf8(out)
+      .expect("utf8")
+      .lines()
+      .map(|l| serde_json::from_str(l).expect("jsonrpc"))
+      .collect();
+    assert_eq!(resps.len(), 2);
+
+    let exp_json: Value = serde_json::from_str(
+      resps[0]["result"]["content"][0]["text"]
+        .as_str()
+        .expect("t"),
+    )
+    .expect("exp json");
+    assert_eq!(exp_json["ok"], true);
+    assert_eq!(exp_json["diagnostic"]["code"], "SOURCE_MISMATCH");
+
+    let fix_json: Value = serde_json::from_str(
+      resps[1]["result"]["content"][0]["text"]
+        .as_str()
+        .expect("t"),
+    )
+    .expect("fix json");
+    assert_eq!(fix_json["ok"], true, "MCP fix failed: {fix_json}");
+    assert!(
+      fix_json["actions"].as_array().is_some_and(|a| a.len() >= 2),
+      "expected fence + version fix actions: {fix_json}"
+    );
 
     let _ = fs::remove_dir_all(&tmp);
   }

@@ -245,26 +245,37 @@ When asked to deliver a complete technical presentation, architecture review pac
 3. **Living Engineering Docs & CI Gate (`.md` / `.mdx` / Slidev / Marp)**:
    - Embed fenced ` ```specdraw ` and ` ```codecard ` blocks in Markdown; fence attributes support `format=svg|png|svg-anim|apng|html-player` (responsive `<iframe>`) and `dual-theme` (`light=github-light dark=tokyo-night` emitting `<picture>` with `prefers-color-scheme: dark`). Run `specdraw md docs/ --write` + `codecard md docs/ --write [--dual-theme]`, and enforce zero staleness in CI with `--check --strict`.
 
-## 6. Quick Diagnostic Repair Reference (All 15 Gates)
+## 6. Quick Diagnostic Repair Reference (All 24 Gates)
+
+Run `codecard validate <path-or-dir> [--recursive] --strict --verify-render [--source-root .] --json` to enforce every AI-safety gate, or `codecard validate --explain <CODE>` (or `all`) for full repair instructions.
 
 | Code | Auto-fix | Immediate Fix |
 | :--- | :---: | :--- |
-| `IR_SCHEMA_ERROR` | No | Follow `line`/`column` and `Did you mean` hint; verify keys in `references/ir-quickref.md` |
+| `IR_SCHEMA_ERROR` | No | Follow `line`/`column` and `Did you mean` hint; verify safe `meta.slug` and `references/ir-quickref.md` |
+| `DUPLICATE_KEY` | No | Merge or remove duplicate YAML/JSON mapping key at reported first & repeated line numbers |
+| `IR_SYNTAX_HYGIENE` | Yes | Run `--fix` to strip stray Markdown fences (```` ```yaml ````), fix leading YAML Tabs, and quote `version: "0.1"` |
 | `UNSUPPORTED_LANGUAGE` | No | Apply suggested grammar name or use `ansi` / `text` |
 | `ANCHOR_NOT_FOUND` | No | Copy exact substring from `Closest line (LN): ...` hint |
+| `AMBIGUOUS_ANCHOR` | No | Lengthen `match`/`range` substring to be unique, or explicitly set `occurrence: 1` (lists all matched lines) |
 | `EMPTY_CODE` | No | Provide non-empty `code`, `cover` (sequence step), `before`+`after`, or `patch` |
+| `PLACEHOLDER_CONTENT` | No | Replace LLM truncation/placeholders (`// ...`, `# ...`, `FIXME`, `<YOUR_...>`) with real code, or set `meta.allow_placeholders: true` |
+| `DEAD_FIELD` | Yes | Run `--fix` to strip ignored code-pane fields (`code`/`focus`/`visual`/...) from `cover` steps |
+| `REDUNDANT_STEP` | No | Mutate code/focus/cursor/values/visual/title/camera between consecutive `sequence` steps or merge them |
 | `LINE_OVERFLOW` | Yes | Run `--fix` (switches `canvas.wrap: "auto"`) or widen `canvas.width` |
 | `FONT_BELOW_MIN` | No | Add `focus.context_lines: 2`, `fold`, shorten snippet, or split into `sequence` |
 | `EXCESSIVE_DENSITY` | No | Fold boilerplate via `focus.context_lines` or split into a multi-step `sequence` |
 | `MISSING_GLYPH` | No | Replace color emoji / `U+FE0F` with `✓`, `✗`, `⚠`, `→`, or pass `--font-dir` |
+| `FONT_NOT_FOUND` | No | Pass `--font-file`/`--font-dir`, install font locally, or run `codecard fonts` |
 | `ANNOTATION_COLLISION` | Yes | Run `--fix` (moves colliding callouts to non-overlapping `below` rows) |
 | `CONTRAST_BELOW_AA` | No | Raise `focus.dim_opacity` (`>= 0.38` dark, `>= 0.58` light/PDF) or use built-in preset |
 | `ORPHAN_OVERRIDE` | Yes | Run `--fix` or `codecard fmt --prune-overrides --write` |
 | `FORBIDDEN_TERM` | No | Remove matched term listed in `meta.forbidden` (checked across title, code, labels, values, cover) |
-| `INVALID_TIMELINE` | No | Ensure `>= 2` steps, monotonic `at` (`MM:SS.mmm`), and `transition_ms < duration_ms` |
+| `INVALID_TIMELINE` | No | Ensure `>= 2` steps, unique `id`, monotonic `at` (`MM:SS.mmm`), and `transition_ms < duration_ms` |
 | `VISUAL_OUT_OF_BOUNDS` | No | Fix out-of-range array/list/tree index or null/orphan slot, uneven matrix rows, duplicate/unknown graph node IDs, or out-of-range `coords` `[0,1]` |
 | `VISUAL_DENSITY_EXCEEDED` | No | Trim teaching input size (`array <= 16`, `matrix <= 8x10`, `list <= 10`, `tree <= 15` slots, `graph <= 10` nodes / `<= 20` edges) or delegate large graphs to `SpecDraw` |
+| `RENDER_INVARIANT_VIOLATION` | No | Fix layout/storyboard error so SVG has 0 `<foreignObject>`, 0 `NaN`/`Infinity`, 0 duplicate DOM `id`, and valid `viewBox` |
+| `SOURCE_MISMATCH` | No | Re-extract verbatim code via `codecard from-file` or fix drifted `line_start` under `--source-root` |
 
 ## 7. Optional `PostToolUse` Auto-Validation Hook
 
-Wire [hooks/post-tool-use-validate.sh](hooks/post-tool-use-validate.sh) into your agent's `PostToolUse` hook for `Write`/`Edit` tools so every edit to `*.codecard.yaml` / `*.codecard.json` is automatically strict-checked immediately after save.
+Wire [hooks/post-tool-use-validate.sh](hooks/post-tool-use-validate.sh) into your agent's `PostToolUse` hook for `Write`/`Edit` tools so every edit to `*.codecard.yaml` / `*.codecard.json` is automatically verified with `--strict --verify-render --json` immediately after save.

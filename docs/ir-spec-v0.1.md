@@ -308,6 +308,15 @@ overrides:
 | `INVALID_TIMELINE` | Error | `sequence` 步骤 `at` 时间戳格式非法、时间倒挂、`transition_ms >= step_duration` 或步骤数 `< 2` | 否 | 返回冲突步骤 ID 与建议时间戳 |
 | `VISUAL_OUT_OF_BOUNDS` | Error | `visual` 数组/链表/树指针、区间、高亮、`active_edges` 下标越界或指向 `null` 孤立节点；矩阵行列越界或不等长；图重复/空节点 ID、边/指针引用未知节点或 `coords` 超出 `[0,1]` | 否 | 返回具体 widget 路径与有效索引/节点范围 |
 | `VISUAL_DENSITY_EXCEEDED` | Warning | `visual` 数据规模过大（数组 > 16、矩阵 > 8×10、链表 > 10、树 > 15 槽位/深度 > 4、图 > 10 节点或 > 20 边）或单元格字号低于可读下限 | 否 | 建议裁剪教学输入样例规模、切换 `placement: "bottom"` 或复杂大图交给 `SpecDraw` |
+| `FONT_NOT_FOUND` | Warning | 自定义 `theme.font_family` 未在内置、显式加载或本机系统字体中找到 | 否 | 提示传入 `--font-file`/`--font-dir` 或运行 `codecard fonts` |
+| `DUPLICATE_KEY` | Error | YAML 块/流映射或 JSON 对象中存在重复键（带首现与重复行号） | 否 | 删除或合并重复键，防止 `serde` 静默覆写 |
+| `IR_SYNTAX_HYGIENE` | Error/Warning | 误粘 Markdown 围栏 ```` ```yaml ````、YAML 结构前导 Tab 缩进或未加引号浮点 `version: 0.1` | 是 | 运行 `codecard validate --fix` 自动剥离围栏、规范缩进（保留代码块内 Tab）并加引号 |
+| `AMBIGUOUS_ANCHOR` | Warning | 语义锚点 `match`/`range` 省略 `occurrence` 但命中多处 | 否 | 列出全部命中行号，建议延长唯一子串或显式设置 `occurrence`/`start_occurrence`/`end_occurrence` |
+| `PLACEHOLDER_CONTENT` | Warning | 代码或标题含未替换 AI 截断/占位符（`// ...`、`# ...`、`/* ... */`、`TODO_PLACEHOLDER`、`FIXME`、`<YOUR_...>`） | 否 | 替换为真实代码（建议用 `codecard from-file`），或显式设置 `meta.allow_placeholders: true` |
+| `DEAD_FIELD` | Warning | `cover` 步附带了被忽略的代码区字段（`code`/`focus`/`cursor`/`visual` 等） | 是 | 移除死字段或运行 `codecard validate --fix` 自动清理 |
+| `REDUNDANT_STEP` | Warning | `sequence` 相邻两步解析后的代码、焦点、光标、标注、气泡与视觉面板完全一致 | 否 | 更新差异状态或合并冗余步 |
+| `RENDER_INVARIANT_VIOLATION` | Error | 布局失败或 `--verify-render` 检出 `<foreignObject>`、`NaN`/`Infinity`、重复 DOM `id` 或非法 `viewBox` | 否 | 先解决上游配置错误并重跑 `codecard validate --verify-render` |
+| `SOURCE_MISMATCH` | Error | 启用 `--source-root <dir>` 时，声明的 `filename` 不存在或代码/`line_start` 与真实仓库源文件不一致 | 否 | 给出精确行漂移或首处差异，并提示 `codecard from-file` 重抽命令 |
 
 ---
 
