@@ -93,7 +93,7 @@ pub(crate) fn run_trace(
         "CodeCard trace.jsonl Specification (Zero-Hallucination Algorithm Execution Trace)\n\
          ===============================================================================\n\
          Format: Newline-delimited JSON — 1 optional `kind: \"meta\"` header + 1..N step objects.\n\
-         Widgets: `array`, `matrix`, `stack`, `queue`, `map`, `list` (JSON numbers/bools auto-stringified).\n\
+         Widgets: `array`, `matrix`, `stack`, `queue`, `map`, `list`, `tree`, `graph` (JSON numbers/bools auto-stringified).\n\
          Compiler: Auto-diffs consecutive `vars` (`old -> new` pills) & visual cells (`changed: true`),\n\
                    synthesizes verified semantic `match` anchors + `cursor` from 1-based `line`.\n\n\
          --- Python (10-line emitter) ---\n{py}\n\n\

@@ -22,7 +22,7 @@ jobs:
     name: Pre-Release Quality & Pure-Rust Gates
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6
       - name: Install Linux desktop WebView dependencies
         run: |
           sudo apt-get update
@@ -33,7 +33,7 @@ jobs:
         with:
           components: rustfmt, clippy
           targets: wasm32-unknown-unknown
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - uses: Swatinem/rust-cache@v2
@@ -77,7 +77,7 @@ jobs:
             archive: zip
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -150,7 +150,7 @@ jobs:
         if: always() && runner.os == 'macOS'
         shell: bash
         run: ./scripts/macos-notarize.sh cleanup
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: cli-${{ matrix.target }}
           path: dist/codecard-*
@@ -173,7 +173,7 @@ jobs:
             kind: zip
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6
       - name: Install Linux desktop WebView dependencies
         if: runner.os == 'Linux'
         run: |
@@ -255,7 +255,7 @@ jobs:
         if: always() && runner.os == 'macOS'
         shell: bash
         run: ./scripts/macos-notarize.sh cleanup
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: studio-${{ matrix.target }}
           path: |
@@ -264,15 +264,15 @@ jobs:
             dist/codecard-studio-*.zip
 
   build-wasm:
-    name: Build <4 MiB WASM Playground Bundle
+    name: Build <3 MiB WASM Playground Bundle
     needs: gate
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - uses: Swatinem/rust-cache@v2
@@ -288,7 +288,7 @@ jobs:
           TAG="${{ steps.tag.outputs.value }}"
           mkdir -p dist
           tar -czf "dist/codecard-wasm-playground-${TAG}.tar.gz" -C examples wasm-playground
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: wasm-playground
           path: dist/codecard-wasm-playground-*.tar.gz
@@ -299,8 +299,8 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
         with:
           path: release-assets
           merge-multiple: true
