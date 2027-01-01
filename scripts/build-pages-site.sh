@@ -33,7 +33,8 @@ fi
 rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR/pkg" "$OUT_DIR/showcase"
 
-cp "$ROOT_DIR/examples/wasm-playground/index.html" "$OUT_DIR/index.html"
+sed 's/<html lang="en">/<html lang="en" data-has-showcase="true">/' \
+  "$ROOT_DIR/examples/wasm-playground/index.html" > "$OUT_DIR/index.html"
 cp "$ROOT_DIR/examples/wasm-playground/styles.css" "$OUT_DIR/styles.css"
 cp "$ROOT_DIR/examples/wasm-playground/app.js" "$OUT_DIR/app.js"
 cp "$ROOT_DIR/examples/wasm-playground/codecard-wasm.js" "$OUT_DIR/codecard-wasm.js"

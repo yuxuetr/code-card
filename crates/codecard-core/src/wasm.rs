@@ -16,12 +16,16 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::animate::{CompiledStoryboard, build_storyboard, export_animated_svg};
-use crate::export::html_player::{HtmlPlayerOptions, export_storyboard_html_player};
+use crate::export::html_player::{HtmlPlayerOptions, export_document_html_player};
 use crate::ir::{CanvasPreset, Card, Document, ThemePreset};
-use crate::lint::validate_document;
+use crate::lint::{
+  fix_document, fix_source_hygiene, validate_document, validate_source,
+  validate_source_with_options,
+};
 use crate::render::{SvgTarget, render_layout_svg};
 use crate::text::{FontBundle, TextEngine, TextRenderMode};
 use crate::trace::{TraceCompileOptions, compile_trace_jsonl};
+use crate::{IrFormat, detect_ir_format};
 
 static WASM_ENGINE: OnceLock<Mutex<TextEngine>> = OnceLock::new();
 
@@ -85,11 +89,50 @@ pub fn clear_registered_fonts() {
   });
 }
 
-/// Parses and validates IR source, returning a JSON [`crate::diagnostics::ValidationReport`].
+/// Parses and validates IR source against all strict deterministic gates (including
+/// pre-parse duplicate-key/hygiene checks and pure-SVG render invariant auditing).
 #[must_use]
 pub fn validate_ir_json(source: &str) -> String {
-  let report = with_engine(|engine| crate::lint::validate_source(source, engine));
+  let report = with_engine(|engine| validate_source_with_options(source, engine, true));
   serde_json::to_string(&report).unwrap_or_else(|_| r#"{"ok":false,"diagnostics":[]}"#.to_owned())
+}
+
+/// Applies safe, lossless raw-source hygiene fixes (stray Markdown fences, YAML structural tabs,
+/// unquoted `version: 0.1`) followed by document-level safe fixes (`DEAD_FIELD`, `ORPHAN_OVERRIDE`,
+/// overflow wrapping, annotation collisions) and returns the updated IR + validation report.
+#[must_use]
+pub fn fix_ir_json(source: &str) -> String {
+  let (working, mut actions) = fix_source_hygiene(source);
+  let fmt = detect_ir_format(&working);
+  let mut doc = match Document::parse_with_diagnostics(&working) {
+    Ok(d) => d,
+    Err(report) => {
+      return json!({
+        "ok": false,
+        "changed": working != source,
+        "actions": actions,
+        "fixed_source": working,
+        "report": report,
+      })
+      .to_string();
+    }
+  };
+  let fixed = with_engine(|engine| fix_document(&mut doc, engine));
+  actions.extend(fixed.actions);
+  let fixed_source = match fmt {
+    IrFormat::Json => doc.to_json_pretty().unwrap_or_else(|_| working.clone()),
+    IrFormat::Yaml => doc.to_yaml().unwrap_or_else(|_| working.clone()),
+  };
+  let final_report =
+    with_engine(|engine| validate_source_with_options(&fixed_source, engine, true));
+  json!({
+    "ok": final_report.is_strict_ok(),
+    "changed": fixed_source != source,
+    "actions": actions,
+    "fixed_source": fixed_source,
+    "report": final_report,
+  })
+  .to_string()
 }
 
 #[derive(Serialize)]
@@ -142,7 +185,7 @@ pub fn render_svg_json(source: &str, step_index: usize) -> String {
   };
 
   with_engine(|engine| {
-    let report = validate_document(&doc, engine);
+    let report = validate_source(source, engine);
     if matches!(doc.card, Card::Sequence(_)) {
       match build_storyboard(&doc, engine, TextRenderMode::BrowserClean) {
         Ok(sb) => {
@@ -311,30 +354,27 @@ pub fn export_html_player_json(source: &str, embed: bool) -> String {
       return json!({ "ok": false, "error": msg }).to_string();
     }
   };
-  with_engine(
-    |engine| match build_storyboard(&doc, engine, TextRenderMode::BrowserClean) {
-      Ok(sb) => {
-        let opts = HtmlPlayerOptions {
-          embed,
-          initial_step: 0,
-          autoplay: false,
-        };
-        match export_storyboard_html_player(&doc, &sb, &opts) {
-          Ok(html) => json!({
-            "ok": true,
-            "html": html,
-            "width": sb.canvas_width,
-            "height": sb.canvas_height,
-            "step_count": sb.steps.len(),
-            "slug": doc.meta.slug,
-          })
-          .to_string(),
-          Err(err) => json!({ "ok": false, "error": err.to_string() }).to_string(),
-        }
-      }
+  with_engine(|engine| {
+    let opts = HtmlPlayerOptions {
+      embed,
+      initial_step: 0,
+      autoplay: false,
+    };
+    let step_count = match &doc.card {
+      Card::Sequence(seq) => seq.steps.len().max(1),
+      _ => 1,
+    };
+    match export_document_html_player(&doc, engine, &opts) {
+      Ok(html) => json!({
+        "ok": true,
+        "html": html,
+        "step_count": step_count,
+        "slug": doc.meta.slug,
+      })
+      .to_string(),
       Err(err) => json!({ "ok": false, "error": err.to_string() }).to_string(),
-    },
-  )
+    }
+  })
 }
 
 /// Compiles a `trace.jsonl` stream (with optional JSON compiler options) directly into
@@ -490,6 +530,12 @@ mod abi {
   }
 
   #[unsafe(no_mangle)]
+  pub extern "C" fn codecard_fix_ir(ptr: *const u8, len: usize) -> u64 {
+    let src = read_utf8(ptr, len);
+    pack_string(fix_ir_json(&src))
+  }
+
+  #[unsafe(no_mangle)]
   pub extern "C" fn codecard_render_svg(ptr: *const u8, len: usize, step_index: usize) -> u64 {
     let src = read_utf8(ptr, len);
     pack_string(render_svg_json(&src, step_index))
@@ -565,5 +611,22 @@ mod tests {
     let rval: serde_json::Value = serde_json::from_str(&rendered).expect("valid render json");
     assert_eq!(rval["ok"], true, "render compiled ir failed: {rendered}");
     assert!(rval["svg"].as_str().unwrap_or("").contains("visual-tree"));
+  }
+
+  #[test]
+  fn wasm_validate_and_fix_ir_repair_hygiene_and_dead_fields() {
+    let broken = "```yaml\nversion: 0.1\nmeta:\n  slug: \"fix-demo\"\n  title: \"Fix Demo\"\ncard:\n  kind: \"sequence\"\n  language: \"rust\"\n  steps:\n    - id: \"cover\"\n      cover:\n        title: \"Cover\"\n      code: \"let ignored = 1;\"\n    - id: \"s1\"\n      code: \"let ok = 1;\"\n```\n";
+    let pre_raw = validate_ir_json(broken);
+    let pre: serde_json::Value = serde_json::from_str(&pre_raw).expect("valid json");
+    assert_eq!(pre["ok"], false);
+
+    let fixed_raw = fix_ir_json(broken);
+    let fixed: serde_json::Value = serde_json::from_str(&fixed_raw).expect("valid fix json");
+    assert_eq!(fixed["ok"], true, "fix failed: {fixed_raw}");
+    assert_eq!(fixed["changed"], true);
+    assert!(
+      fixed["actions"].as_array().map_or(0, Vec::len) >= 2,
+      "expected hygiene + dead-field fix actions: {fixed_raw}"
+    );
   }
 }

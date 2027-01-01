@@ -85,7 +85,30 @@
           ></textarea>
         </div>
 
-        <div id="lint-bar" class="pg-lint-bar">Ready</div>
+        <div id="validator-panel" class="pg-validator-panel">
+          <div class="pg-validator-head">
+            <div id="lint-bar" class="pg-lint-bar">Ready</div>
+            <div class="pg-validator-actions">
+              <button
+                id="btn-verify-render"
+                type="button"
+                class="pg-step-btn"
+                title="Run all 24 strict IR gates + full-step pure-SVG render invariant audit"
+              >
+                Strict Verify
+              </button>
+              <button
+                id="btn-fix-ir"
+                type="button"
+                class="pg-step-btn pg-step-primary"
+                title="Apply safe lossless fixes (Markdown fences, YAML tabs, unquoted version, dead cover fields, orphan overrides, wrapping)"
+              >
+                Safe --fix
+              </button>
+            </div>
+          </div>
+          <div id="diag-list" class="pg-diag-list" hidden aria-live="polite"></div>
+        </div>
       </section>
 
       <section class="pg-preview-pane">

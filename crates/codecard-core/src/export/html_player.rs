@@ -6,12 +6,14 @@
 //!
 //! 100% pure Rust with zero extra dependencies and full `wasm32-unknown-unknown` compatibility.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use serde_json::json;
 
 use crate::animate::{Storyboard, build_storyboard};
-use crate::ir::{Card, Document, Tone};
+use crate::ir::{Card, Document, ThemePreset, Tone};
+use crate::layout::PaneRow;
 use crate::render::{RenderError, SvgTarget, render_layout_svg};
 use crate::text::{TextEngine, TextRenderMode};
 use crate::theme::ResolvedTheme;
@@ -27,14 +29,25 @@ pub struct HtmlPlayerOptions {
   pub autoplay: bool,
 }
 
-/// Builds a geometry-locked storyboard and exports a standalone offline interactive HTML player.
+/// Builds a geometry-locked storyboard (plus a companion opposite-polarity theme storyboard
+/// for runtime Light/Dark switching) and exports a standalone offline interactive HTML player.
 pub fn export_document_html_player(
   doc: &Document,
   engine: &mut TextEngine,
   options: &HtmlPlayerOptions,
 ) -> Result<String, RenderError> {
   let storyboard = build_storyboard(doc, engine, TextRenderMode::BrowserClean)?;
-  export_storyboard_html_player(doc, &storyboard, options)
+  let primary_theme =
+    ResolvedTheme::resolve(&doc.theme).map_err(crate::layout::LayoutError::from)?;
+  let mut alt_doc = doc.clone();
+  alt_doc.theme.preset = if primary_theme.is_light {
+    ThemePreset::TokyoNight
+  } else {
+    ThemePreset::GithubLight
+  };
+  let alt_storyboard = build_storyboard(&alt_doc, engine, TextRenderMode::BrowserClean).ok();
+  let alt_pair = alt_storyboard.as_ref().map(|sb| (&alt_doc, sb));
+  export_storyboard_html_player_inner(doc, &storyboard, alt_pair, options)
 }
 
 /// Exports a pre-built [`Storyboard`] as a standalone offline interactive HTML player.
@@ -43,21 +56,70 @@ pub fn export_storyboard_html_player(
   storyboard: &Storyboard,
   options: &HtmlPlayerOptions,
 ) -> Result<String, RenderError> {
+  export_storyboard_html_player_inner(doc, storyboard, None, options)
+}
+
+fn export_storyboard_html_player_inner(
+  doc: &Document,
+  storyboard: &Storyboard,
+  alt_pair: Option<(&Document, &Storyboard)>,
+  options: &HtmlPlayerOptions,
+) -> Result<String, RenderError> {
   let theme = ResolvedTheme::resolve(&doc.theme).map_err(crate::layout::LayoutError::from)?;
+  let alt_theme = match alt_pair {
+    Some((alt_doc, _)) => ResolvedTheme::resolve(&alt_doc.theme).ok(),
+    None => None,
+  };
   let step_count = storyboard.steps.len().max(1);
   let initial_step = options.initial_step.min(step_count.saturating_sub(1));
 
-  // Derive player chrome colors directly from the resolved card theme so dark cards get
-  // dark slate controls and light/print cards get crisp light controls automatically.
+  // Derive both dark and light player chrome palettes so runtime Light/Dark toggling
+  // looks native and WCAG-AA sharp in both modes without CSS inversion hacks.
   let is_dark = !theme.is_light;
-  let page_bg = if is_dark { "#0b0e14" } else { "#f3f5f9" };
-  let surface_bg = theme.chrome_bg.to_hex();
-  let control_bg = theme.card_bg.to_hex();
-  let border_hex = theme.border.to_hex();
-  let fg_hex = theme.title_fg.to_hex();
-  let muted_hex = theme.subtitle_fg.to_hex();
-  let accent_hex = theme.tone(Tone::Accent).stroke.to_hex();
-  let success_hex = theme.tone(Tone::Success).stroke.to_hex();
+  let primary_mode = if is_dark { "dark" } else { "light" };
+  let alt_mode = if is_dark { "light" } else { "dark" };
+  let fallback_light = ResolvedTheme::resolve(&crate::ir::ThemeConfig {
+    preset: ThemePreset::GithubLight,
+    ..doc.theme.clone()
+  })
+  .ok();
+  let fallback_dark = ResolvedTheme::resolve(&crate::ir::ThemeConfig {
+    preset: ThemePreset::TokyoNight,
+    ..doc.theme.clone()
+  })
+  .ok();
+  let dark_theme = if is_dark {
+    &theme
+  } else {
+    alt_theme
+      .as_ref()
+      .or(fallback_dark.as_ref())
+      .unwrap_or(&theme)
+  };
+  let light_theme = if !is_dark {
+    &theme
+  } else {
+    alt_theme
+      .as_ref()
+      .or(fallback_light.as_ref())
+      .unwrap_or(&theme)
+  };
+
+  let dark_surface = dark_theme.chrome_bg.to_hex();
+  let dark_control = dark_theme.card_bg.to_hex();
+  let dark_border = dark_theme.border.to_hex();
+  let dark_fg = dark_theme.title_fg.to_hex();
+  let dark_muted = dark_theme.subtitle_fg.to_hex();
+  let dark_accent = dark_theme.tone(Tone::Accent).stroke.to_hex();
+  let dark_success = dark_theme.tone(Tone::Success).stroke.to_hex();
+
+  let light_surface = light_theme.chrome_bg.to_hex();
+  let light_control = light_theme.card_bg.to_hex();
+  let light_border = light_theme.border.to_hex();
+  let light_fg = light_theme.title_fg.to_hex();
+  let light_muted = light_theme.subtitle_fg.to_hex();
+  let light_accent = light_theme.tone(Tone::Accent).stroke.to_hex();
+  let light_success = light_theme.tone(Tone::Success).stroke.to_hex();
 
   // Extract optional visual invariant note per step for accessibility & footer captions.
   let step_notes: Vec<Option<String>> = match &doc.card {
@@ -70,7 +132,37 @@ pub fn export_storyboard_html_player(
     Card::Split(_) | Card::Diff(_) => vec![None],
   };
 
-  let mut slides_html = String::with_capacity(step_count * 12_000);
+  // Pass 1: Build cross-step click-to-jump map from `(filename, display_line)` -> visited step indices.
+  let mut line_to_steps: BTreeMap<(String, u32), Vec<usize>> = BTreeMap::new();
+  if step_count > 1 {
+    for (s_idx, step) in storyboard.steps.iter().enumerate() {
+      let file_key = step.filename.clone().unwrap_or_default();
+      if let Some(pane) = step.layout.panes.first() {
+        for row in &pane.rows {
+          if let PaneRow::Code(c) = row
+            && !c.is_continuation
+          {
+            let is_visited =
+              pane.cursor_line == Some(c.source_line_idx) || c.focus_group_idx.is_some();
+            if is_visited {
+              let ln = c.display_line_no.unwrap_or((c.source_line_idx + 1) as u32);
+              let entry = line_to_steps.entry((file_key.clone(), ln)).or_default();
+              if !entry.contains(&s_idx) {
+                entry.push(s_idx);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  let mut primary_slides_html = String::with_capacity(step_count * 12_000);
+  let mut alt_slides_html = String::with_capacity(if alt_pair.is_some() {
+    step_count * 12_000
+  } else {
+    0
+  });
   let mut steps_meta = Vec::with_capacity(step_count);
 
   for (idx, step) in storyboard.steps.iter().enumerate() {
@@ -83,17 +175,39 @@ pub fn export_storyboard_html_player(
       TextRenderMode::BrowserClean,
       SvgTarget::Web,
     );
-    let svg = scope_slide_svg_ids(&raw_svg, idx);
+    let (line_jumps_json, gutter_hits_svg) =
+      build_step_line_jump_overlay(step, idx, storyboard, &line_to_steps);
+    let svg = inject_line_hits_svg(&scope_slide_svg_ids(&raw_svg, idx, ""), &gutter_hits_svg);
     let active_cls = if idx == initial_step {
       " is-active"
     } else {
       ""
     };
-    let hidden_attr = if idx == initial_step { "" } else { " hidden" };
+    let aria_hidden = if idx == initial_step { "false" } else { "true" };
     let _ = writeln!(
-      slides_html,
-      "        <div class=\"cc-slide{active_cls}\" data-step=\"{idx}\"{hidden_attr}>\n{svg}\n        </div>"
+      primary_slides_html,
+      "          <div class=\"cc-slide{active_cls}\" data-step=\"{idx}\" aria-hidden=\"{aria_hidden}\">\n{svg}\n          </div>"
     );
+
+    if let Some((_, alt_sb)) = alt_pair
+      && let Some(alt_step) = alt_sb.steps.get(idx)
+    {
+      let alt_raw = render_layout_svg(
+        &alt_step.layout,
+        &alt_sb.step_title(idx),
+        &alt_sb.step_alt(idx),
+        TextRenderMode::BrowserClean,
+        SvgTarget::Web,
+      );
+      let alt_svg = inject_line_hits_svg(
+        &scope_slide_svg_ids(&alt_raw, idx, "-alt"),
+        &gutter_hits_svg,
+      );
+      let _ = writeln!(
+        alt_slides_html,
+        "          <div class=\"cc-slide{active_cls}\" data-step=\"{idx}\" aria-hidden=\"{aria_hidden}\">\n{alt_svg}\n          </div>"
+      );
+    }
 
     let step_label = step
       .title
@@ -110,8 +224,12 @@ pub fn export_storyboard_html_player(
       "code": step.code,
       "filename": step.filename,
       "language": step.language,
+      "lineJumps": line_jumps_json,
     }));
   }
+
+  let aspect_w = storyboard.canvas_width.max(1.0);
+  let aspect_h = storyboard.canvas_height.max(1.0);
 
   let payload_json = serde_json::to_string(&json!({
     "slug": doc.meta.slug,
@@ -119,6 +237,9 @@ pub fn export_storyboard_html_player(
     "subtitle": doc.meta.subtitle,
     "stepCount": step_count,
     "initialStep": initial_step,
+    "initialTheme": primary_mode,
+    "dualTheme": alt_pair.is_some(),
+    "vb": [aspect_w, aspect_h],
     "autoplay": options.autoplay && step_count > 1,
     "embed": options.embed,
     "steps": steps_meta,
@@ -184,6 +305,11 @@ pub fn export_storyboard_html_player(
     .filter(|s| !s.trim().is_empty())
     .map(escape_html)
     .unwrap_or_else(|| format!("Step {}", initial_step + 1));
+  let theme_btn_label = if is_dark {
+    "&#9728; Light"
+  } else {
+    "&#9790; Dark"
+  };
 
   let header_html = if options.embed {
     String::new()
@@ -217,6 +343,7 @@ pub fn export_storyboard_html_player(
           <span class="cc-step-label" id="cc-step-label">{initial_label}</span>
         </div>
         <div class="cc-group">
+          <button type="button" class="cc-btn" id="cc-theme" title="Switch Light / Dark theme (T)" aria-label="Switch Light or Dark theme">{theme_btn_label}</button>
           <button type="button" class="cc-btn" id="cc-copy" title="Copy current step source code (C)">Copy Code</button>
           <button type="button" class="cc-btn" id="cc-fs" title="Toggle fullscreen (F)">Fullscreen</button>
         </div>
@@ -226,24 +353,33 @@ pub fn export_storyboard_html_player(
       step_count
     )
   } else {
-    r#"      <div class="cc-bar-row">
+    format!(
+      r#"      <div class="cc-bar-row">
         <div class="cc-status">
           <span class="cc-step-label" id="cc-step-label">Static CodeCard</span>
         </div>
         <div class="cc-group">
+          <button type="button" class="cc-btn" id="cc-theme" title="Switch Light / Dark theme (T)" aria-label="Switch Light or Dark theme">{theme_btn_label}</button>
           <button type="button" class="cc-btn" id="cc-copy" title="Copy source code (C)">Copy Code</button>
           <button type="button" class="cc-btn" id="cc-fs" title="Toggle fullscreen (F)">Fullscreen</button>
         </div>
       </div>"#
-      .to_string()
+    )
   };
 
-  let aspect_w = storyboard.canvas_width.max(1.0);
-  let aspect_h = storyboard.canvas_height.max(1.0);
+  let stage_layers_html = if alt_pair.is_some() {
+    format!(
+      "        <div class=\"cc-theme-layer\" data-layer=\"{primary_mode}\">\n{primary_slides_html}        </div>\n        <div class=\"cc-theme-layer\" data-layer=\"{alt_mode}\">\n{alt_slides_html}        </div>\n"
+    )
+  } else {
+    format!(
+      "        <div class=\"cc-theme-layer cc-theme-only\" data-layer=\"{primary_mode}\">\n{primary_slides_html}        </div>\n"
+    )
+  };
 
   let html = format!(
     r#"<!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-cc-theme="{primary_mode}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -251,16 +387,27 @@ pub fn export_storyboard_html_player(
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%231a1b26'/%3E%3Cpath d='M5 4l6 4-6 4z' fill='%237aa2f7'/%3E%3C/svg%3E">
   <title>{escaped_title}</title>
   <style>
-    :root {{
-      --cc-page-bg: {page_bg};
-      --cc-surface: {surface_bg};
-      --cc-control: {control_bg};
-      --cc-border: {border_hex};
-      --cc-fg: {fg_hex};
-      --cc-muted: {muted_hex};
-      --cc-accent: {accent_hex};
-      --cc-success: {success_hex};
-      color-scheme: {color_scheme};
+    :root, [data-cc-theme="dark"] {{
+      --cc-page-bg: #0b0e14;
+      --cc-surface: {dark_surface};
+      --cc-control: {dark_control};
+      --cc-border: {dark_border};
+      --cc-fg: {dark_fg};
+      --cc-muted: {dark_muted};
+      --cc-accent: {dark_accent};
+      --cc-success: {dark_success};
+      color-scheme: dark;
+    }}
+    [data-cc-theme="light"] {{
+      --cc-page-bg: #f3f5f9;
+      --cc-surface: {light_surface};
+      --cc-control: {light_control};
+      --cc-border: {light_border};
+      --cc-fg: {light_fg};
+      --cc-muted: {light_muted};
+      --cc-accent: {light_accent};
+      --cc-success: {light_success};
+      color-scheme: light;
     }}
     * {{ box-sizing: border-box; }}
     html, body {{
@@ -270,6 +417,7 @@ pub fn export_storyboard_html_player(
       color: var(--cc-fg);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", "PingFang SC", "Noto Sans CJK SC", sans-serif;
       -webkit-font-smoothing: antialiased;
+      transition: background-color 180ms ease, color 180ms ease;
     }}
     .cc-body {{
       min-height: 100vh;
@@ -349,20 +497,53 @@ pub fn export_storyboard_html_player(
       width: 100%;
       aspect-ratio: {aspect_w:.1} / {aspect_h:.1};
     }}
+    .cc-theme-layer {{
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }}
+    [data-cc-theme="dark"] .cc-theme-layer[data-layer="light"]:not(.cc-theme-only),
+    [data-cc-theme="light"] .cc-theme-layer[data-layer="dark"]:not(.cc-theme-only) {{
+      display: none;
+    }}
     .cc-slide {{
+      position: absolute;
+      inset: 0;
       width: 100%;
       height: 100%;
       display: flex;
       align-items: center;
       justify-content: center;
+      opacity: 0;
+      transform: translateY(5px) scale(0.994);
+      visibility: hidden;
+      pointer-events: none;
+      transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1), transform 220ms cubic-bezier(0.22, 1, 0.36, 1), visibility 220ms;
     }}
-    .cc-slide[hidden] {{
-      display: none;
+    .cc-slide.is-active {{
+      opacity: 1;
+      transform: translateY(0) scale(1);
+      visibility: visible;
+      pointer-events: auto;
+      z-index: 2;
     }}
     .cc-slide > svg {{
       display: block;
       width: 100%;
       height: 100%;
+    }}
+    .cc-line-hit {{
+      fill: transparent;
+      cursor: pointer;
+      transition: fill-opacity 140ms ease;
+    }}
+    .cc-line-hit:hover {{
+      fill: var(--cc-accent);
+      fill-opacity: 0.22;
+    }}
+    @media (prefers-reduced-motion: reduce) {{
+      .cc-slide {{ transition: none; transform: none; }}
     }}
     .cc-controls {{
       display: flex;
@@ -487,119 +668,187 @@ pub fn export_storyboard_html_player(
   <main class="cc-player" id="cc-player">
 {header_html}    <section class="cc-stage-shell" aria-live="polite">
       <div class="cc-stage" id="cc-stage">
-{slides_html}      </div>
+{stage_layers_html}      </div>
     </section>
     <nav class="cc-controls" aria-label="CodeCard playback controls">
 {transport_html}
     </nav>
-    <p class="cc-kbd-hint">Shortcuts: &larr;/&rarr; Step &middot; Space Play/Pause &middot; 1-9 Jump &middot; Home/End &middot; C Copy &middot; F Fullscreen</p>
+    <p class="cc-kbd-hint">Shortcuts: &larr;/&rarr; Step &middot; Space Play/Pause &middot; 1-9 Jump &middot; Click Code Line &middot; T Theme &middot; C Copy &middot; F Fullscreen</p>
   </main>
   <script type="application/json" id="cc-data">{safe_json}</script>
   <script>{PLAYER_JS}</script>
 </body>
 </html>
-"#,
-    color_scheme = if is_dark { "dark" } else { "light" },
+"#
   );
 
   Ok(html)
 }
 
 /// Strictly CSP-safe, zero-dependency, `< 5 KB` vanilla JS interactive controller.
+/// Supports step navigation, smooth CSS transitions, Light/Dark theme switching,
+/// click-code-line step jumping, clipboard copy, fullscreen, and keyboard shortcuts.
 /// Uses zero `eval`, zero `Function`, zero `innerHTML`, and zero external network requests.
 const PLAYER_JS: &str = r#"(function(){
 "use strict";
-var el=function(id){return document.getElementById(id);};
-var de=el("cc-data"),d;
+var D=document,Q=function(s){return D.getElementById(s);},ga=function(e,k){return e.getAttribute(k);},sa=function(e,k,v){e.setAttribute(k,v);},onE=function(e,v,f){if(e)e.addEventListener(v,f);},de=Q("cc-data"),d;
 if(!de)return;
 try{d=JSON.parse(de.textContent||"{}");}catch(_){return;}
 var st=Array.isArray(d.steps)?d.steps:[],n=st.length;
 if(!n)return;
-var sl=[].slice.call(document.querySelectorAll(".cc-slide"));
-var dt=[].slice.call(document.querySelectorAll(".cc-dot"));
-var prev=el("cc-prev"),next=el("cc-next"),play=el("cc-play"),loop=el("cc-loop"),
-    spd=el("cc-speed"),cnt=el("cc-counter"),lbl=el("cc-step-label"),
-    cp=el("cc-copy"),fs=el("cc-fs"),root=el("cc-player");
-var i=Math.max(0,Math.min(n-1,Number(d.initialStep)||0)),on=false,lp=false,rate=1,tm=null;
-function stopT(){if(tm!==null){clearTimeout(tm);tm=null;}}
+var sl=[].slice.call(D.querySelectorAll(".cc-slide")),dt=[].slice.call(D.querySelectorAll(".cc-dot"));
+var pv=Q("cc-prev"),nx=Q("cc-next"),pl=Q("cc-play"),lpB=Q("cc-loop"),sp=Q("cc-speed"),
+    cn=Q("cc-counter"),lb=Q("cc-step-label"),th=Q("cc-theme"),cp=Q("cc-copy"),
+    fs=Q("cc-fs"),rt=Q("cc-player"),sg=Q("cc-stage");
+var i=Math.max(0,Math.min(n-1,Number(d.initialStep)||0)),on=false,lp=false,rtV=1,tm=null;
+var md=ga(D.documentElement,"data-cc-theme")||d.initialTheme||"dark";
+function stop(){if(tm!==null){clearTimeout(tm);tm=null;}}
+function sTh(){sa(D.documentElement,"data-cc-theme",md);if(th)th.textContent=md==="dark"?"\u2600 Light":"\u263E Dark";}
+function flip(){md=md==="dark"?"light":"dark";sTh();}
 function sync(){
-  for(var a=0;a<sl.length;a++){var act=a===i;sl[a].hidden=!act;sl[a].classList.toggle("is-active",act);}
-  for(var b=0;b<dt.length;b++){
-    var da=b===i;dt[b].classList.toggle("is-active",da);
-    if(da)dt[b].setAttribute("aria-current","step");else dt[b].removeAttribute("aria-current");
-  }
+  sl.forEach(function(x){var a=parseInt(ga(x,"data-step")||"0",10)===i;x.classList.toggle("is-active",a);sa(x,"aria-hidden",a?"false":"true");});
+  dt.forEach(function(x,b){var a=b===i;x.classList.toggle("is-active",a);if(a)sa(x,"aria-current","step");else x.removeAttribute("aria-current");});
   var c=st[i]||{};
-  if(cnt)cnt.textContent=(i+1)+" / "+n;
-  if(lbl)lbl.textContent=c.title||("Step "+(i+1));
-  if(prev)prev.disabled=!lp&&i<=0;
-  if(next)next.disabled=!lp&&i>=n-1;
-  if(play){play.textContent=on?"\u23F8 Pause":"\u25B6 Play";play.setAttribute("aria-pressed",on?"true":"false");}
-  if(loop)loop.setAttribute("aria-pressed",lp?"true":"false");
+  if(cn)cn.textContent=(i+1)+" / "+n;
+  if(lb)lb.textContent=c.title||("Step "+(i+1));
+  if(pv)pv.disabled=!lp&&i<=0;
+  if(nx)nx.disabled=!lp&&i>=n-1;
+  if(pl){pl.textContent=on?"\u23F8 Pause":"\u25B6 Play";sa(pl,"aria-pressed",on?"true":"false");}
+  if(lpB)sa(lpB,"aria-pressed",lp?"true":"false");
 }
 function tick(){
-  stopT();if(!on||n<=1)return;
-  var ms=Math.max(250,Math.round((Number(st[i]&&st[i].duration_ms)||2400)/rate));
-  tm=setTimeout(function(){
-    if(i+1<n){i++;sync();tick();}
-    else if(lp){i=0;sync();tick();}
-    else{on=false;sync();}
-  },ms);
+  stop();if(!on||n<=1)return;
+  var ms=Math.max(250,Math.round((Number(st[i]&&st[i].duration_ms)||2400)/rtV));
+  tm=setTimeout(function(){if(i+1<n){i++;sync();tick();}else if(lp){i=0;sync();tick();}else{on=false;sync();}},ms);
 }
-function go(t,halt){
-  if(halt){on=false;stopT();}
-  i=(lp&&n>1)?((t%n)+n)%n:Math.max(0,Math.min(n-1,t));
-  sync();if(on)tick();
+function go(t,h){if(h){on=false;stop();}i=(lp&&n>1)?((t%n)+n)%n:Math.max(0,Math.min(n-1,t));sync();if(on)tick();}
+function tog(){if(n<=1)return;if(on){on=false;stop();}else{if(i>=n-1)i=0;on=true;tick();}sync();}
+function cpFb(t,ok){
+  var ta=D.createElement("textarea");ta.value=t;sa(ta,"readonly","");ta.style.cssText="position:fixed;opacity:0";
+  D.body.appendChild(ta);ta.select();try{D.execCommand("copy");ok();}catch(_){}D.body.removeChild(ta);
 }
-function toggle(){
-  if(n<=1)return;
-  if(on){on=false;stopT();}else{if(i>=n-1)i=0;on=true;tick();}
-  sync();
+function copy(){
+  var t=(st[i]&&typeof st[i].code==="string")?st[i].code:"";if(!t||!cp)return;
+  var ok=function(){cp.textContent="Copied \u2713";cp.classList.add("is-copied");setTimeout(function(){cp.textContent="Copy Code";cp.classList.remove("is-copied");},1400);};
+  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(ok,function(){cpFb(t,ok);});else cpFb(t,ok);
 }
-function cpFallback(txt,ok){
-  var ta=document.createElement("textarea");ta.value=txt;ta.setAttribute("readonly","");
-  ta.style.cssText="position:fixed;opacity:0";document.body.appendChild(ta);ta.select();
-  try{document.execCommand("copy");ok();}catch(_){}
-  document.body.removeChild(ta);
+function full(){if(!rt)return;if(D.fullscreenElement){if(D.exitFullscreen)D.exitFullscreen();}else if(rt.requestFullscreen)rt.requestFullscreen();}
+function jump(e){
+  if(n<=1||!sg)return;
+  if(window.getSelection&&String(window.getSelection()).length>0)return;
+  var h=e.target&&e.target.closest?e.target.closest(".cc-line-hit"):null;
+  if(h){var jt=parseInt(ga(h,"data-jump-step")||"-1",10);if(isFinite(jt)&&jt>=0&&jt<n){go(jt,true);return;}}
+  var js=st[i]&&Array.isArray(st[i].lineJumps)?st[i].lineJumps:[];if(!js.length||!Array.isArray(d.vb))return;
+  var r=sg.getBoundingClientRect();if(!r.width||!r.height)return;
+  var vx=(e.clientX-r.left)*(d.vb[0]/r.width),vy=(e.clientY-r.top)*(d.vb[1]/r.height);
+  for(var q=0;q<js.length;q++){
+    var j=js[q];
+    if(vx>=j[2]&&vx<=j[2]+j[3]&&vy>=j[0]&&vy<=j[0]+j[1]){
+      var ts=j[5]||[];if(!ts.length)return;
+      var pk=ts[0];for(var m=0;m<ts.length;m++){if(ts[m]>i){pk=ts[m];break;}}
+      if(pk!==i)go(pk,true);return;
+    }
+  }
 }
-function copyCode(){
-  var txt=(st[i]&&typeof st[i].code==="string")?st[i].code:"";
-  if(!txt||!cp)return;
-  var ok=function(){
-    cp.textContent="Copied \u2713";cp.classList.add("is-copied");
-    setTimeout(function(){cp.textContent="Copy Code";cp.classList.remove("is-copied");},1400);
-  };
-  if(navigator.clipboard&&navigator.clipboard.writeText)
-    navigator.clipboard.writeText(txt).then(ok,function(){cpFallback(txt,ok);});
-  else cpFallback(txt,ok);
-}
-function full(){
-  if(!root)return;
-  if(document.fullscreenElement){if(document.exitFullscreen)document.exitFullscreen();}
-  else if(root.requestFullscreen)root.requestFullscreen();
-}
-if(prev)prev.addEventListener("click",function(){go(i-1,true);});
-if(next)next.addEventListener("click",function(){go(i+1,true);});
-if(play)play.addEventListener("click",toggle);
-if(loop)loop.addEventListener("click",function(){lp=!lp;sync();});
-if(spd)spd.addEventListener("change",function(){var v=parseFloat(spd.value);if(isFinite(v)&&v>0){rate=v;if(on)tick();}});
-if(cp)cp.addEventListener("click",copyCode);
-if(fs)fs.addEventListener("click",full);
-dt.forEach(function(btn){btn.addEventListener("click",function(){var t=parseInt(btn.getAttribute("data-goto")||"0",10);if(isFinite(t))go(t,true);});});
-document.addEventListener("keydown",function(e){
+onE(pv,"click",function(){go(i-1,true);});
+onE(nx,"click",function(){go(i+1,true);});
+onE(pl,"click",tog);
+onE(lpB,"click",function(){lp=!lp;sync();});
+onE(sp,"change",function(){var v=parseFloat(sp.value);if(isFinite(v)&&v>0){rtV=v;if(on)tick();}});
+onE(th,"click",flip);onE(cp,"click",copy);onE(fs,"click",full);onE(sg,"click",jump);
+dt.forEach(function(b){onE(b,"click",function(){var t=parseInt(ga(b,"data-goto")||"0",10);if(isFinite(t))go(t,true);});});
+D.addEventListener("keydown",function(e){
   var tg=e.target&&e.target.tagName?e.target.tagName.toLowerCase():"";
   if(tg==="input"||tg==="textarea"||tg==="select"||e.metaKey||e.ctrlKey||e.altKey)return;
-  if(e.key==="ArrowLeft"){e.preventDefault();go(i-1,true);}
-  else if(e.key==="ArrowRight"){e.preventDefault();go(i+1,true);}
-  else if(e.key===" "||e.code==="Space"){e.preventDefault();toggle();}
-  else if(e.key==="Home"){e.preventDefault();go(0,true);}
-  else if(e.key==="End"){e.preventDefault();go(n-1,true);}
-  else if(e.key==="c"||e.key==="C"){copyCode();}
-  else if(e.key==="f"||e.key==="F"){full();}
-  else if(e.key>="1"&&e.key<="9"){var k=parseInt(e.key,10)-1;if(k<n){e.preventDefault();go(k,true);}}
+  var k=e.key;
+  if(k==="ArrowLeft"){e.preventDefault();go(i-1,true);}
+  else if(k==="ArrowRight"){e.preventDefault();go(i+1,true);}
+  else if(k===" "||e.code==="Space"){e.preventDefault();tog();}
+  else if(k==="Home"){e.preventDefault();go(0,true);}
+  else if(k==="End"){e.preventDefault();go(n-1,true);}
+  else if(k==="t"||k==="T"){flip();}
+  else if(k==="c"||k==="C"){copy();}
+  else if(k==="f"||k==="F"){full();}
+  else if(k>="1"&&k<="9"){var p=parseInt(k,10)-1;if(p<n){e.preventDefault();go(p,true);}}
 });
-sync();
+sTh();sync();
 if(d.autoplay&&n>1){on=true;sync();tick();}
 })();"#;
+
+fn build_step_line_jump_overlay(
+  step: &crate::animate::StoryboardStep,
+  step_idx: usize,
+  storyboard: &Storyboard,
+  line_to_steps: &BTreeMap<(String, u32), Vec<usize>>,
+) -> (Vec<serde_json::Value>, String) {
+  let mut jumps = Vec::new();
+  let mut hits_svg = String::new();
+  if line_to_steps.is_empty() {
+    return (jumps, hits_svg);
+  }
+  let file_key = step.filename.clone().unwrap_or_default();
+  let Some(pane) = step.layout.panes.first() else {
+    return (jumps, hits_svg);
+  };
+  let gutter_w = (pane.code_x - pane.rect.x).clamp(24.0, 56.0);
+  for row in &pane.rows {
+    if let PaneRow::Code(c) = row
+      && !c.is_continuation
+    {
+      let ln = c.display_line_no.unwrap_or((c.source_line_idx + 1) as u32);
+      if let Some(targets) = line_to_steps.get(&(file_key.clone(), ln))
+        && targets.iter().any(|&t| t != step_idx)
+      {
+        let next_target = targets
+          .iter()
+          .copied()
+          .find(|&t| t > step_idx)
+          .unwrap_or(targets[0]);
+        let target_title = storyboard
+          .steps
+          .get(next_target)
+          .and_then(|s| s.title.as_deref())
+          .filter(|t| !t.trim().is_empty())
+          .map(escape_html)
+          .unwrap_or_else(|| format!("Step {}", next_target + 1));
+        jumps.push(json!([
+          (c.y * 10.0).round() / 10.0,
+          (c.height * 10.0).round() / 10.0,
+          (pane.rect.x * 10.0).round() / 10.0,
+          (pane.rect.w * 10.0).round() / 10.0,
+          ln,
+          targets
+        ]));
+        let _ = writeln!(
+          hits_svg,
+          "    <rect class=\"cc-line-hit\" data-line=\"{ln}\" data-jump-step=\"{next_target}\" x=\"{:.1}\" y=\"{:.1}\" width=\"{gutter_w:.1}\" height=\"{:.1}\" rx=\"3\"><title>Line {ln} &#8594; Step {}: {target_title}</title></rect>",
+          pane.rect.x,
+          c.y,
+          c.height,
+          next_target + 1
+        );
+      }
+    }
+  }
+  (jumps, hits_svg)
+}
+
+fn inject_line_hits_svg(svg: &str, hits_svg: &str) -> String {
+  if hits_svg.is_empty() {
+    return svg.to_owned();
+  }
+  if let Some(pos) = svg.rfind("</svg>") {
+    let mut out = String::with_capacity(svg.len() + hits_svg.len() + 48);
+    out.push_str(&svg[..pos]);
+    out.push_str("  <g class=\"cc-line-hits\">\n");
+    out.push_str(hits_svg);
+    out.push_str("  </g>\n");
+    out.push_str(&svg[pos..]);
+    out
+  } else {
+    svg.to_owned()
+  }
+}
 
 fn tone_class(tone: Tone) -> &'static str {
   match tone {
@@ -611,10 +860,10 @@ fn tone_class(tone: Tone) -> &'static str {
   }
 }
 
-/// Scopes SVG `<defs>` and structural group `id`s per slide so multiple embedded SVGs inside
-/// one HTML document never collide on `url(#canvas-backdrop-grad)`, `url(#card-clip)`, or
-/// `url(#card-shadow)` when inactive slides are `hidden`.
-fn scope_slide_svg_ids(svg: &str, slide_idx: usize) -> String {
+/// Scopes SVG `<defs>` and structural group `id`s per slide and theme layer so multiple
+/// embedded SVGs inside one HTML document never collide on `url(#canvas-backdrop-grad)`,
+/// `url(#card-clip)`, or `url(#card-shadow)`.
+fn scope_slide_svg_ids(svg: &str, slide_idx: usize, layer_suffix: &str) -> String {
   const DEFS_IDS: &[&str] = &["canvas-backdrop-grad", "card-clip", "card-shadow"];
   const GROUP_IDS: &[&str] = &[
     "canvas-backdrop",
@@ -632,14 +881,17 @@ fn scope_slide_svg_ids(svg: &str, slide_idx: usize) -> String {
   for id in DEFS_IDS {
     out = out.replace(
       &format!("id=\"{id}\""),
-      &format!("id=\"{id}-s{slide_idx}\""),
+      &format!("id=\"{id}{layer_suffix}-s{slide_idx}\""),
     );
-    out = out.replace(&format!("url(#{id})"), &format!("url(#{id}-s{slide_idx})"));
+    out = out.replace(
+      &format!("url(#{id})"),
+      &format!("url(#{id}{layer_suffix}-s{slide_idx})"),
+    );
   }
   for id in GROUP_IDS {
     out = out.replace(
       &format!("id=\"{id}\""),
-      &format!("id=\"{id}-s{slide_idx}\""),
+      &format!("id=\"{id}{layer_suffix}-s{slide_idx}\""),
     );
   }
   out
@@ -678,8 +930,15 @@ mod tests {
     assert!(html.contains("data-step=\"3\""));
     assert!(html.contains("id=\"canvas-backdrop-grad-s0\""));
     assert!(html.contains("url(#canvas-backdrop-grad-s3)"));
+    assert!(html.contains("id=\"canvas-backdrop-grad-alt-s0\""));
     assert!(html.contains("id=\"card-clip-s3\""));
     assert!(html.contains("id=\"cc-play\""));
+    assert!(html.contains("id=\"cc-theme\""));
+    assert!(html.contains("data-cc-theme=\"dark\""));
+    assert!(html.contains("data-layer=\"light\""));
+    assert!(html.contains("cc-line-hit"));
+    assert!(html.contains("\"lineJumps\""));
+    assert!(html.contains("prefers-reduced-motion"));
     assert!(html.contains("id=\"cc-scrubber\""));
     assert!(html.contains("Time O(log n)"));
     assert!(

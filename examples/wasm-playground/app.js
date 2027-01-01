@@ -772,6 +772,9 @@ const themeSelect = document.getElementById("theme-select");
 const backdropSelect = document.getElementById("backdrop-select");
 const svgStage = document.getElementById("svg-stage");
 const lintBar = document.getElementById("lint-bar");
+const diagList = document.getElementById("diag-list");
+const verifyRenderBtn = document.getElementById("btn-verify-render");
+const fixIrBtn = document.getElementById("btn-fix-ir");
 const engineMeta = document.getElementById("engine-meta");
 const timelineBar = document.getElementById("timeline-bar");
 const timelineSlider = document.getElementById("timeline-slider");
@@ -974,20 +977,118 @@ async function main() {
     }
   }
 
-  function renderCurrent(stepIdx = 0) {
+  function jumpEditorToLine(lineNo) {
+    if (!irInput || !Number.isFinite(lineNo) || lineNo < 1) return;
+    setEditorMode("ir");
+    const lines = irInput.value.split("\n");
+    const clamped = Math.min(lines.length, Math.max(1, Math.floor(lineNo)));
+    let offset = 0;
+    for (let idx = 0; idx < clamped - 1; idx += 1) {
+      offset += lines[idx].length + 1;
+    }
+    const lineLen = (lines[clamped - 1] || "").length;
+    irInput.focus();
+    irInput.setSelectionRange(offset, offset + lineLen);
+    const approxLineHeight = 18.6;
+    irInput.scrollTop = Math.max(0, (clamped - 3) * approxLineHeight);
+  }
+
+  function renderValidatorPanel(report, dimsText, prefixNote = "") {
+    if (!lintBar) return;
+    const diags = report && Array.isArray(report.diagnostics) ? report.diagnostics : [];
+    const errCount = report ? Number(report.error_count) || 0 : 0;
+    const warnCount = report ? Number(report.warning_count) || 0 : 0;
+    const statusText =
+      errCount === 0 && warnCount === 0
+        ? "✓ Strict Pass (0 errors, 0 warnings)"
+        : `✗ ${errCount} error(s), ${warnCount} warning(s)`;
+    const parts = [prefixNote, statusText, dimsText].filter(Boolean);
+    lintBar.textContent = parts.join(" · ");
+    lintBar.classList.toggle("is-ok", errCount === 0 && warnCount === 0);
+    lintBar.classList.toggle("is-warn", errCount === 0 && warnCount > 0);
+    lintBar.classList.toggle("is-error", errCount > 0);
+
+    if (!diagList) return;
+    diagList.textContent = "";
+    if (diags.length === 0) {
+      diagList.hidden = true;
+      return;
+    }
+    diagList.hidden = false;
+    for (const d of diags) {
+      const isErr = d.severity === "error";
+      const item = document.createElement("div");
+      item.className = `pg-diag-item ${isErr ? "is-error" : "is-warning"}`;
+
+      const top = document.createElement("div");
+      top.className = "pg-diag-top";
+
+      const sev = document.createElement("span");
+      sev.className = `pg-diag-sev ${isErr ? "is-error" : "is-warning"}`;
+      sev.textContent = isErr ? "ERR" : "WARN";
+      top.appendChild(sev);
+
+      const code = document.createElement("span");
+      code.className = "pg-diag-code";
+      code.textContent = d.code || "DIAGNOSTIC";
+      top.appendChild(code);
+
+      if (Number.isFinite(d.line) && d.line >= 1) {
+        const lineBtn = document.createElement("button");
+        lineBtn.type = "button";
+        lineBtn.className = "pg-diag-line";
+        lineBtn.textContent = `L${d.line}${Number.isFinite(d.column) ? `:${d.column}` : ""}`;
+        lineBtn.title = `Jump editor to line ${d.line}`;
+        lineBtn.addEventListener("click", () => jumpEditorToLine(d.line));
+        top.appendChild(lineBtn);
+      } else if (d.path) {
+        const pathSpan = document.createElement("span");
+        pathSpan.className = "pg-meta";
+        pathSpan.textContent = d.path;
+        top.appendChild(pathSpan);
+      }
+
+      if (d.fixable) {
+        const fixTag = document.createElement("span");
+        fixTag.className = "pg-diag-fixable";
+        fixTag.textContent = "auto-fixable";
+        top.appendChild(fixTag);
+      }
+
+      item.appendChild(top);
+
+      const msg = document.createElement("div");
+      msg.className = "pg-diag-msg";
+      msg.textContent = d.message || "";
+      item.appendChild(msg);
+
+      if (d.suggestion) {
+        const hint = document.createElement("div");
+        hint.className = "pg-diag-hint";
+        hint.textContent = `Fix: ${d.suggestion}`;
+        item.appendChild(hint);
+      }
+      diagList.appendChild(item);
+    }
+  }
+
+  function renderCurrent(stepIdx = 0, prefixNote = "") {
     const res = engine.renderSvg(irInput.value, stepIdx);
     if (!res.ok) {
-      lintBar.textContent = `Error: ${res.error}`;
-      lintBar.classList.add("is-error");
+      const rep = res.report || {
+        error_count: 1,
+        warning_count: 0,
+        diagnostics: [{ severity: "error", code: "IR_PARSE_ERROR", message: res.error || "Parse error" }],
+      };
+      renderValidatorPanel(rep, "", prefixNote);
       return;
     }
     latestSvg = res.svg;
     latestWidth = Number(res.width) || 1280;
     latestHeight = Number(res.height) || 720;
     svgStage.innerHTML = res.svg;
-    const rep = res.report;
-    lintBar.textContent = `${rep.summary} · ${Math.round(res.width)}×${Math.round(res.height)}px`;
-    lintBar.classList.toggle("is-error", rep.error_count > 0);
+    const dims = `${Math.round(res.width)}×${Math.round(res.height)}px`;
+    renderValidatorPanel(res.report, dims, prefixNote);
 
     totalSteps = Math.max(1, Number(res.step_count) || 1);
     currentStep = Math.max(0, Math.min(totalSteps - 1, Number(res.step_index) || 0));
@@ -1010,13 +1111,8 @@ async function main() {
 
   if (traceInput) traceInput.value = SAMPLE_TRACE_JSONL;
 
-  // Reveal gallery link if deployed alongside `./showcase/index.html` (e.g. GitHub Pages).
-  if (showcaseLink) {
-    fetch("./showcase/index.html", { method: "HEAD" })
-      .then((r) => {
-        if (r.ok) showcaseLink.hidden = false;
-      })
-      .catch(() => {});
+  if (showcaseLink && document.documentElement.dataset.hasShowcase === "true") {
+    showcaseLink.hidden = false;
   }
 
   const sharedIr = await decodeShareHash(window.location.hash);
@@ -1060,9 +1156,34 @@ async function main() {
       }
       irInput.value = displayIr;
       setEditorMode("ir");
-      renderCurrent(0);
       const st = res.stats || {};
-      lintBar.textContent = `Compiled ${st.emitted_steps || 1} step(s) (${st.auto_changed_cells || 0} auto-diffed mutations, ${st.semantic_anchors || 0} semantic anchors) · ${lintBar.textContent}`;
+      renderCurrent(
+        0,
+        `Compiled ${st.emitted_steps || 1} step(s) (${st.auto_changed_cells || 0} mutations, ${st.semantic_anchors || 0} anchors)`,
+      );
+    });
+  }
+
+  if (verifyRenderBtn) {
+    verifyRenderBtn.addEventListener("click", () => {
+      const rep = engine.validateIr(irInput.value);
+      renderValidatorPanel(rep, `${Math.round(latestWidth)}×${Math.round(latestHeight)}px`, "Full 24-gate + SVG audit");
+    });
+  }
+
+  if (fixIrBtn) {
+    fixIrBtn.addEventListener("click", () => {
+      stopPlayback();
+      const res = engine.fixIr(irInput.value);
+      const actions = Array.isArray(res.actions) ? res.actions : [];
+      if (typeof res.fixed_source === "string" && res.changed) {
+        irInput.value = res.fixed_source;
+      }
+      const note =
+        actions.length > 0
+          ? `Applied ${actions.length} safe fix(es)`
+          : "No auto-fixable issues";
+      renderCurrent(currentStep, note);
     });
   }
 

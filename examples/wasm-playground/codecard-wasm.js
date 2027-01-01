@@ -65,6 +65,9 @@ export async function loadCodeCardWasm(wasmInput) {
     validateIr(source) {
       return JSON.parse(callWithString(exports.codecard_validate_ir, source));
     },
+    fixIr(source) {
+      return JSON.parse(callWithString(exports.codecard_fix_ir, source));
+    },
     renderSvg(source, stepIndex = 0) {
       return JSON.parse(callWithString(exports.codecard_render_svg, source, stepIndex));
     },

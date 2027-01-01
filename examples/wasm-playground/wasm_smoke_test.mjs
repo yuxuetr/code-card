@@ -124,6 +124,11 @@ const htmlExport = engine.exportHtmlPlayer(bsearchYaml, false);
 assert.equal(htmlExport.ok, true);
 assert.ok(htmlExport.html.startsWith("<!DOCTYPE html>"));
 assert.ok(htmlExport.html.includes('data-step="3"'));
+assert.ok(htmlExport.html.includes('id="cc-theme"'), "HTML player must expose Light/Dark theme toggle");
+assert.ok(htmlExport.html.includes('data-layer="light"'), "HTML player must embed opposite-polarity theme layer");
+assert.ok(htmlExport.html.includes("cc-line-hit"), "HTML player must emit click-code-line jump targets");
+assert.ok(htmlExport.html.includes('"lineJumps"'), "HTML player JSON payload must include lineJumps metadata");
+assert.ok(htmlExport.html.includes("prefers-reduced-motion"), "HTML player must respect prefers-reduced-motion");
 assert.ok(!htmlExport.html.includes("<foreignObject"));
 assert.ok(!htmlExport.html.includes("backdrop-filter"));
 const htmlEmbed = engine.exportHtmlPlayer(bsearchYaml, true);
@@ -219,6 +224,59 @@ for (const [lang, code] of langChecks) {
   );
 }
 
+// v0.9 strict WASM validator & lossless safe --fix checks.
+const dupYaml = `version: "0.1"
+meta:
+  slug: "dup-check"
+  title: "Duplicate Key"
+  title: "Repeated"
+card:
+  kind: "single"
+  language: "rust"
+  code: |
+    let x = 1;
+`;
+const dupRep = engine.validateIr(dupYaml);
+assert.equal(dupRep.ok, false);
+assert.ok(
+  dupRep.diagnostics.some((d) => d.code === "DUPLICATE_KEY"),
+  `expected DUPLICATE_KEY in WASM validateIr: ${JSON.stringify(dupRep.diagnostics)}`,
+);
+
+const placeholderAndAmbig = `version: "0.1"
+meta:
+  slug: "strict-check"
+  title: "Strict Check"
+card:
+  kind: "single"
+  language: "rust"
+  code: |
+    let a = 1;
+    // ...
+    let a = 2;
+  focus:
+    items:
+      - target: { match: "let a" }
+`;
+const strictRep = engine.validateIr(placeholderAndAmbig);
+assert.ok(
+  strictRep.diagnostics.some((d) => d.code === "AMBIGUOUS_ANCHOR"),
+  `expected AMBIGUOUS_ANCHOR: ${JSON.stringify(strictRep.diagnostics)}`,
+);
+assert.ok(
+  strictRep.diagnostics.some((d) => d.code === "PLACEHOLDER_CONTENT"),
+  `expected PLACEHOLDER_CONTENT: ${JSON.stringify(strictRep.diagnostics)}`,
+);
+
+const fixableYaml =
+  '```yaml\nversion: 0.1\nmeta:\n  slug: "auto-fix-demo"\n  title: "Auto Fix Demo"\ncard:\n  kind: "sequence"\n  language: "rust"\n  steps:\n    - id: "cover"\n      cover:\n        title: "Cover Slide"\n      code: "let dead = 1;"\n    - id: "s1"\n      code: "let ok = 1;"\n```\n';
+const fixedRes = engine.fixIr(fixableYaml);
+assert.equal(fixedRes.ok, true, `expected fixIr ok=true: ${JSON.stringify(fixedRes)}`);
+assert.equal(fixedRes.changed, true);
+assert.ok(fixedRes.actions.length >= 2, `expected >= 2 fix actions: ${JSON.stringify(fixedRes.actions)}`);
+assert.equal(fixedRes.report.error_count, 0);
+assert.equal(fixedRes.report.warning_count, 0);
+
 console.log(
-  `wasm_smoke_test.mjs: PASS (${mib.toFixed(2)} MiB, ${info.themes.length} themes, ${info.backdrops.length} backdrops, ${info.syntax_count} syntaxes, 18 core langs highlighted, 0 'unsafe-eval', SVG + Animated SVG + Visual Tree/Graph + Trace Compiler + Offline HTML Player verified)`,
+  `wasm_smoke_test.mjs: PASS (${mib.toFixed(2)} MiB, ${info.themes.length} themes, ${info.backdrops.length} backdrops, ${info.syntax_count} syntaxes, 18 core langs highlighted, strict 24-gate validator + safe fixIr, 0 'unsafe-eval', SVG + Animated SVG + Visual Tree/Graph + Trace Compiler + Dual-Theme Offline HTML Player verified)`,
 );
