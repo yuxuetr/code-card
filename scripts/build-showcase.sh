@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deterministic generator for CodeCard's open-source showcase assets (v0.6):
+# Deterministic generator for CodeCard's open-source showcase assets (v0.8):
 # 1. Lightweight pure-vector SVGs & zero-JS animated SVG under `docs/showcase/`.
 # 2. Full PPTX, 0-raster Vector PDF, 2x transparent PNG, APNG, and WebM Alpha video bundle
 #    under `dist/showcase/` (gitignored) with verified `SHA256SUMS`.
@@ -22,7 +22,7 @@ fi
 
 mkdir -p "$SVG_DIR" "$DIST_DIR"
 
-echo "==> Validating all 13 golden fixtures strictly..."
+echo "==> Validating all 15 golden fixtures strictly..."
 for f in \
   "$ROOT_DIR/fixtures/ppt-tokio-mutex.codecard.yaml" \
   "$ROOT_DIR/fixtures/pdf-lock-comparison.codecard.yaml" \
@@ -33,6 +33,8 @@ for f in \
   "$ROOT_DIR/fixtures/algorithm-binary-search.codecard.yaml" \
   "$ROOT_DIR/fixtures/algorithm-dp-knapsack.codecard.yaml" \
   "$ROOT_DIR/fixtures/algorithm-monotonic-stack.codecard.yaml" \
+  "$ROOT_DIR/fixtures/algorithm-binary-heap.codecard.yaml" \
+  "$ROOT_DIR/fixtures/algorithm-dijkstra.codecard.yaml" \
   "$ROOT_DIR/fixtures/prompt-compare.codecard.yaml" \
   "$ROOT_DIR/fixtures/log-triage.codecard.yaml" \
   "$ROOT_DIR/fixtures/social-carousel-rust.codecard.yaml" \
@@ -61,8 +63,16 @@ echo "==> Generating pure-vector SVGs, zero-JS Animated SVG & offline HTML sampl
   --format svg --step 1 -o "$SVG_DIR/algorithm-dp-knapsack.svg" --strict >/dev/null
 "$BIN" render "$ROOT_DIR/fixtures/algorithm-monotonic-stack.codecard.yaml" \
   --format svg --step 2 -o "$SVG_DIR/algorithm-monotonic-stack.svg" --strict >/dev/null
+"$BIN" render "$ROOT_DIR/fixtures/algorithm-binary-heap.codecard.yaml" \
+  --format svg --step 1 -o "$SVG_DIR/algorithm-binary-heap.svg" --strict >/dev/null
+"$BIN" render "$ROOT_DIR/fixtures/algorithm-dijkstra.codecard.yaml" \
+  --format svg --step 1 -o "$SVG_DIR/algorithm-dijkstra.svg" --strict >/dev/null
 "$BIN" render "$ROOT_DIR/fixtures/algorithm-binary-search.codecard.yaml" \
   --format html-player -o "$SVG_DIR/binary-search-interactive.html" --strict >/dev/null
+"$BIN" render "$ROOT_DIR/fixtures/algorithm-binary-heap.codecard.yaml" \
+  --format html-player -o "$SVG_DIR/binary-heap-interactive.html" --strict >/dev/null
+"$BIN" render "$ROOT_DIR/fixtures/algorithm-dijkstra.codecard.yaml" \
+  --format html-player -o "$SVG_DIR/dijkstra-interactive.html" --strict >/dev/null
 "$BIN" render "$ROOT_DIR/fixtures/social-carousel-rust.codecard.yaml" \
   --format svg --step 0 -o "$SVG_DIR/social-carousel-cover.svg" --strict >/dev/null
 "$BIN" render "$ROOT_DIR/fixtures/multi-tab-fullstack.codecard.yaml" \
@@ -88,7 +98,9 @@ for algo in \
   algorithm-sliding-window \
   algorithm-binary-search \
   algorithm-dp-knapsack \
-  algorithm-monotonic-stack; do
+  algorithm-monotonic-stack \
+  algorithm-binary-heap \
+  algorithm-dijkstra; do
   "$BIN" render "$ROOT_DIR/fixtures/${algo}.codecard.yaml" \
     --format pdf --all-steps -o "$DIST_DIR/${algo}.pdf" --strict >/dev/null
   "$BIN" render "$ROOT_DIR/fixtures/${algo}.codecard.yaml" \
@@ -98,6 +110,8 @@ done
   --format pdf --all-steps -o "$DIST_DIR/auth-refactor-handout.pdf" --strict >/dev/null
 "$BIN" video render "$ROOT_DIR/fixtures/algorithm-binary-search.codecard.yaml" \
   --format apng --fps 12 --scale 0.75 -o "$DIST_DIR/algorithm-binary-search.apng" --strict >/dev/null
+"$BIN" video render "$ROOT_DIR/fixtures/algorithm-binary-heap.codecard.yaml" \
+  --format apng --fps 12 --scale 0.75 -o "$DIST_DIR/algorithm-binary-heap.apng" --strict >/dev/null
 "$BIN" pptx export \
   "$ROOT_DIR/fixtures/ppt-tokio-mutex.codecard.yaml" \
   "$ROOT_DIR/fixtures/pdf-lock-comparison.codecard.yaml" \
@@ -107,11 +121,13 @@ done
   "$ROOT_DIR/fixtures/algorithm-binary-search.codecard.yaml" \
   "$ROOT_DIR/fixtures/algorithm-dp-knapsack.codecard.yaml" \
   "$ROOT_DIR/fixtures/algorithm-monotonic-stack.codecard.yaml" \
+  "$ROOT_DIR/fixtures/algorithm-binary-heap.codecard.yaml" \
+  "$ROOT_DIR/fixtures/algorithm-dijkstra.codecard.yaml" \
   "$ROOT_DIR/fixtures/prompt-compare.codecard.yaml" \
   "$ROOT_DIR/fixtures/log-triage.codecard.yaml" \
   "$ROOT_DIR/fixtures/multi-tab-fullstack.codecard.yaml" \
   "$ROOT_DIR/fixtures/video-auth-refactor.codecard.json" \
-  -o "$DIST_DIR/codecard-v0.7-showcase-deck.pptx" --scale 3.0 >/dev/null
+  -o "$DIST_DIR/codecard-v0.8-showcase-deck.pptx" --scale 3.0 >/dev/null
 
 if command -v ffmpeg >/dev/null 2>&1; then
   echo "==> Rendering 1080p WebM VP9 Alpha showcase video with procedural SFX..."

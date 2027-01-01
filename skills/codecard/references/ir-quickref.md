@@ -1,4 +1,4 @@
-# CodeCard IR v0.1 Quick Reference (v0.7 Algorithm Walkthrough Set)
+# CodeCard IR v0.1 Quick Reference (v0.8 Full Algorithm & Visual Widget Set)
 
 All top-level and nested objects enforce `deny_unknown_fields`. Unknown keys fail fast with exact `line`/`column` and `Did you mean` hints.
 

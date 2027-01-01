@@ -69,8 +69,8 @@ If using MCP, call `codecard_schema` (`include_schema: false`) to confirm server
    - `mode: "box"`: crisp rounded vector outline around each focus group (best for `a4-print` light PDF).
    - `mode: "popout"`: lifts key 1–3 lines into an elevated focus card (best for high-impact emphasis).
    - Combine `context_lines: 2` with `focus` to auto-fold long boilerplate into `··· K lines hidden ···`.
-3. **v0.6 / v0.7 Expressive & Algorithm Walkthrough Features**:
-   - **Algorithm Visual Dock (`visual` + `cursor` + `meta.badges`)**: Attach complexity pills (`Time O(n)`, `Space O(1)`), a dedicated pure-vector `▶` execution `cursor` that glides across lines during Magic Move, and a deterministic pure-vector data-structure dock (`array`, `matrix`, `stack`, `queue`, `map`, `list`, plus invariant `note`). Landscape canvases auto-dock `right`; portrait / `a4-print` / wide arrays auto-fall back to `bottom` to protect `min_font_size`.
+3. **v0.6 / v0.7 / v0.8 Expressive & Algorithm Walkthrough Features**:
+   - **Algorithm Visual Dock (`visual` + `cursor` + `meta.badges`)**: Attach complexity pills (`Time O(n)`, `Space O(1)`), a dedicated pure-vector `▶` execution `cursor` that glides across lines during Magic Move, and a deterministic pure-vector data-structure dock (`array`, `matrix`, `stack`, `queue`, `map`, `list`, `tree`, `graph`, plus invariant `note`). Landscape canvases auto-dock `right`; portrait / `a4-print` / wide arrays auto-fall back to `bottom` to protect `min_font_size`.
    - **Live Value Lenses (`values[]`)**: Attach debugger-style runtime state pills (`{ target, text: "sum = 6", tone: "success", changed: true }`) inline at line ends (with automatic below-line collision folding and Magic Move pulse rings when `changed: true`).
    - **Social Carousel Kit (`social-3x4` + `cover` + `progress_badge: true`)**: Author Slide 1 as a typographic cover (`cover: { eyebrow, title, subtitle, tags, tone }`) and subsequent steps as locked-geometry code slides with an automatic `01 / 03` page pill — one `sequence` IR exports pixel-locked `--all-steps` PNGs and 0-raster multi-page PDFs.
    - **Multi-File IDE Tabs (`chrome: "tabs"` + per-step `language`)**: Switch files (`src/schema.rs` → `web/client.ts` → `scripts/verify.sh`) across `sequence` steps with automatic language highlighting and gliding active tab transitions.
@@ -82,7 +82,7 @@ Consult [references/ir-quickref.md](references/ir-quickref.md) for the exact fie
 ## 2. Mandatory 3-Step Self-Healing Workflow (1–2 Turns to Zero Warnings)
 
 ### Step 1 — Scaffold or Author IR
-Start from any of the 12 clean 0-lint scaffolds via CLI or MCP:
+Start from any of the 14 clean 0-lint scaffolds via CLI or MCP:
 
 ```bash
 codecard init single --slug tokio-mutex --preset ppt-16x9 --theme tokyo-night -o card.codecard.yaml
@@ -90,6 +90,8 @@ codecard init single --slug tokio-mutex --preset ppt-16x9 --theme tokyo-night -o
 codecard init algorithm-binary-search --slug bsearch -o bsearch.codecard.yaml
 codecard init algorithm-dp-knapsack --slug knapsack -o knapsack.codecard.yaml
 codecard init algorithm-monotonic-stack --slug temps -o temps.codecard.yaml
+codecard init algorithm-binary-heap --slug heap -o heap.codecard.yaml
+codecard init algorithm-dijkstra --slug dijkstra -o dijkstra.codecard.yaml
 # Creative scaffolds:
 codecard init social-carousel --slug rust-async-tips -o carousel.codecard.yaml
 codecard init multi-tab-flow --slug fullstack-order -o flow.codecard.yaml

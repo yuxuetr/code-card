@@ -32,7 +32,7 @@ pub enum StarterKind {
 }
 
 impl StarterKind {
-  /// All supported starter template kinds (core + creative v0.6 + algorithm v0.7 presets).
+  /// All supported starter template kinds (core + creative v0.6 + algorithm v0.7/v0.8 presets).
   pub const ALL: &'static [Self] = &[
     Self::Single,
     Self::Split,

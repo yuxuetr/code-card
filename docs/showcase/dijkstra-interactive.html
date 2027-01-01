@@ -1,0 +1,804 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="generator" content="CodeCard">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%231a1b26'/%3E%3Cpath d='M5 4l6 4-6 4z' fill='%237aa2f7'/%3E%3C/svg%3E">
+  <title>Dijkstra Shortest Path · Weighted Graph Relaxation</title>
+  <style>
+    :root {
+      --cc-page-bg: #0b0e14;
+      --cc-surface: #181825;
+      --cc-control: #1e1e2e;
+      --cc-border: #45475a;
+      --cc-fg: #e6ecff;
+      --cc-muted: #a6adc8;
+      --cc-accent: #cba6f7;
+      --cc-success: #a6e3a1;
+      color-scheme: dark;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--cc-page-bg);
+      color: var(--cc-fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .cc-body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 20px 18px 24px;
+    }
+    .cc-body.cc-embed {
+      min-height: auto;
+      padding: 0;
+      background: transparent;
+      align-items: stretch;
+      justify-content: flex-start;
+    }
+    .cc-player {
+      width: 100%;
+      max-width: 1280px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .cc-embed .cc-player {
+      max-width: none;
+      gap: 8px;
+    }
+    .cc-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 10px 16px;
+      padding: 0 2px;
+    }
+    .cc-title {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+      line-height: 1.3;
+      color: var(--cc-fg);
+    }
+    .cc-subtitle {
+      margin: 4px 0 0;
+      font-size: 13px;
+      color: var(--cc-muted);
+    }
+    .cc-badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .cc-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--cc-tone, var(--cc-accent));
+      color: var(--cc-fg);
+      background: var(--cc-surface);
+    }
+    .cc-stage-shell {
+      position: relative;
+      width: 100%;
+      border-radius: 12px;
+      border: 1px solid var(--cc-border);
+      background: var(--cc-control);
+      overflow: hidden;
+    }
+    .cc-embed .cc-stage-shell {
+      border-radius: 8px;
+    }
+    .cc-stage {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 1280.0 / 720.0;
+    }
+    .cc-slide {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .cc-slide[hidden] {
+      display: none;
+    }
+    .cc-slide > svg {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .cc-controls {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--cc-border);
+      background: var(--cc-surface);
+    }
+    .cc-embed .cc-controls {
+      padding: 8px 10px;
+      gap: 8px;
+      border-radius: 8px;
+    }
+    .cc-bar-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 12px;
+    }
+    .cc-group {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .cc-btn, .cc-select {
+      appearance: none;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 6px;
+      border: 1px solid var(--cc-border);
+      background: var(--cc-control);
+      color: var(--cc-fg);
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1;
+      cursor: pointer;
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .cc-btn:hover, .cc-select:hover {
+      border-color: var(--cc-accent);
+    }
+    .cc-btn:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+    }
+    .cc-btn-primary, .cc-btn[aria-pressed="true"] {
+      border-color: var(--cc-accent);
+      background: var(--cc-accent);
+      color: #ffffff;
+    }
+    .cc-btn.is-copied {
+      border-color: var(--cc-success);
+      color: var(--cc-success);
+    }
+    .cc-status {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex: 1 1 200px;
+    }
+    .cc-counter {
+      flex-shrink: 0;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--cc-control);
+      border: 1px solid var(--cc-border);
+      font-family: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--cc-fg);
+    }
+    .cc-step-label {
+      font-size: 12.5px;
+      color: var(--cc-muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .cc-scrubber {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      width: 100%;
+    }
+    .cc-dot {
+      flex: 1 1 0;
+      height: 7px;
+      padding: 0;
+      border: 0;
+      border-radius: 999px;
+      background: var(--cc-border);
+      cursor: pointer;
+      transition: background-color 0.16s ease, transform 0.16s ease;
+    }
+    .cc-dot:hover {
+      background: var(--cc-muted);
+    }
+    .cc-dot.is-active {
+      background: var(--cc-accent);
+      transform: scaleY(1.25);
+    }
+    .cc-kbd-hint {
+      margin: 0;
+      font-size: 11px;
+      color: var(--cc-muted);
+      text-align: right;
+    }
+    .cc-embed .cc-kbd-hint {
+      display: none;
+    }
+  </style>
+</head>
+<body class="cc-body">
+  <main class="cc-player" id="cc-player">
+    <header class="cc-header">
+      <div class="cc-title-wrap">
+        <h1 class="cc-title">Dijkstra Shortest Path · Weighted Graph Relaxation</h1>
+        <p class="cc-subtitle">Find shortest distances from source A across a directed weighted graph</p>
+      </div>
+      <div class="cc-badges"><span class="cc-badge cc-tone-success" style="--cc-tone:#a6e3a1">O((V+E) log V)</span><span class="cc-badge cc-tone-accent" style="--cc-tone:#cba6f7">Greedy + Heap</span><span class="cc-badge cc-tone-info" style="--cc-tone:#89dceb">Graph</span></div>
+    </header>
+    <section class="cc-stage-shell" aria-live="polite">
+      <div class="cc-stage" id="cc-stage">
+        <div class="cc-slide is-active" data-step="0">
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280.0 720.0" role="img" aria-label="Dijkstra Shortest Path · Weighted Graph Relaxation — Step 1 · Pop A (d=0), relax A -&gt; B (w=2) and A -&gt; C (w=5)">
+  <title>Dijkstra Shortest Path · Weighted Graph Relaxation — Step 1 · Pop A (d=0), relax A -&gt; B (w=2) and A -&gt; C (w=5)</title>
+  <desc>Dijkstra Shortest Path · Weighted Graph Relaxation (3-step python code sequence) (Step 1/3: Step 1 · Pop A (d=0), relax A -&gt; B (w=2) and A -&gt; C (w=5))</desc>
+  <defs>
+    <clipPath id="card-clip-s0"><rect x="32.0" y="87.0" width="1216.0" height="545.6" rx="12.0" ry="12.0"/></clipPath>
+  </defs>
+  <g id="shadow-s0">
+    <rect x="30.5" y="89.6" width="1219.0" height="547.7" rx="12.8" ry="12.8" fill="#080810" fill-opacity="0.160"/>
+    <rect x="28.0" y="94.8" width="1224.0" height="551.2" rx="14.0" ry="14.0" fill="#080810" fill-opacity="0.110"/>
+    <rect x="24.0" y="102.6" width="1232.0" height="556.8" rx="16.0" ry="16.0" fill="#080810" fill-opacity="0.060"/>
+  </g>
+  <rect x="32.0" y="87.0" width="1216.0" height="545.6" rx="12.0" ry="12.0" fill="#1e1e2e"/>
+  <g clip-path="url(#card-clip-s0)">
+    <rect x="32.0" y="87.0" width="1216.0" height="40.0" fill="#181825"/>
+    <line x1="32.0" y1="127.0" x2="1248.0" y2="127.0" stroke="#45475a" stroke-width="1"/>
+    <circle cx="52.0" cy="107.0" r="5.5" fill="#ff5f56"/>
+    <circle cx="70.0" cy="107.0" r="5.5" fill="#ffbd2e"/>
+    <circle cx="88.0" cy="107.0" r="5.5" fill="#27c93f"/>
+    <text x="593.72" y="111.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#e6ecff" font-weight="700">src/dijkstra.py</tspan></text>
+    <rect x="1178.2" y="97.0" width="55.8" height="20.0" rx="5" fill="#1e1e2e" stroke="#45475a" stroke-width="0.9"/>
+    <text x="1186.23" y="111.00" font-size="11.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#a6adc8" font-weight="700">python</tspan></text>
+    <rect x="32.0" y="127.0" width="1216.0" height="104.0" fill="#1a1a28"/>
+    <line x1="32.0" y1="231.0" x2="1248.0" y2="231.0" stroke="#45475a" stroke-width="1" stroke-opacity="0.7"/>
+    <text x="52.00" y="160.09" font-size="21.84" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#e6ecff" font-weight="700">Dijkstra Shortest Path · Weighted Graph Relaxation</tspan></text>
+    <text x="52.00" y="182.41" font-size="16.38" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#a6adc8">Step 1 · Pop A (d=0), relax A -&gt; B (w=2) and A -&gt; C (w=5)</tspan></text>
+    <g id="header-badges-s0" opacity="1.000">
+      <rect x="52.0" y="196.0" width="108.9" height="22.0" rx="11.0" ry="11.0" fill="#3b4746" stroke="#a6e3a1" stroke-opacity="0.52" stroke-width="1"/>
+      <text x="61.00" y="211.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#b1e6ac" font-weight="700">O((V+E) log V)</tspan></text>
+      <rect x="167.9" y="196.0" width="112.7" height="22.0" rx="11.0" ry="11.0" fill="#423b58" stroke="#cba6f7" stroke-opacity="0.52" stroke-width="1"/>
+      <text x="176.87" y="211.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#d1b1f8" font-weight="700">Greedy + Heap</tspan></text>
+      <rect x="287.6" y="196.0" width="56.7" height="22.0" rx="11.0" ry="11.0" fill="#344656" stroke="#89dceb" stroke-opacity="0.52" stroke-width="1"/>
+      <text x="296.55" y="211.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#97e0ed" font-weight="700">Graph</tspan></text>
+    </g>
+    <g id="progress-badge-s0" opacity="1.000">
+      <rect x="1162.4" y="166.1" width="65.6" height="25.9" rx="12.9" ry="12.9" fill="#cba6f7" fill-opacity="0.161" stroke="#cba6f7" stroke-opacity="0.55" stroke-width="1.1"/>
+      <text x="1172.44" y="183.71" font-size="13.86" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#d1b1f8" font-weight="700">01 / 03</tspan></text>
+    </g>
+    <rect x="36.0" y="403.0" width="697.0" height="36.0" rx="4" fill="#cba6f7" fill-opacity="0.140"/>
+    <rect x="36.0" y="403.0" width="4" height="36.0" rx="2" fill="#cba6f7"/>
+    <g class="execution-cursor" opacity="1.000">
+      <polygon points="44.5,414.8 53.0,421.0 44.5,427.2" fill="#cba6f7"/>
+    </g>
+    <text x="85.2" y="268.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#898fae" fill-opacity="0.40">1</text>
+    <text x="115.20" y="268.56" font-size="21.00" xml:space="preserve" fill-opacity="0.40"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cba6f7" font-weight="700">while</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> pq</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#bac2de">:</tspan></text>
+    <text x="85.2" y="300.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#898fae" fill-opacity="0.40">2</text>
+    <text x="115.20" y="300.56" font-size="21.00" xml:space="preserve" fill-opacity="0.40"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">  d, u </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#89dceb">=</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#89b4fa">heapq.heappop(pq)</tspan></text>
+    <text x="85.2" y="332.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#898fae" fill-opacity="0.40">3</text>
+    <text x="115.20" y="332.56" font-size="21.00" xml:space="preserve" fill-opacity="0.40"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">  </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cba6f7" font-weight="700">if</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> d </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#89dceb">&gt;</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> dist</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#bac2de">[</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">u</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#bac2de">]:</tspan></text>
+    <text x="85.2" y="364.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#898fae" fill-opacity="0.40">4</text>
+    <text x="115.20" y="364.56" font-size="21.00" xml:space="preserve" fill-opacity="0.40"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">    </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cba6f7" font-weight="700">continue</tspan></text>
+    <text x="85.2" y="396.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#898fae" fill-opacity="0.40">5</text>
+    <text x="115.20" y="396.56" font-size="21.00" xml:space="preserve" fill-opacity="0.40"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">  </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cba6f7" font-weight="700">for</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> v</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#bac2de">,</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> w </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cba6f7" font-weight="700">in</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> graph</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#bac2de">[</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">u</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#bac2de">]:</tspan></text>
+    <text x="85.2" y="428.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#898fae">6</text>
+    <text x="115.20" y="428.56" font-size="21.00" xml:space="preserve"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">    </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cba6f7" font-weight="700">if</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> d </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#89dceb">+</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> w </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#89dceb">&lt;</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> dist</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#bac2de">[</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">v</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#bac2de">]:</tspan></text>
+    <text x="85.2" y="460.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#898fae" fill-opacity="0.40">7</text>
+    <text x="115.20" y="460.56" font-size="21.00" xml:space="preserve" fill-opacity="0.40"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">      dist</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#bac2de">[</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">v</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#bac2de">]</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#89dceb">=</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> d </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#89dceb">+</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> w</tspan></text>
+    <text x="85.2" y="492.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#898fae" fill-opacity="0.40">8</text>
+    <text x="115.20" y="492.56" font-size="21.00" xml:space="preserve" fill-opacity="0.40"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">      </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#89b4fa">heapq.heappush(pq, (dist[v], v))</tspan></text>
+    <g class="value-lens" opacity="1.000">
+      <line x1="448.8" y1="293.0" x2="457.8" y2="293.0" stroke="#a6e3a1" stroke-opacity="0.38" stroke-width="1" stroke-dasharray="2,2"/>
+      <rect x="460.8" y="281.2" width="92.4" height="23.5" rx="6" ry="6" fill="#a6e3a1" fill-opacity="0.133" stroke="#a6e3a1" stroke-opacity="0.45" stroke-width="1.0"/>
+      <text x="469.80" y="298.27" font-size="15.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#b1e6ac">u=A, d=0</tspan></text>
+    </g>
+    <g id="visual-panel-s0" opacity="1.000">
+      <rect x="737.0" y="231.0" width="511.0" height="401.6" fill="#1b1b29"/>
+      <line x1="737.0" y1="231.0" x2="737.0" y2="632.6" stroke="#45475a" stroke-width="1"/>
+      <text x="755.00" y="256.60" font-size="14.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#a6adc8" font-weight="700">SHORTEST PATH · RELAXATION</tspan></text>
+      <g class="visual-graph">
+      <text x="755.00" y="281.05" font-size="14.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#e6ecff" font-weight="700">G</tspan></text>
+        <g opacity="0.720">
+          <path d="M 962.4 372.5 Q 908.3 374.6 869.3 404.8" fill="none" stroke="#a6adc8" stroke-width="1.5" stroke-linecap="round"/>
+        <polygon points="865.5,407.7 868.2,401.4 872.3,406.7" fill="#a6adc8"/>
+          <rect x="902.1" y="373.3" width="18.0" height="18.0" rx="4" ry="4" fill="#1b1b29" stroke="#45475a" stroke-width="1"/>
+          <text x="907.53" y="386.43" font-size="12.00" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#a6adc8">6</tspan></text>
+        </g>
+        <g opacity="0.720">
+          <line x1="1006.3" y1="378.6" x2="1111.3" y2="413.0" stroke="#a6adc8" stroke-width="1.5" stroke-linecap="round"/>
+        <polygon points="1115.9,414.5 1109.2,415.8 1111.2,409.4" fill="#a6adc8"/>
+          <rect x="1052.1" y="387.5" width="18.0" height="18.0" rx="4" ry="4" fill="#1b1b29" stroke="#45475a" stroke-width="1"/>
+          <text x="1057.48" y="400.62" font-size="12.00" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#a6adc8">3</tspan></text>
+        </g>
+        <g opacity="0.720">
+          <line x1="1006.3" y1="464.4" x2="1111.3" y2="430.0" stroke="#a6adc8" stroke-width="1.5" stroke-linecap="round"/>
+        <polygon points="1115.9,428.5 1111.2,433.6 1109.2,427.2" fill="#a6adc8"/>
+          <rect x="1052.1" y="437.5" width="18.0" height="18.0" rx="4" ry="4" fill="#1b1b29" stroke="#45475a" stroke-width="1"/>
+          <text x="1057.48" y="450.54" font-size="12.00" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#a6adc8">1</tspan></text>
+        </g>
+        <g opacity="0.980">
+          <path d="M 870.2 420.6 Q 924.3 418.5 963.3 388.3" fill="none" stroke="#cba6f7" stroke-width="2.4" stroke-linecap="round"/>
+        <polygon points="967.1,385.4 964.4,391.7 960.3,386.4" fill="#cba6f7"/>
+          <rect x="912.5" y="401.7" width="18.0" height="18.0" rx="4" ry="4" fill="#423b58" stroke="#cba6f7" stroke-width="1"/>
+          <text x="917.87" y="414.81" font-size="12.00" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#d1b1f8" font-weight="700">2</tspan></text>
+        </g>
+        <g opacity="0.980">
+          <line x1="868.9" y1="429.2" x2="959.2" y2="462.1" stroke="#89dceb" stroke-width="2.4" stroke-linecap="round"/>
+        <polygon points="963.7,463.7 956.9,464.8 959.2,458.5" fill="#89dceb"/>
+          <rect x="907.3" y="437.5" width="18.0" height="18.0" rx="4" ry="4" fill="#344656" stroke="#89dceb" stroke-width="1"/>
+          <text x="912.70" y="450.54" font-size="12.00" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#97e0ed" font-weight="700">5</tspan></text>
+        </g>
+        <g opacity="1.000">
+          <circle cx="847.7" cy="421.5" r="21.0" fill="#394545" stroke="#a6e3a1" stroke-opacity="1.00" stroke-width="1.7"/>
+          <text x="843.37" y="426.43" font-size="14.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4" font-weight="700">A</tspan></text>
+          <rect x="832.4" y="447.0" width="30.7" height="17.5" rx="4" ry="4" fill="#3b4746" stroke="#a6e3a1" stroke-opacity="0.85" stroke-width="1"/>
+          <text x="837.37" y="459.66" font-size="11.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#b1e6ac" font-weight="700">d=0</tspan></text>
+        </g>
+        <g opacity="1.000">
+          <circle cx="984.9" cy="371.6" r="21.0" fill="#413956" stroke="#cba6f7" stroke-opacity="1.00" stroke-width="2.2"/>
+          <circle cx="999.2" cy="357.3" r="2.8" fill="#cba6f7"/>
+          <text x="980.53" y="376.51" font-size="14.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4" font-weight="700">B</tspan></text>
+          <rect x="969.5" y="397.1" width="30.7" height="17.5" rx="4" ry="4" fill="#423b58" stroke="#cba6f7" stroke-opacity="0.85" stroke-width="1"/>
+          <text x="974.53" y="409.74" font-size="11.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#d1b1f8" font-weight="700">d=2</tspan></text>
+        </g>
+        <g opacity="1.000">
+          <circle cx="984.9" cy="471.4" r="21.0" fill="#334454" stroke="#89dceb" stroke-opacity="1.00" stroke-width="2.2"/>
+          <circle cx="999.2" cy="457.1" r="2.8" fill="#89dceb"/>
+          <text x="980.53" y="476.35" font-size="14.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4" font-weight="700">C</tspan></text>
+          <rect x="969.5" y="496.9" width="30.7" height="17.5" rx="4" ry="4" fill="#344656" stroke="#89dceb" stroke-opacity="0.85" stroke-width="1"/>
+          <text x="974.53" y="509.58" font-size="11.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#97e0ed" font-weight="700">d=5</tspan></text>
+        </g>
+        <g opacity="1.000">
+          <circle cx="1137.3" cy="421.5" r="21.0" fill="#2a2b3e" stroke="#45475a" stroke-opacity="0.55" stroke-width="1.1"/>
+          <text x="1132.93" y="426.43" font-size="14.50" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.46"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4" font-weight="700">D</tspan></text>
+          <rect x="1121.9" y="447.0" width="30.7" height="17.5" rx="4" ry="4" fill="#1e1e2e" stroke="#45475a" stroke-opacity="0.45" stroke-width="1"/>
+          <text x="1126.93" y="459.66" font-size="11.50" xml:space="preserve" font-variant-ligatures="none" fill-opacity="0.46"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">d=∞</tspan></text>
+        </g>
+        <line x1="847.7" y1="390.5" x2="847.7" y2="394.3" stroke="#a6e3a1" stroke-width="1.5" stroke-linecap="round"/>
+        <polygon points="847.7,398.5 844.8,393.3 850.6,393.3" fill="#a6e3a1"/>
+        <g class="visual-pointer" data-pointer="u">
+          <rect x="836.7" y="370.5" width="22.0" height="20.0" rx="10.0" ry="10.0" fill="#a6e3a1"/>
+          <text x="843.98" y="384.58" font-size="12.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f172a" font-weight="700">u</tspan></text>
+        </g>
+      </g>
+      <rect x="755.0" y="564.5" width="475.0" height="34.1" rx="6" ry="6" fill="#344656" stroke="#89dceb" stroke-opacity="0.38" stroke-width="1"/>
+      <rect x="756.0" y="565.5" width="3.5" height="32.1" rx="1.8" fill="#89dceb"/>
+      <text x="769.00" y="585.26" font-size="14.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#97e0ed">Settled A (d=0): discover B (d=2) and C (d=5)</tspan></text>
+    </g>
+  </g>
+  <rect x="32.0" y="87.0" width="1216.0" height="545.6" rx="12.0" ry="12.0" fill="none" stroke="#45475a" stroke-width="1.2"/>
+</svg>
+
+        </div>
+        <div class="cc-slide" data-step="1" hidden>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280.0 720.0" role="img" aria-label="Dijkstra Shortest Path · Weighted Graph Relaxation — Step 2 · Pop min B (d=2), relax B -&gt; D (2 + 3 = 5)">
+  <title>Dijkstra Shortest Path · Weighted Graph Relaxation — Step 2 · Pop min B (d=2), relax B -&gt; D (2 + 3 = 5)</title>
+  <desc>Dijkstra Shortest Path · Weighted Graph Relaxation (3-step python code sequence) (Step 2/3: Step 2 · Pop min B (d=2), relax B -&gt; D (2 + 3 = 5))</desc>
+  <defs>
+    <clipPath id="card-clip-s1"><rect x="32.0" y="87.0" width="1216.0" height="545.6" rx="12.0" ry="12.0"/></clipPath>
+  </defs>
+  <g id="shadow-s1">
+    <rect x="30.5" y="89.6" width="1219.0" height="547.7" rx="12.8" ry="12.8" fill="#080810" fill-opacity="0.160"/>
+    <rect x="28.0" y="94.8" width="1224.0" height="551.2" rx="14.0" ry="14.0" fill="#080810" fill-opacity="0.110"/>
+    <rect x="24.0" y="102.6" width="1232.0" height="556.8" rx="16.0" ry="16.0" fill="#080810" fill-opacity="0.060"/>
+  </g>
+  <rect x="32.0" y="87.0" width="1216.0" height="545.6" rx="12.0" ry="12.0" fill="#1e1e2e"/>
+  <g clip-path="url(#card-clip-s1)">
+    <rect x="32.0" y="87.0" width="1216.0" height="40.0" fill="#181825"/>
+    <line x1="32.0" y1="127.0" x2="1248.0" y2="127.0" stroke="#45475a" stroke-width="1"/>
+    <circle cx="52.0" cy="107.0" r="5.5" fill="#ff5f56"/>
+    <circle cx="70.0" cy="107.0" r="5.5" fill="#ffbd2e"/>
+    <circle cx="88.0" cy="107.0" r="5.5" fill="#27c93f"/>
+    <text x="593.72" y="111.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#e6ecff" font-weight="700">src/dijkstra.py</tspan></text>
+    <rect x="1178.2" y="97.0" width="55.8" height="20.0" rx="5" fill="#1e1e2e" stroke="#45475a" stroke-width="0.9"/>
+    <text x="1186.23" y="111.00" font-size="11.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#a6adc8" font-weight="700">python</tspan></text>
+    <rect x="32.0" y="127.0" width="1216.0" height="104.0" fill="#1a1a28"/>
+    <line x1="32.0" y1="231.0" x2="1248.0" y2="231.0" stroke="#45475a" stroke-width="1" stroke-opacity="0.7"/>
+    <text x="52.00" y="160.09" font-size="21.84" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#e6ecff" font-weight="700">Dijkstra Shortest Path · Weighted Graph Relaxation</tspan></text>
+    <text x="52.00" y="182.41" font-size="16.38" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#a6adc8">Step 2 · Pop min B (d=2), relax B -&gt; D (2 + 3 = 5)</tspan></text>
+    <g id="header-badges-s1" opacity="1.000">
+      <rect x="52.0" y="196.0" width="108.9" height="22.0" rx="11.0" ry="11.0" fill="#3b4746" stroke="#a6e3a1" stroke-opacity="0.52" stroke-width="1"/>
+      <text x="61.00" y="211.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#b1e6ac" font-weight="700">O((V+E) log V)</tspan></text>
+      <rect x="167.9" y="196.0" width="112.7" height="22.0" rx="11.0" ry="11.0" fill="#423b58" stroke="#cba6f7" stroke-opacity="0.52" stroke-width="1"/>
+      <text x="176.87" y="211.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#d1b1f8" font-weight="700">Greedy + Heap</tspan></text>
+      <rect x="287.6" y="196.0" width="56.7" height="22.0" rx="11.0" ry="11.0" fill="#344656" stroke="#89dceb" stroke-opacity="0.52" stroke-width="1"/>
+      <text x="296.55" y="211.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#97e0ed" font-weight="700">Graph</tspan></text>
+    </g>
+    <g id="progress-badge-s1" opacity="1.000">
+      <rect x="1159.7" y="166.1" width="68.3" height="25.9" rx="12.9" ry="12.9" fill="#cba6f7" fill-opacity="0.161" stroke="#cba6f7" stroke-opacity="0.55" stroke-width="1.1"/>
+      <text x="1169.69" y="183.71" font-size="13.86" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#d1b1f8" font-weight="700">02 / 03</tspan></text>
+    </g>
+    <rect x="36.0" y="435.0" width="697.0" height="36.0" rx="4" fill="#cba6f7" fill-opacity="0.140"/>
+    <rect x="36.0" y="435.0" width="4" height="36.0" rx="2" fill="#cba6f7"/>
+    <g class="execution-cursor" opacity="1.000">
+      <polygon points="44.5,446.8 53.0,453.0 44.5,459.2" fill="#cba6f7"/>
+    </g>
+    <text x="85.2" y="268.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#898fae" fill-opacity="0.40">1</text>
+    <text x="115.20" y="268.56" font-size="21.00" xml:space="preserve" fill-opacity="0.40"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cba6f7" font-weight="700">while</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> pq</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#bac2de">:</tspan></text>
+    <text x="85.2" y="300.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#898fae" fill-opacity="0.40">2</text>
+    <text x="115.20" y="300.56" font-size="21.00" xml:space="preserve" fill-opacity="0.40"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">  d, u </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#89dceb">=</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#89b4fa">heapq.heappop(pq)</tspan></text>
+    <text x="85.2" y="332.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#898fae" fill-opacity="0.40">3</text>
+    <text x="115.20" y="332.56" font-size="21.00" xml:space="preserve" fill-opacity="0.40"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">  </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cba6f7" font-weight="700">if</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> d </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#89dceb">&gt;</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> dist</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#bac2de">[</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">u</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#bac2de">]:</tspan></text>
+    <text x="85.2" y="364.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#898fae" fill-opacity="0.40">4</text>
+    <text x="115.20" y="364.56" font-size="21.00" xml:space="preserve" fill-opacity="0.40"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">    </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cba6f7" font-weight="700">continue</tspan></text>
+    <text x="85.2" y="396.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#898fae" fill-opacity="0.40">5</text>
+    <text x="115.20" y="396.56" font-size="21.00" xml:space="preserve" fill-opacity="0.40"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">  </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cba6f7" font-weight="700">for</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> v</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#bac2de">,</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> w </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cba6f7" font-weight="700">in</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> graph</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#bac2de">[</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">u</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#bac2de">]:</tspan></text>
+    <text x="85.2" y="428.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#898fae" fill-opacity="0.40">6</text>
+    <text x="115.20" y="428.56" font-size="21.00" xml:space="preserve" fill-opacity="0.40"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">    </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cba6f7" font-weight="700">if</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> d </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#89dceb">+</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> w </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#89dceb">&lt;</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> dist</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#bac2de">[</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">v</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#bac2de">]:</tspan></text>
+    <text x="85.2" y="460.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#898fae">7</text>
+    <text x="115.20" y="460.56" font-size="21.00" xml:space="preserve"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">      dist</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#bac2de">[</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">v</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#bac2de">]</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#89dceb">=</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> d </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#89dceb">+</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> w</tspan></text>
+    <text x="85.2" y="492.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#898fae" fill-opacity="0.40">8</text>
+    <text x="115.20" y="492.56" font-size="21.00" xml:space="preserve" fill-opacity="0.40"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">      </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#89b4fa">heapq.heappush(pq, (dist[v], v))</tspan></text>
+    <g class="value-lens" opacity="1.000">
+      <line x1="385.8" y1="453.0" x2="394.8" y2="453.0" stroke="#cba6f7" stroke-opacity="0.38" stroke-width="1" stroke-dasharray="2,2"/>
+      <rect x="397.8" y="441.2" width="170.5" height="23.5" rx="6" ry="6" fill="#cba6f7" fill-opacity="0.203" stroke="#cba6f7" stroke-opacity="0.92" stroke-width="1.4"/>
+      <circle cx="408.8" cy="453.0" r="3.2" fill="#cba6f7"/>
+      <text x="419.80" y="458.27" font-size="15.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#d1b1f8" font-weight="700">dist[D]: ∞ -&gt; 5</tspan></text>
+    </g>
+    <g id="visual-panel-s1" opacity="1.000">
+      <rect x="737.0" y="231.0" width="511.0" height="401.6" fill="#1b1b29"/>
+      <line x1="737.0" y1="231.0" x2="737.0" y2="632.6" stroke="#45475a" stroke-width="1"/>
+      <text x="755.00" y="256.60" font-size="14.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#a6adc8" font-weight="700">SHORTEST PATH · RELAXATION</tspan></text>
+      <g class="visual-graph">
+      <text x="755.00" y="281.05" font-size="14.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#e6ecff" font-weight="700">G</tspan></text>
+        <g opacity="0.850">
+          <path d="M 870.2 420.6 Q 924.3 418.5 963.3 388.3" fill="none" stroke="#a6e3a1" stroke-width="1.8" stroke-linecap="round"/>
+        <polygon points="967.1,385.4 964.4,391.7 960.3,386.4" fill="#a6e3a1"/>
+          <rect x="912.5" y="401.7" width="18.0" height="18.0" rx="4" ry="4" fill="#1b1b29" stroke="#45475a" stroke-width="1"/>
+          <text x="917.87" y="414.81" font-size="12.00" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#a6adc8">2</tspan></text>
+        </g>
+        <g opacity="0.360">
+          <path d="M 962.4 372.5 Q 908.3 374.6 869.3 404.8" fill="none" stroke="#45475a" stroke-width="1.2" stroke-linecap="round"/>
+        <polygon points="865.5,407.7 868.2,401.4 872.3,406.7" fill="#45475a"/>
+          <rect x="902.1" y="373.3" width="18.0" height="18.0" rx="4" ry="4" fill="#1b1b29" stroke="#45475a" stroke-width="1"/>
+          <text x="907.53" y="386.43" font-size="12.00" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#a6adc8">6</tspan></text>
+        </g>
+        <g opacity="0.720">
+          <line x1="868.9" y1="429.2" x2="959.2" y2="462.1" stroke="#a6adc8" stroke-width="1.5" stroke-linecap="round"/>
+        <polygon points="963.7,463.7 956.9,464.8 959.2,458.5" fill="#a6adc8"/>
+          <rect x="907.3" y="437.5" width="18.0" height="18.0" rx="4" ry="4" fill="#1b1b29" stroke="#45475a" stroke-width="1"/>
+          <text x="912.70" y="450.54" font-size="12.00" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#a6adc8">5</tspan></text>
+        </g>
+        <g opacity="0.720">
+          <line x1="1006.3" y1="464.4" x2="1111.3" y2="430.0" stroke="#a6adc8" stroke-width="1.5" stroke-linecap="round"/>
+        <polygon points="1115.9,428.5 1111.2,433.6 1109.2,427.2" fill="#a6adc8"/>
+          <rect x="1052.1" y="437.5" width="18.0" height="18.0" rx="4" ry="4" fill="#1b1b29" stroke="#45475a" stroke-width="1"/>
+          <text x="1057.48" y="450.54" font-size="12.00" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#a6adc8">1</tspan></text>
+        </g>
+        <g opacity="0.980">
+          <line x1="1006.3" y1="378.6" x2="1111.3" y2="413.0" stroke="#cba6f7" stroke-width="2.4" stroke-linecap="round"/>
+        <polygon points="1115.9,414.5 1109.2,415.8 1111.2,409.4" fill="#cba6f7"/>
+          <rect x="1052.1" y="387.5" width="18.0" height="18.0" rx="4" ry="4" fill="#423b58" stroke="#cba6f7" stroke-width="1"/>
+          <text x="1057.48" y="400.62" font-size="12.00" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#d1b1f8" font-weight="700">3</tspan></text>
+        </g>
+        <g opacity="1.000">
+          <circle cx="847.7" cy="421.5" r="21.0" fill="#394545" stroke="#a6e3a1" stroke-opacity="1.00" stroke-width="1.7"/>
+          <text x="843.37" y="426.43" font-size="14.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4" font-weight="700">A</tspan></text>
+          <rect x="832.4" y="447.0" width="30.7" height="17.5" rx="4" ry="4" fill="#3b4746" stroke="#a6e3a1" stroke-opacity="0.85" stroke-width="1"/>
+          <text x="837.37" y="459.66" font-size="11.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#b1e6ac" font-weight="700">d=0</tspan></text>
+        </g>
+        <g opacity="1.000">
+          <circle cx="984.9" cy="371.6" r="21.0" fill="#394545" stroke="#a6e3a1" stroke-opacity="1.00" stroke-width="1.7"/>
+          <text x="980.53" y="376.51" font-size="14.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4" font-weight="700">B</tspan></text>
+          <rect x="969.5" y="397.1" width="30.7" height="17.5" rx="4" ry="4" fill="#3b4746" stroke="#a6e3a1" stroke-opacity="0.85" stroke-width="1"/>
+          <text x="974.53" y="409.74" font-size="11.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#b1e6ac" font-weight="700">d=2</tspan></text>
+        </g>
+        <g opacity="1.000">
+          <circle cx="984.9" cy="471.4" r="21.0" fill="#1e1e2e" stroke="#45475a" stroke-opacity="0.92" stroke-width="1.3"/>
+          <text x="980.53" y="476.35" font-size="14.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4" font-weight="700">C</tspan></text>
+          <rect x="969.5" y="496.9" width="30.7" height="17.5" rx="4" ry="4" fill="#1e1e2e" stroke="#45475a" stroke-opacity="0.85" stroke-width="1"/>
+          <text x="974.53" y="509.58" font-size="11.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">d=5</tspan></text>
+        </g>
+        <g opacity="1.000">
+          <circle cx="1137.3" cy="421.5" r="21.0" fill="#413956" stroke="#cba6f7" stroke-opacity="1.00" stroke-width="2.2"/>
+          <circle cx="1151.6" cy="407.2" r="2.8" fill="#cba6f7"/>
+          <text x="1132.93" y="426.43" font-size="14.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4" font-weight="700">D</tspan></text>
+          <rect x="1121.9" y="447.0" width="30.7" height="17.5" rx="4" ry="4" fill="#423b58" stroke="#cba6f7" stroke-opacity="0.85" stroke-width="1"/>
+          <text x="1126.93" y="459.66" font-size="11.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#d1b1f8" font-weight="700">d=5</tspan></text>
+        </g>
+        <line x1="984.9" y1="340.6" x2="984.9" y2="344.4" stroke="#cba6f7" stroke-width="1.5" stroke-linecap="round"/>
+        <polygon points="984.9,348.6 982.0,343.4 987.8,343.4" fill="#cba6f7"/>
+        <g class="visual-pointer" data-pointer="u">
+          <rect x="973.9" y="320.6" width="22.0" height="20.0" rx="10.0" ry="10.0" fill="#cba6f7"/>
+          <text x="981.14" y="334.66" font-size="12.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f172a" font-weight="700">u</tspan></text>
+        </g>
+      </g>
+      <rect x="755.0" y="564.5" width="475.0" height="34.1" rx="6" ry="6" fill="#344656" stroke="#89dceb" stroke-opacity="0.38" stroke-width="1"/>
+      <rect x="756.0" y="565.5" width="3.5" height="32.1" rx="1.8" fill="#89dceb"/>
+      <text x="769.00" y="585.26" font-size="14.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#97e0ed">B (d=2) is settled; relaxing B -&gt; D lowers dist[D] from ∞ to 5</tspan></text>
+    </g>
+  </g>
+  <rect x="32.0" y="87.0" width="1216.0" height="545.6" rx="12.0" ry="12.0" fill="none" stroke="#45475a" stroke-width="1.2"/>
+</svg>
+
+        </div>
+        <div class="cc-slide" data-step="2" hidden>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280.0 720.0" role="img" aria-label="Dijkstra Shortest Path · Weighted Graph Relaxation — Step 3 · Pop D (d=5): shortest path A -&gt; B -&gt; D (cost 5) locked">
+  <title>Dijkstra Shortest Path · Weighted Graph Relaxation — Step 3 · Pop D (d=5): shortest path A -&gt; B -&gt; D (cost 5) locked</title>
+  <desc>Dijkstra Shortest Path · Weighted Graph Relaxation (3-step python code sequence) (Step 3/3: Step 3 · Pop D (d=5): shortest path A -&gt; B -&gt; D (cost 5) locked)</desc>
+  <defs>
+    <clipPath id="card-clip-s2"><rect x="32.0" y="87.0" width="1216.0" height="545.6" rx="12.0" ry="12.0"/></clipPath>
+  </defs>
+  <g id="shadow-s2">
+    <rect x="30.5" y="89.6" width="1219.0" height="547.7" rx="12.8" ry="12.8" fill="#080810" fill-opacity="0.160"/>
+    <rect x="28.0" y="94.8" width="1224.0" height="551.2" rx="14.0" ry="14.0" fill="#080810" fill-opacity="0.110"/>
+    <rect x="24.0" y="102.6" width="1232.0" height="556.8" rx="16.0" ry="16.0" fill="#080810" fill-opacity="0.060"/>
+  </g>
+  <rect x="32.0" y="87.0" width="1216.0" height="545.6" rx="12.0" ry="12.0" fill="#1e1e2e"/>
+  <g clip-path="url(#card-clip-s2)">
+    <rect x="32.0" y="87.0" width="1216.0" height="40.0" fill="#181825"/>
+    <line x1="32.0" y1="127.0" x2="1248.0" y2="127.0" stroke="#45475a" stroke-width="1"/>
+    <circle cx="52.0" cy="107.0" r="5.5" fill="#ff5f56"/>
+    <circle cx="70.0" cy="107.0" r="5.5" fill="#ffbd2e"/>
+    <circle cx="88.0" cy="107.0" r="5.5" fill="#27c93f"/>
+    <text x="593.72" y="111.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#e6ecff" font-weight="700">src/dijkstra.py</tspan></text>
+    <rect x="1178.2" y="97.0" width="55.8" height="20.0" rx="5" fill="#1e1e2e" stroke="#45475a" stroke-width="0.9"/>
+    <text x="1186.23" y="111.00" font-size="11.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#a6adc8" font-weight="700">python</tspan></text>
+    <rect x="32.0" y="127.0" width="1216.0" height="104.0" fill="#1a1a28"/>
+    <line x1="32.0" y1="231.0" x2="1248.0" y2="231.0" stroke="#45475a" stroke-width="1" stroke-opacity="0.7"/>
+    <text x="52.00" y="160.09" font-size="21.84" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#e6ecff" font-weight="700">Dijkstra Shortest Path · Weighted Graph Relaxation</tspan></text>
+    <text x="52.00" y="182.41" font-size="16.38" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#a6adc8">Step 3 · Pop D (d=5): shortest path A -&gt; B -&gt; D (cost 5) locked</tspan></text>
+    <g id="header-badges-s2" opacity="1.000">
+      <rect x="52.0" y="196.0" width="108.9" height="22.0" rx="11.0" ry="11.0" fill="#3b4746" stroke="#a6e3a1" stroke-opacity="0.52" stroke-width="1"/>
+      <text x="61.00" y="211.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#b1e6ac" font-weight="700">O((V+E) log V)</tspan></text>
+      <rect x="167.9" y="196.0" width="112.7" height="22.0" rx="11.0" ry="11.0" fill="#423b58" stroke="#cba6f7" stroke-opacity="0.52" stroke-width="1"/>
+      <text x="176.87" y="211.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#d1b1f8" font-weight="700">Greedy + Heap</tspan></text>
+      <rect x="287.6" y="196.0" width="56.7" height="22.0" rx="11.0" ry="11.0" fill="#344656" stroke="#89dceb" stroke-opacity="0.52" stroke-width="1"/>
+      <text x="296.55" y="211.42" font-size="13.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#97e0ed" font-weight="700">Graph</tspan></text>
+    </g>
+    <g id="progress-badge-s2" opacity="1.000">
+      <rect x="1159.5" y="166.1" width="68.5" height="25.9" rx="12.9" ry="12.9" fill="#cba6f7" fill-opacity="0.161" stroke="#cba6f7" stroke-opacity="0.55" stroke-width="1.1"/>
+      <text x="1169.47" y="183.71" font-size="13.86" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#d1b1f8" font-weight="700">03 / 03</tspan></text>
+    </g>
+    <rect x="36.0" y="275.0" width="697.0" height="36.0" rx="4" fill="#a6e3a1" fill-opacity="0.140"/>
+    <rect x="36.0" y="275.0" width="4" height="36.0" rx="2" fill="#a6e3a1"/>
+    <g class="execution-cursor" opacity="1.000">
+      <polygon points="44.5,286.8 53.0,293.0 44.5,299.2" fill="#cba6f7"/>
+    </g>
+    <text x="85.2" y="268.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#898fae" fill-opacity="0.40">1</text>
+    <text x="115.20" y="268.56" font-size="21.00" xml:space="preserve" fill-opacity="0.40"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cba6f7" font-weight="700">while</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> pq</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#bac2de">:</tspan></text>
+    <text x="85.2" y="300.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#898fae">2</text>
+    <text x="115.20" y="300.56" font-size="21.00" xml:space="preserve"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">  d, u </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#89dceb">=</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#89b4fa">heapq.heappop(pq)</tspan></text>
+    <text x="85.2" y="332.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#898fae" fill-opacity="0.40">3</text>
+    <text x="115.20" y="332.56" font-size="21.00" xml:space="preserve" fill-opacity="0.40"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">  </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cba6f7" font-weight="700">if</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> d </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#89dceb">&gt;</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> dist</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#bac2de">[</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">u</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#bac2de">]:</tspan></text>
+    <text x="85.2" y="364.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#898fae" fill-opacity="0.40">4</text>
+    <text x="115.20" y="364.56" font-size="21.00" xml:space="preserve" fill-opacity="0.40"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">    </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cba6f7" font-weight="700">continue</tspan></text>
+    <text x="85.2" y="396.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#898fae" fill-opacity="0.40">5</text>
+    <text x="115.20" y="396.56" font-size="21.00" xml:space="preserve" fill-opacity="0.40"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">  </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cba6f7" font-weight="700">for</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> v</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#bac2de">,</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> w </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cba6f7" font-weight="700">in</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> graph</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#bac2de">[</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">u</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#bac2de">]:</tspan></text>
+    <text x="85.2" y="428.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#898fae" fill-opacity="0.40">6</text>
+    <text x="115.20" y="428.56" font-size="21.00" xml:space="preserve" fill-opacity="0.40"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">    </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cba6f7" font-weight="700">if</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> d </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#89dceb">+</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> w </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#89dceb">&lt;</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> dist</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#bac2de">[</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">v</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#bac2de">]:</tspan></text>
+    <text x="85.2" y="460.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#898fae" fill-opacity="0.40">7</text>
+    <text x="115.20" y="460.56" font-size="21.00" xml:space="preserve" fill-opacity="0.40"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">      dist</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#bac2de">[</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">v</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#bac2de">]</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#89dceb">=</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> d </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#89dceb">+</tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4"> w</tspan></text>
+    <text x="85.2" y="492.6" text-anchor="end" font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" font-size="17.9" fill="#898fae" fill-opacity="0.40">8</text>
+    <text x="115.20" y="492.56" font-size="21.00" xml:space="preserve" fill-opacity="0.40"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4">      </tspan><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#89b4fa">heapq.heappush(pq, (dist[v], v))</tspan></text>
+    <g class="value-lens" opacity="1.000">
+      <line x1="448.8" y1="293.0" x2="457.8" y2="293.0" stroke="#a6e3a1" stroke-opacity="0.38" stroke-width="1" stroke-dasharray="2,2"/>
+      <rect x="460.8" y="281.2" width="179.8" height="23.5" rx="6" ry="6" fill="#a6e3a1" fill-opacity="0.203" stroke="#a6e3a1" stroke-opacity="0.92" stroke-width="1.4"/>
+      <circle cx="471.8" cy="293.0" r="3.2" fill="#a6e3a1"/>
+      <text x="482.80" y="298.27" font-size="15.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#b1e6ac" font-weight="700">u=D, optimal d=5</tspan></text>
+    </g>
+    <g id="visual-panel-s2" opacity="1.000">
+      <rect x="737.0" y="231.0" width="511.0" height="401.6" fill="#1b1b29"/>
+      <line x1="737.0" y1="231.0" x2="737.0" y2="632.6" stroke="#45475a" stroke-width="1"/>
+      <text x="755.00" y="256.60" font-size="14.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#a6adc8" font-weight="700">SHORTEST PATH · RELAXATION</tspan></text>
+      <g class="visual-graph">
+      <text x="755.00" y="281.05" font-size="14.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#e6ecff" font-weight="700">G</tspan></text>
+        <g opacity="0.360">
+          <path d="M 962.4 372.5 Q 908.3 374.6 869.3 404.8" fill="none" stroke="#45475a" stroke-width="1.2" stroke-linecap="round"/>
+        <polygon points="865.5,407.7 868.2,401.4 872.3,406.7" fill="#45475a"/>
+          <rect x="902.1" y="373.3" width="18.0" height="18.0" rx="4" ry="4" fill="#1b1b29" stroke="#45475a" stroke-width="1"/>
+          <text x="907.53" y="386.43" font-size="12.00" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#a6adc8">6</tspan></text>
+        </g>
+        <g opacity="0.360">
+          <line x1="868.9" y1="429.2" x2="959.2" y2="462.1" stroke="#45475a" stroke-width="1.2" stroke-linecap="round"/>
+        <polygon points="963.7,463.7 956.9,464.8 959.2,458.5" fill="#45475a"/>
+          <rect x="907.3" y="437.5" width="18.0" height="18.0" rx="4" ry="4" fill="#1b1b29" stroke="#45475a" stroke-width="1"/>
+          <text x="912.70" y="450.54" font-size="12.00" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#a6adc8">5</tspan></text>
+        </g>
+        <g opacity="0.360">
+          <line x1="1006.3" y1="464.4" x2="1111.3" y2="430.0" stroke="#45475a" stroke-width="1.2" stroke-linecap="round"/>
+        <polygon points="1115.9,428.5 1111.2,433.6 1109.2,427.2" fill="#45475a"/>
+          <rect x="1052.1" y="437.5" width="18.0" height="18.0" rx="4" ry="4" fill="#1b1b29" stroke="#45475a" stroke-width="1"/>
+          <text x="1057.48" y="450.54" font-size="12.00" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#a6adc8">1</tspan></text>
+        </g>
+        <g opacity="0.980">
+          <path d="M 870.2 420.6 Q 924.3 418.5 963.3 388.3" fill="none" stroke="#a6e3a1" stroke-width="2.4" stroke-linecap="round"/>
+        <polygon points="967.1,385.4 964.4,391.7 960.3,386.4" fill="#a6e3a1"/>
+          <rect x="912.5" y="401.7" width="18.0" height="18.0" rx="4" ry="4" fill="#3b4746" stroke="#a6e3a1" stroke-width="1"/>
+          <text x="917.87" y="414.81" font-size="12.00" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#b1e6ac" font-weight="700">2</tspan></text>
+        </g>
+        <g opacity="0.980">
+          <line x1="1006.3" y1="378.6" x2="1111.3" y2="413.0" stroke="#a6e3a1" stroke-width="2.4" stroke-linecap="round"/>
+        <polygon points="1115.9,414.5 1109.2,415.8 1111.2,409.4" fill="#a6e3a1"/>
+          <rect x="1052.1" y="387.5" width="18.0" height="18.0" rx="4" ry="4" fill="#3b4746" stroke="#a6e3a1" stroke-width="1"/>
+          <text x="1057.48" y="400.62" font-size="12.00" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#b1e6ac" font-weight="700">3</tspan></text>
+        </g>
+        <g opacity="1.000">
+          <circle cx="847.7" cy="421.5" r="21.0" fill="#394545" stroke="#a6e3a1" stroke-opacity="1.00" stroke-width="1.7"/>
+          <text x="843.37" y="426.43" font-size="14.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4" font-weight="700">A</tspan></text>
+          <rect x="832.4" y="447.0" width="30.7" height="17.5" rx="4" ry="4" fill="#3b4746" stroke="#a6e3a1" stroke-opacity="0.85" stroke-width="1"/>
+          <text x="837.37" y="459.66" font-size="11.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#b1e6ac" font-weight="700">d=0</tspan></text>
+        </g>
+        <g opacity="1.000">
+          <circle cx="984.9" cy="371.6" r="21.0" fill="#394545" stroke="#a6e3a1" stroke-opacity="1.00" stroke-width="1.7"/>
+          <text x="980.53" y="376.51" font-size="14.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4" font-weight="700">B</tspan></text>
+          <rect x="969.5" y="397.1" width="30.7" height="17.5" rx="4" ry="4" fill="#3b4746" stroke="#a6e3a1" stroke-opacity="0.85" stroke-width="1"/>
+          <text x="974.53" y="409.74" font-size="11.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#b1e6ac" font-weight="700">d=2</tspan></text>
+        </g>
+        <g opacity="1.000">
+          <circle cx="984.9" cy="471.4" r="21.0" fill="#334454" stroke="#89dceb" stroke-opacity="1.00" stroke-width="1.7"/>
+          <text x="980.53" y="476.35" font-size="14.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4" font-weight="700">C</tspan></text>
+          <rect x="969.5" y="496.9" width="30.7" height="17.5" rx="4" ry="4" fill="#344656" stroke="#89dceb" stroke-opacity="0.85" stroke-width="1"/>
+          <text x="974.53" y="509.58" font-size="11.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#97e0ed" font-weight="700">d=5</tspan></text>
+        </g>
+        <g opacity="1.000">
+          <circle cx="1137.3" cy="421.5" r="21.0" fill="#394545" stroke="#a6e3a1" stroke-opacity="1.00" stroke-width="2.2"/>
+          <circle cx="1151.6" cy="407.2" r="2.8" fill="#a6e3a1"/>
+          <text x="1132.93" y="426.43" font-size="14.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#cdd6f4" font-weight="700">D</tspan></text>
+          <rect x="1121.9" y="447.0" width="30.7" height="17.5" rx="4" ry="4" fill="#3b4746" stroke="#a6e3a1" stroke-opacity="0.85" stroke-width="1"/>
+          <text x="1126.93" y="459.66" font-size="11.50" xml:space="preserve" font-variant-ligatures="none"><tspan font-family="&#39;JetBrains Mono&#39;, &#39;Noto Sans SC&#39;, monospace" fill="#b1e6ac" font-weight="700">d=5</tspan></text>
+        </g>
+        <line x1="1137.3" y1="390.5" x2="1137.3" y2="394.3" stroke="#a6e3a1" stroke-width="1.5" stroke-linecap="round"/>
+        <polygon points="1137.3,398.5 1134.4,393.3 1140.2,393.3" fill="#a6e3a1"/>
+        <g class="visual-pointer" data-pointer="u">
+          <rect x="1126.3" y="370.5" width="22.0" height="20.0" rx="10.0" ry="10.0" fill="#a6e3a1"/>
+          <text x="1133.54" y="384.58" font-size="12.00" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f172a" font-weight="700">u</tspan></text>
+        </g>
+      </g>
+      <rect x="755.0" y="564.5" width="475.0" height="54.1" rx="6" ry="6" fill="#344656" stroke="#89dceb" stroke-opacity="0.38" stroke-width="1"/>
+      <rect x="756.0" y="565.5" width="3.5" height="52.1" rx="1.8" fill="#89dceb"/>
+      <text x="769.00" y="585.26" font-size="14.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#97e0ed">All non-negative weights -&gt; first pop of D guarantees optimal </tspan></text>
+      <text x="769.00" y="605.26" font-size="14.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#97e0ed">dist[D] = 5</tspan></text>
+    </g>
+  </g>
+  <rect x="32.0" y="87.0" width="1216.0" height="545.6" rx="12.0" ry="12.0" fill="none" stroke="#45475a" stroke-width="1.2"/>
+</svg>
+
+        </div>
+      </div>
+    </section>
+    <nav class="cc-controls" aria-label="CodeCard playback controls">
+      <div class="cc-bar-row">
+        <div class="cc-group">
+          <button type="button" class="cc-btn" id="cc-prev" title="Previous step (Left Arrow)" aria-label="Previous step">&#9664; Prev</button>
+          <button type="button" class="cc-btn cc-btn-primary" id="cc-play" title="Play / Pause (Space)" aria-label="Play or pause">&#9654; Play</button>
+          <button type="button" class="cc-btn" id="cc-next" title="Next step (Right Arrow)" aria-label="Next step">Next &#9654;</button>
+          <button type="button" class="cc-btn" id="cc-loop" aria-pressed="false" title="Toggle loop playback">Loop</button>
+          <select class="cc-select" id="cc-speed" aria-label="Playback speed" title="Playback speed">
+            <option value="0.5">0.5x</option>
+            <option value="1" selected>1.0x</option>
+            <option value="1.5">1.5x</option>
+            <option value="2">2.0x</option>
+          </select>
+        </div>
+        <div class="cc-status">
+          <span class="cc-counter" id="cc-counter">1 / 3</span>
+          <span class="cc-step-label" id="cc-step-label">Step 1 · Pop A (d=0), relax A -&gt; B (w=2) and A -&gt; C (w=5)</span>
+        </div>
+        <div class="cc-group">
+          <button type="button" class="cc-btn" id="cc-copy" title="Copy current step source code (C)">Copy Code</button>
+          <button type="button" class="cc-btn" id="cc-fs" title="Toggle fullscreen (F)">Fullscreen</button>
+        </div>
+      </div>
+      <div class="cc-scrubber" id="cc-scrubber" role="tablist" aria-label="Walkthrough steps"><button type="button" class="cc-dot is-active" data-goto="0" title="Step 1 · Pop A (d=0), relax A -&gt; B (w=2) and A -&gt; C (w=5)" aria-label="Step 1: Step 1 · Pop A (d=0), relax A -&gt; B (w=2) and A -&gt; C (w=5)" aria-current="step"></button><button type="button" class="cc-dot" data-goto="1" title="Step 2 · Pop min B (d=2), relax B -&gt; D (2 + 3 = 5)" aria-label="Step 2: Step 2 · Pop min B (d=2), relax B -&gt; D (2 + 3 = 5)"></button><button type="button" class="cc-dot" data-goto="2" title="Step 3 · Pop D (d=5): shortest path A -&gt; B -&gt; D (cost 5) locked" aria-label="Step 3: Step 3 · Pop D (d=5): shortest path A -&gt; B -&gt; D (cost 5) locked"></button></div>
+    </nav>
+    <p class="cc-kbd-hint">Shortcuts: &larr;/&rarr; Step &middot; Space Play/Pause &middot; 1-9 Jump &middot; Home/End &middot; C Copy &middot; F Fullscreen</p>
+  </main>
+  <script type="application/json" id="cc-data">{"autoplay":false,"embed":false,"initialStep":0,"slug":"algorithm-dijkstra","stepCount":3,"steps":[{"code":"while pq:\n  d, u = heapq.heappop(pq)\n  if d > dist[u]:\n    continue\n  for v, w in graph[u]:\n    if d + w < dist[v]:\n      dist[v] = d + w\n      heapq.heappush(pq, (dist[v], v))\n","duration_ms":2400,"filename":"src/dijkstra.py","id":"relax_from_a","index":0,"language":"python","note":"Settled A (d=0): discover B (d=2) and C (d=5)","title":"Step 1 · Pop A (d=0), relax A -> B (w=2) and A -> C (w=5)"},{"code":"while pq:\n  d, u = heapq.heappop(pq)\n  if d > dist[u]:\n    continue\n  for v, w in graph[u]:\n    if d + w < dist[v]:\n      dist[v] = d + w\n      heapq.heappush(pq, (dist[v], v))\n","duration_ms":2600,"filename":"src/dijkstra.py","id":"relax_from_b","index":1,"language":"python","note":"B (d=2) is settled; relaxing B -> D lowers dist[D] from ∞ to 5","title":"Step 2 · Pop min B (d=2), relax B -> D (2 + 3 = 5)"},{"code":"while pq:\n  d, u = heapq.heappop(pq)\n  if d > dist[u]:\n    continue\n  for v, w in graph[u]:\n    if d + w < dist[v]:\n      dist[v] = d + w\n      heapq.heappush(pq, (dist[v], v))\n","duration_ms":2800,"filename":"src/dijkstra.py","id":"settle_d","index":2,"language":"python","note":"All non-negative weights -> first pop of D guarantees optimal dist[D] = 5","title":"Step 3 · Pop D (d=5): shortest path A -> B -> D (cost 5) locked"}],"subtitle":"Find shortest distances from source A across a directed weighted graph","title":"Dijkstra Shortest Path · Weighted Graph Relaxation"}</script>
+  <script>(function(){
+"use strict";
+var el=function(id){return document.getElementById(id);};
+var de=el("cc-data"),d;
+if(!de)return;
+try{d=JSON.parse(de.textContent||"{}");}catch(_){return;}
+var st=Array.isArray(d.steps)?d.steps:[],n=st.length;
+if(!n)return;
+var sl=[].slice.call(document.querySelectorAll(".cc-slide"));
+var dt=[].slice.call(document.querySelectorAll(".cc-dot"));
+var prev=el("cc-prev"),next=el("cc-next"),play=el("cc-play"),loop=el("cc-loop"),
+    spd=el("cc-speed"),cnt=el("cc-counter"),lbl=el("cc-step-label"),
+    cp=el("cc-copy"),fs=el("cc-fs"),root=el("cc-player");
+var i=Math.max(0,Math.min(n-1,Number(d.initialStep)||0)),on=false,lp=false,rate=1,tm=null;
+function stopT(){if(tm!==null){clearTimeout(tm);tm=null;}}
+function sync(){
+  for(var a=0;a<sl.length;a++){var act=a===i;sl[a].hidden=!act;sl[a].classList.toggle("is-active",act);}
+  for(var b=0;b<dt.length;b++){
+    var da=b===i;dt[b].classList.toggle("is-active",da);
+    if(da)dt[b].setAttribute("aria-current","step");else dt[b].removeAttribute("aria-current");
+  }
+  var c=st[i]||{};
+  if(cnt)cnt.textContent=(i+1)+" / "+n;
+  if(lbl)lbl.textContent=c.title||("Step "+(i+1));
+  if(prev)prev.disabled=!lp&&i<=0;
+  if(next)next.disabled=!lp&&i>=n-1;
+  if(play){play.textContent=on?"\u23F8 Pause":"\u25B6 Play";play.setAttribute("aria-pressed",on?"true":"false");}
+  if(loop)loop.setAttribute("aria-pressed",lp?"true":"false");
+}
+function tick(){
+  stopT();if(!on||n<=1)return;
+  var ms=Math.max(250,Math.round((Number(st[i]&&st[i].duration_ms)||2400)/rate));
+  tm=setTimeout(function(){
+    if(i+1<n){i++;sync();tick();}
+    else if(lp){i=0;sync();tick();}
+    else{on=false;sync();}
+  },ms);
+}
+function go(t,halt){
+  if(halt){on=false;stopT();}
+  i=(lp&&n>1)?((t%n)+n)%n:Math.max(0,Math.min(n-1,t));
+  sync();if(on)tick();
+}
+function toggle(){
+  if(n<=1)return;
+  if(on){on=false;stopT();}else{if(i>=n-1)i=0;on=true;tick();}
+  sync();
+}
+function cpFallback(txt,ok){
+  var ta=document.createElement("textarea");ta.value=txt;ta.setAttribute("readonly","");
+  ta.style.cssText="position:fixed;opacity:0";document.body.appendChild(ta);ta.select();
+  try{document.execCommand("copy");ok();}catch(_){}
+  document.body.removeChild(ta);
+}
+function copyCode(){
+  var txt=(st[i]&&typeof st[i].code==="string")?st[i].code:"";
+  if(!txt||!cp)return;
+  var ok=function(){
+    cp.textContent="Copied \u2713";cp.classList.add("is-copied");
+    setTimeout(function(){cp.textContent="Copy Code";cp.classList.remove("is-copied");},1400);
+  };
+  if(navigator.clipboard&&navigator.clipboard.writeText)
+    navigator.clipboard.writeText(txt).then(ok,function(){cpFallback(txt,ok);});
+  else cpFallback(txt,ok);
+}
+function full(){
+  if(!root)return;
+  if(document.fullscreenElement){if(document.exitFullscreen)document.exitFullscreen();}
+  else if(root.requestFullscreen)root.requestFullscreen();
+}
+if(prev)prev.addEventListener("click",function(){go(i-1,true);});
+if(next)next.addEventListener("click",function(){go(i+1,true);});
+if(play)play.addEventListener("click",toggle);
+if(loop)loop.addEventListener("click",function(){lp=!lp;sync();});
+if(spd)spd.addEventListener("change",function(){var v=parseFloat(spd.value);if(isFinite(v)&&v>0){rate=v;if(on)tick();}});
+if(cp)cp.addEventListener("click",copyCode);
+if(fs)fs.addEventListener("click",full);
+dt.forEach(function(btn){btn.addEventListener("click",function(){var t=parseInt(btn.getAttribute("data-goto")||"0",10);if(isFinite(t))go(t,true);});});
+document.addEventListener("keydown",function(e){
+  var tg=e.target&&e.target.tagName?e.target.tagName.toLowerCase():"";
+  if(tg==="input"||tg==="textarea"||tg==="select"||e.metaKey||e.ctrlKey||e.altKey)return;
+  if(e.key==="ArrowLeft"){e.preventDefault();go(i-1,true);}
+  else if(e.key==="ArrowRight"){e.preventDefault();go(i+1,true);}
+  else if(e.key===" "||e.code==="Space"){e.preventDefault();toggle();}
+  else if(e.key==="Home"){e.preventDefault();go(0,true);}
+  else if(e.key==="End"){e.preventDefault();go(n-1,true);}
+  else if(e.key==="c"||e.key==="C"){copyCode();}
+  else if(e.key==="f"||e.key==="F"){full();}
+  else if(e.key>="1"&&e.key<="9"){var k=parseInt(e.key,10)-1;if(k<n){e.preventDefault();go(k,true);}}
+});
+sync();
+if(d.autoplay&&n>1){on=true;sync();tick();}
+})();</script>
+</body>
+</html>
