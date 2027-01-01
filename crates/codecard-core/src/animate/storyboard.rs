@@ -268,8 +268,9 @@ fn build_sequence_storyboard(
   let fixed_h = doc.canvas.height.or(preset_h).map(|v| v as f32);
 
   // Compute sequence-wide gutter invariants so `code_x` never jumps horizontally when a step
-  // adds diff markers or crosses a 9->100 line-count boundary.
+  // adds diff markers, execution cursor (`▶`), or crosses a 9->100 line-count boundary.
   let any_diff_marks = seq.steps.iter().any(|s| !s.diff.is_empty());
+  let any_cursor = seq.steps.iter().any(|s| s.cursor.is_some());
   let max_digits = (0..seq.steps.len())
     .map(|idx| {
       let line_count = seq.resolved_code(idx).unwrap_or("").lines().count() as u32;
@@ -283,22 +284,25 @@ fn build_sequence_storyboard(
     .max()
     .unwrap_or(2);
 
-  // Pass 1: measure every step's natural adaptive font size & canvas width with locked gutter.
+  // Pass 1: measure every step's natural adaptive font size, canvas width & visual dock side.
   // Cover steps use hero display typography and must not pull down code font sizing across steps.
   let pass1_overrides = StepLayoutOverrides {
     font_size: None,
     canvas_width: None,
     min_gutter_digits: Some(max_digits),
     reserve_diff_gutter: any_diff_marks,
-    ..StepLayoutOverrides::default()
+    reserve_cursor_gutter: any_cursor,
+    visual_side: None,
+    visual_min_height: None,
+    skip_vertical_center: true,
   };
-  let mut pass1_overrides = pass1_overrides;
-  pass1_overrides.skip_vertical_center = true;
 
   let mut layouts = Vec::with_capacity(seq.steps.len());
   let mut unified_code_font = f32::INFINITY;
   let mut unified_any_font = f32::INFINITY;
   let mut unified_width = 0.0f32;
+  let mut any_visual_bottom = false;
+  let mut any_visual_right = false;
 
   for idx in 0..seq.steps.len() {
     let layout = layout_document_step_with_overrides(doc, idx, pass1_overrides, text_engine, mode)?;
@@ -307,6 +311,12 @@ fn build_sequence_storyboard(
     }
     unified_any_font = unified_any_font.min(layout.effective_font_size);
     unified_width = unified_width.max(layout.canvas_width);
+    if let Some(ref vis) = layout.visual {
+      match vis.side {
+        crate::visual::VisualDockSide::Bottom => any_visual_bottom = true,
+        crate::visual::VisualDockSide::Right => any_visual_right = true,
+      }
+    }
     layouts.push(layout);
   }
   let unified_font = if unified_code_font.is_finite() {
@@ -314,23 +324,57 @@ fn build_sequence_storyboard(
   } else {
     unified_any_font
   };
+  let unified_visual_side = if any_visual_bottom {
+    Some(crate::visual::VisualDockSide::Bottom)
+  } else if any_visual_right {
+    Some(crate::visual::VisualDockSide::Right)
+  } else {
+    None
+  };
 
-  // Pass 2: re-layout any step whose font size or canvas width differed from the unified lock.
+  // Pass 2a: align font size, canvas width, and visual dock side across all steps.
   let pass2_overrides = StepLayoutOverrides {
     font_size: Some(unified_font),
     canvas_width: Some(unified_width),
     min_gutter_digits: Some(max_digits),
     reserve_diff_gutter: any_diff_marks,
+    reserve_cursor_gutter: any_cursor,
+    visual_side: unified_visual_side,
+    visual_min_height: None,
     skip_vertical_center: true,
-    ..StepLayoutOverrides::default()
   };
 
   for (idx, layout) in layouts.iter_mut().enumerate() {
     let font_diff =
       layout.cover.is_none() && (layout.effective_font_size - unified_font).abs() > 0.01;
     let width_diff = (layout.canvas_width - unified_width).abs() > 0.5;
-    if font_diff || width_diff {
+    let side_diff = layout
+      .visual
+      .as_ref()
+      .is_some_and(|v| unified_visual_side.is_some_and(|side| v.side != side));
+    if font_diff || width_diff || side_diff {
       *layout = layout_document_step_with_overrides(doc, idx, pass2_overrides, text_engine, mode)?;
+    }
+  }
+
+  // Pass 2b: lock a uniform visual panel height across all steps carrying a visual dock
+  // so bottom/right panels stay rock-steady (0px jitter) through Magic Move transitions.
+  let max_visual_h = layouts
+    .iter()
+    .filter_map(|l| l.visual.as_ref().map(|v| v.rect.h))
+    .fold(0.0f32, f32::max);
+  if max_visual_h > 0.0 {
+    let pass2b_overrides = StepLayoutOverrides {
+      visual_min_height: Some(max_visual_h),
+      ..pass2_overrides
+    };
+    for (idx, layout) in layouts.iter_mut().enumerate() {
+      if let Some(ref vis) = layout.visual
+        && (vis.rect.h - max_visual_h).abs() > 0.5
+      {
+        *layout =
+          layout_document_step_with_overrides(doc, idx, pass2b_overrides, text_engine, mode)?;
+      }
     }
   }
 

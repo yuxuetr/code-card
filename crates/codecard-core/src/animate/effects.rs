@@ -10,9 +10,9 @@ use std::fmt::Write as _;
 use crate::ir::{CameraMode, FocusMode, ShadowStyle, Tone};
 use crate::layout::{CardLayout, FocusGroupLayout, PaneLayout, PaneRow, Rect};
 use crate::render::{
-  SvgTarget, emit_backdrop_defs, emit_canvas_background, emit_chrome, emit_inline_callout,
-  emit_layered_shadow, emit_progress_badge, emit_side_callout, emit_terminal, emit_text_runs,
-  emit_value_lens, escape_xml, lerp_color,
+  SvgTarget, emit_backdrop_defs, emit_canvas_background, emit_chrome, emit_execution_cursor,
+  emit_header_badges, emit_inline_callout, emit_layered_shadow, emit_progress_badge,
+  emit_side_callout, emit_terminal, emit_text_runs, emit_value_lens, escape_xml, lerp_color,
 };
 use crate::text::TextRenderMode;
 use crate::theme::{Color, ResolvedTheme};
@@ -791,6 +791,7 @@ pub fn render_typewriter_svg(
         "    ",
       );
     }
+    emit_header_badges(&mut svg, &hdr.badges, theme, 1.0, text_mode);
     if let Some(ref pb) = layout.progress_badge
       && !pb.in_card
     {
@@ -876,6 +877,7 @@ pub fn render_typewriter_svg(
         "    ",
       );
     }
+    emit_header_badges(&mut svg, &hdr.badges, theme, 1.0, text_mode);
   }
 
   if let Some(ref pb) = layout.progress_badge
@@ -1021,12 +1023,42 @@ pub fn render_typewriter_svg(
       );
     }
 
-    // Pop callouts and value lenses in smoothly during the final 25% of the typewriter transition.
+    // Pop callouts, cursor, and value lenses in smoothly during the final 25% of typewriter.
     if p > 0.75 {
-      let pop_p = 0.42 + ((p - 0.75) / 0.25).clamp(0.0, 1.0) * 0.58;
+      let pop_u = ((p - 0.75) / 0.25).clamp(0.0, 1.0);
+      let pop_p = 0.42 + pop_u * 0.58;
+      if let Some(cursor_idx) = pane.cursor_line
+        && let Some(PaneRow::Code(row)) = pane
+          .rows
+          .iter()
+          .find(|r| matches!(r, PaneRow::Code(c) if c.source_line_idx == cursor_idx && !c.is_continuation))
+      {
+        emit_execution_cursor(
+          &mut svg,
+          pane.rect.x,
+          pane.rect.w,
+          row.y,
+          row.height,
+          row.focus_group_idx.is_some(),
+          theme,
+          ease_in_out_cubic(pop_u),
+        );
+      }
       emit_animated_value_lenses(&mut svg, None, Some(pane), theme, pop_p, text_mode);
       emit_animated_callouts(&mut svg, None, Some(pane), theme, pop_p, text_mode);
     }
+  }
+
+  // Slide visual dock in smoothly during the final 30%.
+  if let Some(ref vis) = layout.visual
+    && p > 0.70
+  {
+    let u = ((p - 0.70) / 0.30).clamp(0.0, 1.0);
+    let op = ease_in_out_cubic(u);
+    let slide_y = (1.0 - ease_magic_move(u)) * vis.rect.h.min(32.0);
+    let _ = writeln!(svg, r##"    <g transform="translate(0 {slide_y:.2})">"##);
+    crate::visual::emit_visual_panel(&mut svg, vis, theme, op, Some(u), text_mode);
+    svg.push_str("    </g>\n");
   }
 
   // Slide terminal dock in smoothly during the final 30%.

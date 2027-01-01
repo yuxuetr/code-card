@@ -12,7 +12,8 @@ use crate::ir::{ChromeStyle, ShadowStyle, Tone, TransitionKind};
 use crate::layout::{CardLayout, CodeRowLayout, PaneLayout, PaneRow, Rect};
 use crate::render::{
   SvgTarget, emit_backdrop_defs, emit_canvas_background, emit_chrome, emit_chrome_tabs,
-  emit_layered_shadow, emit_progress_badge, emit_terminal, emit_text_runs, escape_xml, lerp_color,
+  emit_execution_cursor, emit_header_badges, emit_layered_shadow, emit_progress_badge,
+  emit_terminal, emit_text_runs, escape_xml, lerp_color,
 };
 use crate::text::{ShapedRun, TextRenderMode};
 use crate::theme::Color;
@@ -683,6 +684,7 @@ pub fn render_magic_move_svg_with_effects(
       );
     }
     emit_crossfaded_subtitle(&mut svg, from_layout, to_layout, fade_t, text_mode);
+    emit_header_badges(&mut svg, &hdr.badges, theme, 1.0, text_mode);
     emit_crossfaded_progress_badge(&mut svg, from_layout, to_layout, false, fade_t, text_mode);
     svg.push_str("  </g>\n");
   } else {
@@ -761,6 +763,7 @@ pub fn render_magic_move_svg_with_effects(
       );
     }
     emit_crossfaded_subtitle(&mut svg, from_layout, to_layout, fade_t, text_mode);
+    emit_header_badges(&mut svg, &hdr.badges, theme, 1.0, text_mode);
   }
 
   emit_crossfaded_progress_badge(&mut svg, from_layout, to_layout, true, fade_t, text_mode);
@@ -771,6 +774,15 @@ pub fn render_magic_move_svg_with_effects(
   // Smoothly gliding spotlight / box / popout focus bands behind code tokens.
   let band_states = evaluate_focus_bands(focus_bands, theme, p);
   emit_animated_focus_bands(&mut svg, &band_states);
+
+  // Smoothly gliding debugger-style `▶` execution cursor (`cursor`).
+  emit_animated_execution_cursor(
+    &mut svg,
+    from_layout.panes.first(),
+    to_layout.panes.first(),
+    theme,
+    p,
+  );
 
   // Smoothly crossfade line numbers.
   if plan.show_line_numbers {
@@ -835,6 +847,16 @@ pub fn render_magic_move_svg_with_effects(
     &mut svg,
     from_layout.panes.first(),
     to_layout.panes.first(),
+    theme,
+    p,
+    text_mode,
+  );
+
+  // Animated declarative algorithm data-structure visual dock (gliding pointers, ranges, pulses).
+  crate::visual::emit_animated_visual_panel(
+    &mut svg,
+    from_layout.visual.as_ref(),
+    to_layout.visual.as_ref(),
     theme,
     p,
     text_mode,
@@ -1747,6 +1769,62 @@ fn emit_crossfaded_subtitle(
         );
       }
     }
+  }
+}
+
+fn emit_animated_execution_cursor(
+  svg: &mut String,
+  from_pane: Option<&PaneLayout>,
+  to_pane: Option<&PaneLayout>,
+  theme: &crate::theme::ResolvedTheme,
+  p: f32,
+) {
+  fn cursor_row(pane: Option<&PaneLayout>) -> Option<(&PaneLayout, &CodeRowLayout)> {
+    let pane = pane?;
+    let idx = pane.cursor_line?;
+    pane.rows.iter().find_map(|r| match r {
+      PaneRow::Code(c) if c.source_line_idx == idx && !c.is_continuation => Some((pane, c)),
+      _ => None,
+    })
+  }
+
+  let move_t = ease_magic_move(p);
+  let fade_t = ease_in_out_cubic(p);
+
+  match (cursor_row(from_pane), cursor_row(to_pane)) {
+    (Some((fp, fr)), Some((tp, tr))) => {
+      let x = lerp(fp.rect.x, tp.rect.x, move_t);
+      let w = lerp(fp.rect.w, tp.rect.w, move_t);
+      let y = lerp(fr.y, tr.y, move_t);
+      let h = lerp(fr.height, tr.height, move_t);
+      let has_focus = fr.focus_group_idx.is_some() || tr.focus_group_idx.is_some();
+      emit_execution_cursor(svg, x, w, y, h, has_focus, theme, 1.0);
+    }
+    (None, Some((tp, tr))) => {
+      emit_execution_cursor(
+        svg,
+        tp.rect.x,
+        tp.rect.w,
+        tr.y,
+        tr.height,
+        tr.focus_group_idx.is_some(),
+        theme,
+        fade_t,
+      );
+    }
+    (Some((fp, fr)), None) => {
+      emit_execution_cursor(
+        svg,
+        fp.rect.x,
+        fp.rect.w,
+        fr.y,
+        fr.height,
+        fr.focus_group_idx.is_some(),
+        theme,
+        1.0 - fade_t,
+      );
+    }
+    (None, None) => {}
   }
 }
 
