@@ -233,11 +233,11 @@ fn tool_definitions() -> Value {
     }),
     json!({
       "name": "codecard_init",
-      "description": "Generates a valid, 0-lint starter CodeCard IR document (`single`, `split`, `diff`, `sequence`, algorithm presets `algorithm-trace`, `algorithm-binary-search`, `algorithm-dp-knapsack`, `algorithm-monotonic-stack`, or creative presets `prompt-compare`, `log-triage`, `social-carousel`, `multi-tab-flow`) in YAML or JSON.",
+      "description": "Generates a valid, 0-lint starter CodeCard IR document (`single`, `split`, `diff`, `sequence`, algorithm presets `algorithm-trace`, `algorithm-binary-search`, `algorithm-dp-knapsack`, `algorithm-monotonic-stack`, `algorithm-binary-heap`, `algorithm-dijkstra`, or creative presets `prompt-compare`, `log-triage`, `social-carousel`, `multi-tab-flow`) in YAML or JSON.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "kind": { "type": "string", "enum": ["single", "split", "diff", "sequence", "algorithm-trace", "algorithm-binary-search", "algorithm-dp-knapsack", "algorithm-monotonic-stack", "prompt-compare", "log-triage", "social-carousel", "multi-tab-flow"] },
+          "kind": { "type": "string", "enum": ["single", "split", "diff", "sequence", "algorithm-trace", "algorithm-binary-search", "algorithm-dp-knapsack", "algorithm-monotonic-stack", "algorithm-binary-heap", "algorithm-dijkstra", "prompt-compare", "log-triage", "social-carousel", "multi-tab-flow"] },
           "slug": { "type": "string" },
           "preset": { "type": "string", "enum": ["auto", "ppt-16x9", "ppt-half", "video-16x9", "video-9x16", "social-3x4", "square", "a4-print"] },
           "theme": { "type": "string", "enum": theme_ids },
@@ -541,13 +541,15 @@ fn tool_init(args: &Value) -> Value {
     "algorithm-binary-search" => StarterKind::AlgorithmBinarySearch,
     "algorithm-dp-knapsack" => StarterKind::AlgorithmDpKnapsack,
     "algorithm-monotonic-stack" => StarterKind::AlgorithmMonotonicStack,
+    "algorithm-binary-heap" => StarterKind::AlgorithmBinaryHeap,
+    "algorithm-dijkstra" => StarterKind::AlgorithmDijkstra,
     "prompt-compare" => StarterKind::PromptCompare,
     "log-triage" => StarterKind::LogTriage,
     "social-carousel" => StarterKind::SocialCarousel,
     "multi-tab-flow" => StarterKind::MultiTabFlow,
     other => {
       return tool_err(format!(
-        "invalid kind '{other}'; expected single|split|diff|sequence|algorithm-trace|algorithm-binary-search|algorithm-dp-knapsack|algorithm-monotonic-stack|prompt-compare|log-triage|social-carousel|multi-tab-flow"
+        "invalid kind '{other}'; expected single|split|diff|sequence|algorithm-trace|algorithm-binary-search|algorithm-dp-knapsack|algorithm-monotonic-stack|algorithm-binary-heap|algorithm-dijkstra|prompt-compare|log-triage|social-carousel|multi-tab-flow"
       ));
     }
   };

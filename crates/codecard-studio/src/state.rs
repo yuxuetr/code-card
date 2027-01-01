@@ -21,11 +21,12 @@ use codecard_core::ir::{
   Anchor, AnchorRange, Annotation, AnnotationOverride, AnnotationPlacement, Backdrop, CameraMode,
   CameraSpec, CanvasConfig, CanvasPreset, Card, ChromeStyle, CodePane, CoverSpec, DiffCard,
   DiffMark, DiffMarkKind, DiffView, Document, FocusItem, FocusMode, FocusSpec, FoldRange,
-  GradientStop, LinearGradientBackdrop, MapEntry, MatrixCoord, Meta, MetaBadge, OffsetOverride,
-  Overrides, PointerPosition, SequenceCard, SequenceStep, ShadowStyle, SingleCard, SplitCard,
-  SplitLayout, TerminalDock, ThemeConfig, ThemePreset, Tone, TransitionKind, ValueLens,
-  ViewportOverride, VisualArray, VisualList, VisualMap, VisualMatrix, VisualPanel, VisualPlacement,
-  VisualPointer, VisualQueue, VisualRange, VisualStack, VisualWidget, WrapMode,
+  GradientStop, GraphEdge, GraphLayoutMode, GraphNode, GraphPointer, LinearGradientBackdrop,
+  MapEntry, MatrixCoord, Meta, MetaBadge, OffsetOverride, Overrides, PointerPosition, SequenceCard,
+  SequenceStep, ShadowStyle, SingleCard, SplitCard, SplitLayout, TerminalDock, ThemeConfig,
+  ThemePreset, Tone, TransitionKind, ValueLens, ViewportOverride, VisualArray, VisualCellHighlight,
+  VisualGraph, VisualList, VisualMap, VisualMatrix, VisualPanel, VisualPlacement, VisualPointer,
+  VisualQueue, VisualRange, VisualStack, VisualTree, VisualWidget, WrapMode,
 };
 use codecard_core::lint::{FixResult, fix_document, validate_document};
 use codecard_core::render::export::{RenderedPixmap, render_svg_to_pixmap_with_fontdb};
@@ -51,6 +52,8 @@ const SAMPLE_TRACE: &str = include_str!("../../../fixtures/algorithm-sliding-win
 const SAMPLE_BSEARCH: &str =
   include_str!("../../../fixtures/algorithm-binary-search.codecard.yaml");
 const SAMPLE_KNAPSACK: &str = include_str!("../../../fixtures/algorithm-dp-knapsack.codecard.yaml");
+const SAMPLE_HEAP: &str = include_str!("../../../fixtures/algorithm-binary-heap.codecard.yaml");
+const SAMPLE_DIJKSTRA: &str = include_str!("../../../fixtures/algorithm-dijkstra.codecard.yaml");
 const SAMPLE_TABS: &str = include_str!("../../../fixtures/multi-tab-fullstack.codecard.yaml");
 
 const MAX_HISTORY_ENTRIES: usize = 64;
@@ -130,16 +133,20 @@ pub enum VisualWidgetKind {
   Queue,
   Map,
   List,
+  Tree,
+  Graph,
 }
 
 impl VisualWidgetKind {
-  pub const ALL: [Self; 6] = [
+  pub const ALL: [Self; 8] = [
     Self::Array,
     Self::Matrix,
     Self::Stack,
     Self::Queue,
     Self::Map,
     Self::List,
+    Self::Tree,
+    Self::Graph,
   ];
 }
 
@@ -155,11 +162,13 @@ pub enum BuiltInSample {
   AlgorithmTrace,
   AlgorithmBinarySearch,
   AlgorithmDpKnapsack,
+  AlgorithmBinaryHeap,
+  AlgorithmDijkstra,
   MultiTabFlow,
 }
 
 impl BuiltInSample {
-  pub const ALL: [Self; 9] = [
+  pub const ALL: [Self; 11] = [
     Self::PptSingle,
     Self::PdfSplit,
     Self::DiffAuth,
@@ -168,6 +177,8 @@ impl BuiltInSample {
     Self::AlgorithmTrace,
     Self::AlgorithmBinarySearch,
     Self::AlgorithmDpKnapsack,
+    Self::AlgorithmBinaryHeap,
+    Self::AlgorithmDijkstra,
     Self::MultiTabFlow,
   ];
 
@@ -182,6 +193,8 @@ impl BuiltInSample {
       Self::AlgorithmTrace => "trace",
       Self::AlgorithmBinarySearch => "bsearch",
       Self::AlgorithmDpKnapsack => "knapsack",
+      Self::AlgorithmBinaryHeap => "heap",
+      Self::AlgorithmDijkstra => "dijkstra",
       Self::MultiTabFlow => "tabs",
     }
   }
@@ -199,6 +212,8 @@ impl BuiltInSample {
       "knapsack" | "dp" | "dp-knapsack" | "algorithm-dp-knapsack" => {
         Some(Self::AlgorithmDpKnapsack)
       }
+      "heap" | "tree" | "binary-heap" | "algorithm-binary-heap" => Some(Self::AlgorithmBinaryHeap),
+      "dijkstra" | "graph" | "algorithm-dijkstra" => Some(Self::AlgorithmDijkstra),
       "tabs" | "multi-tab" | "multi-tab-flow" => Some(Self::MultiTabFlow),
       _ => None,
     }
@@ -215,6 +230,8 @@ impl BuiltInSample {
       Self::AlgorithmTrace => "Algorithm · Sliding Window",
       Self::AlgorithmBinarySearch => "Algorithm · Binary Search",
       Self::AlgorithmDpKnapsack => "Algorithm · 2D DP Knapsack",
+      Self::AlgorithmBinaryHeap => "Algorithm · Binary Heap (Tree)",
+      Self::AlgorithmDijkstra => "Algorithm · Dijkstra (Graph)",
       Self::MultiTabFlow => "IDE Tabs · Multi-File Fullstack",
     }
   }
@@ -230,6 +247,8 @@ impl BuiltInSample {
       Self::AlgorithmTrace => SAMPLE_TRACE,
       Self::AlgorithmBinarySearch => SAMPLE_BSEARCH,
       Self::AlgorithmDpKnapsack => SAMPLE_KNAPSACK,
+      Self::AlgorithmBinaryHeap => SAMPLE_HEAP,
+      Self::AlgorithmDijkstra => SAMPLE_DIJKSTRA,
       Self::MultiTabFlow => SAMPLE_TABS,
     }
   }
@@ -245,6 +264,8 @@ impl BuiltInSample {
       Self::AlgorithmTrace => "algorithm-sliding-window.codecard.yaml",
       Self::AlgorithmBinarySearch => "algorithm-binary-search.codecard.yaml",
       Self::AlgorithmDpKnapsack => "algorithm-dp-knapsack.codecard.yaml",
+      Self::AlgorithmBinaryHeap => "algorithm-binary-heap.codecard.yaml",
+      Self::AlgorithmDijkstra => "algorithm-dijkstra.codecard.yaml",
       Self::MultiTabFlow => "multi-tab-fullstack.codecard.yaml",
     }
   }
@@ -3854,6 +3875,88 @@ fn default_visual_widget(kind: VisualWidgetKind) -> VisualWidget {
       highlights: Vec::new(),
       show_null: true,
     }),
+    VisualWidgetKind::Tree => VisualWidget::Tree(VisualTree {
+      label: Some("min_heap".to_owned()),
+      nodes: ["2", "5", "4", "9", "7", "8"]
+        .into_iter()
+        .map(|s| Some(s.to_owned()))
+        .collect(),
+      show_indices: true,
+      pointers: vec![VisualPointer {
+        name: "i".to_owned(),
+        index: 1,
+        tone: Tone::Accent,
+        position: PointerPosition::Top,
+      }],
+      highlights: vec![VisualCellHighlight {
+        index: 1,
+        tone: Tone::Accent,
+        changed: true,
+        dimmed: false,
+      }],
+      active_edges: vec![1],
+      tone: Tone::Accent,
+    }),
+    VisualWidgetKind::Graph => VisualWidget::Graph(VisualGraph {
+      label: Some("G".to_owned()),
+      layout: GraphLayoutMode::Coords,
+      directed: true,
+      nodes: vec![
+        GraphNode {
+          id: "A".to_owned(),
+          label: None,
+          badge: Some("d=0".to_owned()),
+          x: Some(0.14),
+          y: Some(0.50),
+          tone: Some(Tone::Success),
+          changed: false,
+          dimmed: false,
+        },
+        GraphNode {
+          id: "B".to_owned(),
+          label: None,
+          badge: Some("d=2".to_owned()),
+          x: Some(0.52),
+          y: Some(0.20),
+          tone: Some(Tone::Accent),
+          changed: true,
+          dimmed: false,
+        },
+        GraphNode {
+          id: "C".to_owned(),
+          label: None,
+          badge: Some("d=5".to_owned()),
+          x: Some(0.86),
+          y: Some(0.50),
+          tone: None,
+          changed: false,
+          dimmed: false,
+        },
+      ],
+      edges: vec![
+        GraphEdge {
+          from: "A".to_owned(),
+          to: "B".to_owned(),
+          weight: Some("2".to_owned()),
+          tone: Some(Tone::Accent),
+          active: true,
+          dimmed: false,
+        },
+        GraphEdge {
+          from: "B".to_owned(),
+          to: "C".to_owned(),
+          weight: Some("3".to_owned()),
+          tone: None,
+          active: false,
+          dimmed: false,
+        },
+      ],
+      pointers: vec![GraphPointer {
+        name: "u".to_owned(),
+        node: "B".to_owned(),
+        tone: Tone::Accent,
+      }],
+    }),
   }
 }
 
@@ -4881,8 +4984,10 @@ mod tests {
       ws.add_visual_widget(kind).expect("add visual widget");
     }
     let snap = ws.pane_authoring_snapshot(EditorPaneScope::Primary);
-    assert_eq!(snap.visual.as_ref().expect("visual panel").items.len(), 6);
+    assert_eq!(snap.visual.as_ref().expect("visual panel").items.len(), 8);
     assert!(ws.preview.svg.contains("id=\"visual-panel\""));
+    assert!(ws.preview.svg.contains("class=\"visual-tree\""));
+    assert!(ws.preview.svg.contains("class=\"visual-graph\""));
     ws.set_visual_placement(VisualPlacement::Bottom)
       .expect("set placement");
     ws.set_visual_note("Invariant holds".to_owned())
@@ -4896,7 +5001,7 @@ mod tests {
         .expect("visual")
         .items
         .len(),
-      5
+      7
     );
     ws.undo().expect("undo remove widget");
     assert_eq!(
@@ -4906,8 +5011,18 @@ mod tests {
         .expect("visual")
         .items
         .len(),
-      6
+      8
     );
+
+    // 1b. Binary Heap (Tree) and Dijkstra (Graph) built-in samples load strictly green.
+    let heap_ws = StudioWorkspace::from_sample(BuiltInSample::AlgorithmBinaryHeap)
+      .expect("load binary heap sample");
+    assert!(heap_ws.lint_report.is_strict_ok());
+    assert!(heap_ws.preview.svg.contains("class=\"visual-tree\""));
+    let dijkstra_ws =
+      StudioWorkspace::from_sample(BuiltInSample::AlgorithmDijkstra).expect("load dijkstra sample");
+    assert!(dijkstra_ws.lint_report.is_strict_ok());
+    assert!(dijkstra_ws.preview.svg.contains("class=\"visual-graph\""));
 
     // 2. Real trace.jsonl import via `open_or_import_path_with_fonts`.
     let dir = tempfile::tempdir().expect("tempdir");

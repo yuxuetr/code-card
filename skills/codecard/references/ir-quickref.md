@@ -120,6 +120,24 @@ visual:
       pointers: [{ name: "curr", index: 1, tone: "accent" }]
       highlights: [{ index: 1, tone: "success", changed: true }]
       show_null: true
+    - kind: "tree"          # level-order binary tree / heap (<= 15 slots, depth <= 4; null skips child)
+      label: "min_heap"
+      nodes: ["2", "5", "4", "1", "7", null, "8"]
+      show_indices: true    # optional 0-based heap index under each node
+      pointers: [{ name: "i", index: 3, tone: "accent" }]
+      highlights: [{ index: 3, tone: "accent", changed: true }]
+      active_edges: [3]     # child slot indices c -> highlight edge (c-1)/2 -> c
+      tone: "accent"
+    - kind: "graph"         # small teaching graph (<= 10 nodes, <= 20 edges)
+      label: "G"
+      layout: "coords"      # circle | grid | coords (normalized x, y in 0.0..=1.0)
+      directed: true
+      nodes:
+        - { id: "A", badge: "d=0", x: 0.15, y: 0.50, tone: "success" }
+        - { id: "B", badge: "d=2", x: 0.85, y: 0.50, tone: "accent", changed: true }
+      edges:
+        - { from: "A", to: "B", weight: "2", active: true, tone: "accent" }
+      pointers: [{ name: "u", node: "B", tone: "accent" }]
 ```
 
 ## Card Kind Fields
@@ -135,9 +153,9 @@ visual:
 
 `canvas_bg`, `card_bg`, `chrome_bg`, `terminal_bg`, `border`, `text_fg`, `gutter_fg`, `title_fg`, `subtitle_fg`, `accent`, `info`, `warning`, `danger`, `success`, `comment`, `keyword`, `string`, `number`, `function`, `type_name`, `constant`, `operator`, `variable`, `attribute`, `macro_name`, `punctuation`, `tag`.
 
-## CLI & MCP v0.7 High-Value Flags
+## CLI & MCP v0.8 High-Value Flags
 
-- **12 Starter Scaffolds (`codecard init <kind>`)**: `single`, `split`, `diff`, `sequence`, `algorithm-trace`, `algorithm-binary-search`, `algorithm-dp-knapsack`, `algorithm-monotonic-stack`, `prompt-compare`, `log-triage`, `social-carousel`, `multi-tab-flow`.
+- **14 Starter Scaffolds (`codecard init <kind>`)**: `single`, `split`, `diff`, `sequence`, `algorithm-trace`, `algorithm-binary-search`, `algorithm-dp-knapsack`, `algorithm-monotonic-stack`, `algorithm-binary-heap`, `algorithm-dijkstra`, `prompt-compare`, `log-triage`, `social-carousel`, `multi-tab-flow`.
 - **Real Trace Compiler (`codecard trace import|schema` & MCP `codecard_trace`)**:
   - `codecard trace schema [--json]`: prints `trace.jsonl` format + Python/JS/Rust 10-line emitters.
   - `codecard trace import trace.jsonl [--source algo.py] [--lines 1..=30] [--preset ppt-16x9] [--dedup] [--max-steps 8] [--with-cover] -o algo.codecard.yaml`: compiles ground-truth execution JSONL with automatic `vars`/`visual` diffing and verified semantic `match` anchors.

@@ -1,0 +1,132 @@
+version: "0.1"
+meta:
+  slug: "algorithm-binary-heap"
+  title: "Binary Min-Heap Sift-Up · Level-Order Tree Trace"
+  subtitle: "Push value 1 into [2, 5, 4, 9, 7] and bubble up to root"
+  badges:
+    - { text: "Push O(log n)", tone: "success" }
+    - { text: "Space O(1)", tone: "info" }
+    - { text: "Binary Heap", tone: "accent" }
+canvas:
+  preset: "ppt-16x9"
+  transparent: true
+  min_font_size: 16.0
+  wrap: "auto"
+theme:
+  preset: "tokyo-night"
+  chrome: "macos"
+  shadow: "layered"
+card:
+  kind: "sequence"
+  filename: "src/heap.rs"
+  language: "rust"
+  fps: 30
+  progress_badge: true
+  steps:
+    - id: "push_leaf"
+      title: "Step 1 · Append 1 at slot 3; compare with parent p=1 (val=5)"
+      duration_ms: 2400
+      transition: "cut"
+      transition_ms: 0
+      code: |
+        pub fn sift_up(heap: &mut Vec<i32>, val: i32) {
+          heap.push(val);
+          let mut i = heap.len() - 1;
+          while i > 0 {
+            let p = (i - 1) / 2;
+            if heap[i] >= heap[p] { break; }
+            heap.swap(i, p);
+            i = p;
+          }
+        }
+      cursor: { match: "if heap[i] >= heap[p] { break; }" }
+      focus:
+        mode: "spotlight"
+        items:
+          - target: { match: "if heap[i] >= heap[p] { break; }" }
+            tone: "accent"
+      values:
+        - target: { match: "let p = (i - 1) / 2;" }
+          text: "i=3, p=1"
+          tone: "info"
+      visual:
+        placement: "auto"
+        title: "MIN HEAP · LEVEL-ORDER TREE"
+        note: "heap[3] = 1 < heap[1] = 5 -> heap invariant violated, swap with parent"
+        items:
+          - kind: "tree"
+            label: "heap"
+            nodes: ["2", "5", "4", "1", "7", "8"]
+            show_indices: true
+            pointers:
+              - { name: "p", index: 1, tone: "info" }
+              - { name: "i", index: 3, tone: "accent" }
+            highlights:
+              - { index: 1, tone: "info" }
+              - { index: 3, tone: "accent", changed: true }
+            active_edges: [3]
+    - id: "swap_mid"
+      title: "Step 2 · Swap heap[3] <-> heap[1]; compare i=1 (val=1) with root p=0 (val=2)"
+      duration_ms: 2600
+      transition: "magic-move"
+      transition_ms: 650
+      cursor: { match: "heap.swap(i, p);" }
+      focus:
+        mode: "spotlight"
+        items:
+          - target: { match: "heap.swap(i, p);" }
+            tone: "warning"
+      values:
+        - target: { match: "i = p;" }
+          text: "i: 3 -> 1, p: 1 -> 0"
+          tone: "warning"
+          changed: true
+      visual:
+        placement: "auto"
+        title: "MIN HEAP · LEVEL-ORDER TREE"
+        note: "1 rises to slot 1; still 1 < heap[0] = 2 -> continue sifting up"
+        items:
+          - kind: "tree"
+            label: "heap"
+            nodes: ["2", "1", "4", "5", "7", "8"]
+            show_indices: true
+            pointers:
+              - { name: "p", index: 0, tone: "info" }
+              - { name: "i", index: 1, tone: "accent" }
+            highlights:
+              - { index: 0, tone: "info" }
+              - { index: 1, tone: "warning", changed: true }
+              - { index: 3, tone: "info", changed: true }
+            active_edges: [1]
+    - id: "settled_root"
+      title: "Step 3 · Swap heap[1] <-> heap[0]; i=0 reaches root, min-heap restored"
+      duration_ms: 2800
+      transition: "magic-move"
+      transition_ms: 650
+      cursor: { match: "while i > 0 {" }
+      focus:
+        mode: "spotlight"
+        items:
+          - target: { match: "while i > 0 {" }
+            tone: "success"
+      values:
+        - target: { match: "while i > 0 {" }
+          text: "i = 0 (done, min = 1)"
+          tone: "success"
+          changed: true
+      visual:
+        placement: "auto"
+        title: "MIN HEAP · LEVEL-ORDER TREE"
+        note: "Every parent <= children: [1, 2, 4, 5, 7, 8] satisfies min-heap invariant"
+        items:
+          - kind: "tree"
+            label: "heap"
+            nodes: ["1", "2", "4", "5", "7", "8"]
+            show_indices: true
+            pointers:
+              - { name: "i", index: 0, tone: "success" }
+            highlights:
+              - { index: 0, tone: "success", changed: true }
+              - { index: 1, tone: "info", changed: true }
+            active_edges: [1]
+            tone: "success"

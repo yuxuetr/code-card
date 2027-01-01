@@ -6,9 +6,9 @@
 //! with full `overrides` isolation and atomic Undo/Redo.
 
 use codecard_core::ir::{
-  Anchor, AnnotationPlacement, CameraMode, Card, DiffMarkKind, DiffView, FocusMode, MapEntry,
-  MatrixCoord, PointerPosition, SplitLayout, ThemePreset, Tone, TransitionKind, VisualPlacement,
-  VisualPointer, VisualRange, VisualWidget,
+  Anchor, AnnotationPlacement, CameraMode, Card, DiffMarkKind, DiffView, FocusMode, GraphEdge,
+  GraphLayoutMode, GraphNode, GraphPointer, MapEntry, MatrixCoord, PointerPosition, SplitLayout,
+  ThemePreset, Tone, TransitionKind, VisualPlacement, VisualPointer, VisualRange, VisualWidget,
 };
 use dioxus::prelude::*;
 use dioxus_shadcn::{
@@ -2526,8 +2526,8 @@ pub fn VisualCardEditor(
                             VisualWidget::Queue(_) => loc.visual_widget_label(VisualWidgetKind::Queue),
                             VisualWidget::Map(_) => loc.visual_widget_label(VisualWidgetKind::Map),
                             VisualWidget::List(_) => loc.visual_widget_label(VisualWidgetKind::List),
-                            VisualWidget::Tree(_) => "Tree / Heap",
-                            VisualWidget::Graph(_) => "Graph",
+                            VisualWidget::Tree(_) => loc.visual_widget_label(VisualWidgetKind::Tree),
+                            VisualWidget::Graph(_) => loc.visual_widget_label(VisualWidgetKind::Graph),
                           };
                           rsx! {
                             div {
@@ -3352,18 +3352,709 @@ pub fn VisualCardEditor(
                                   }
                                 }
                                 VisualWidget::Tree(tree) => {
-                                  let lbl = tree.label.as_deref().unwrap_or("tree");
-                                  let n = tree.nodes.iter().filter(|s| s.is_some()).count();
+                                  let lbl = tree.label.clone().unwrap_or_default();
+                                  let nodes_csv = tree
+                                    .nodes
+                                    .iter()
+                                    .map(|n| n.as_deref().unwrap_or("null"))
+                                    .collect::<Vec<_>>()
+                                    .join(", ");
+                                  let edges_csv = tree
+                                    .active_edges
+                                    .iter()
+                                    .map(ToString::to_string)
+                                    .collect::<Vec<_>>()
+                                    .join(", ");
+                                  let show_idx = tree.show_indices;
+                                  let ptrs = tree.pointers.clone();
+                                  let max_idx = tree.nodes.len().saturating_sub(1);
                                   rsx! {
-                                    div { class: "studio-hint", "{lbl} · {n} node(s)" }
+                                    div {
+                                      class: "studio-form-row-2",
+                                      input {
+                                        class: "studio-form-input studio-form-mono",
+                                        r#type: "text",
+                                        placeholder: "min_heap",
+                                        value: "{lbl}",
+                                        oninput: move |ev: FormEvent| {
+                                          let v = ev.value();
+                                          let key = format!("vw.{w_idx}.tlbl");
+                                          let _ = workspace.write().update_visual_widget(
+                                            w_idx,
+                                            Some(&key),
+                                            "Edit Tree Label",
+                                            |w| {
+                                              if let VisualWidget::Tree(t) = w {
+                                                t.label = non_empty_opt(v);
+                                              }
+                                            },
+                                          );
+                                        },
+                                      }
+                                      div {
+                                        class: "studio-kv",
+                                        span { class: "studio-form-label", "{loc.t(\"Indices\", \"堆下标\")}" }
+                                        Switch {
+                                          checked: show_idx,
+                                          size: SwitchSize::Sm,
+                                          on_checked_change: move |checked: bool| {
+                                            let _ = workspace.write().update_visual_widget(
+                                              w_idx,
+                                              None,
+                                              "Toggle Tree Indices",
+                                              |w| {
+                                                if let VisualWidget::Tree(t) = w {
+                                                  t.show_indices = checked;
+                                                }
+                                              },
+                                            );
+                                          },
+                                        }
+                                      }
+                                    }
+                                    input {
+                                      class: "studio-form-input studio-form-mono",
+                                      r#type: "text",
+                                      placeholder: "2, 5, 4, 9, null, 8",
+                                      value: "{nodes_csv}",
+                                      oninput: move |ev: FormEvent| {
+                                        let parsed: Vec<Option<String>> = ev
+                                          .value()
+                                          .split(',')
+                                          .map(str::trim)
+                                          .filter(|s| !s.is_empty())
+                                          .map(|s| {
+                                            if s.eq_ignore_ascii_case("null") || s == "-" || s == "_" {
+                                              None
+                                            } else {
+                                              Some(s.to_owned())
+                                            }
+                                          })
+                                          .collect();
+                                        let key = format!("vw.{w_idx}.tnodes");
+                                        let _ = workspace.write().update_visual_widget(
+                                          w_idx,
+                                          Some(&key),
+                                          "Edit Tree Nodes",
+                                          |w| {
+                                            if let VisualWidget::Tree(t) = w {
+                                              t.nodes = parsed;
+                                              t.pointers.retain(|p| {
+                                                p.index < t.nodes.len() && t.nodes[p.index].is_some()
+                                              });
+                                              t.highlights.retain(|h| {
+                                                h.index < t.nodes.len() && t.nodes[h.index].is_some()
+                                              });
+                                              t.active_edges.retain(|&c| {
+                                                c > 0
+                                                  && c < t.nodes.len()
+                                                  && t.nodes[c].is_some()
+                                                  && t.nodes[(c - 1) / 2].is_some()
+                                              });
+                                            }
+                                          },
+                                        );
+                                      },
+                                    }
+                                    input {
+                                      class: "studio-form-input studio-form-mono",
+                                      r#type: "text",
+                                      placeholder: "{loc.t(\"Active child edges (e.g. 1, 3)\", \"高亮边子节点下标 (如 1, 3)\")}",
+                                      value: "{edges_csv}",
+                                      oninput: move |ev: FormEvent| {
+                                        let edges: Vec<usize> = ev
+                                          .value()
+                                          .split(',')
+                                          .filter_map(|s| s.trim().parse::<usize>().ok())
+                                          .collect();
+                                        let key = format!("vw.{w_idx}.tedges");
+                                        let _ = workspace.write().update_visual_widget(
+                                          w_idx,
+                                          Some(&key),
+                                          "Edit Tree Active Edges",
+                                          |w| {
+                                            if let VisualWidget::Tree(t) = w {
+                                              t.active_edges = edges
+                                                .into_iter()
+                                                .filter(|&c| {
+                                                  c > 0
+                                                    && c < t.nodes.len()
+                                                    && t.nodes[c].is_some()
+                                                    && t.nodes[(c - 1) / 2].is_some()
+                                                })
+                                                .collect();
+                                            }
+                                          },
+                                        );
+                                      },
+                                    }
+                                    for (p_idx, ptr) in ptrs.iter().enumerate() {
+                                      {
+                                        let p_name = ptr.name.clone();
+                                        let p_slot = ptr.index.to_string();
+                                        rsx! {
+                                          div {
+                                            key: "tptr-{w_idx}-{p_idx}",
+                                            class: "flex items-center gap-1",
+                                            input {
+                                              class: "studio-form-input studio-form-mono",
+                                              r#type: "text",
+                                              value: "{p_name}",
+                                              oninput: move |ev: FormEvent| {
+                                                let v = ev.value();
+                                                let key = format!("vw.{w_idx}.tpn.{p_idx}");
+                                                let _ = workspace.write().update_visual_widget(
+                                                  w_idx,
+                                                  Some(&key),
+                                                  "Edit Tree Pointer Name",
+                                                  |w| {
+                                                    if let VisualWidget::Tree(t) = w
+                                                      && let Some(p) = t.pointers.get_mut(p_idx)
+                                                    {
+                                                      p.name = v;
+                                                    }
+                                                  },
+                                                );
+                                              },
+                                            }
+                                            input {
+                                              class: "studio-form-input studio-form-mono",
+                                              r#type: "number",
+                                              min: "0",
+                                              max: "{max_idx}",
+                                              value: "{p_slot}",
+                                              oninput: move |ev: FormEvent| {
+                                                if let Ok(idx) = ev.value().trim().parse::<usize>() {
+                                                  let _ = workspace.write().update_visual_widget(
+                                                    w_idx,
+                                                    None,
+                                                    "Edit Tree Pointer Index",
+                                                    |w| {
+                                                      if let VisualWidget::Tree(t) = w
+                                                        && idx < t.nodes.len()
+                                                        && t.nodes[idx].is_some()
+                                                        && let Some(p) = t.pointers.get_mut(p_idx)
+                                                      {
+                                                        p.index = idx;
+                                                      }
+                                                    },
+                                                  );
+                                                }
+                                              },
+                                            }
+                                            Button {
+                                              variant: ButtonVariant::Ghost,
+                                              size: ButtonSize::Xs,
+                                              onclick: move |_| {
+                                                let _ = workspace.write().update_visual_widget(
+                                                  w_idx,
+                                                  None,
+                                                  "Remove Tree Pointer",
+                                                  |w| {
+                                                    if let VisualWidget::Tree(t) = w
+                                                      && p_idx < t.pointers.len()
+                                                    {
+                                                      t.pointers.remove(p_idx);
+                                                    }
+                                                  },
+                                                );
+                                              },
+                                              "×"
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                    Button {
+                                      variant: ButtonVariant::Outline,
+                                      size: ButtonSize::Xs,
+                                      onclick: move |_| {
+                                        let _ = workspace.write().update_visual_widget(
+                                          w_idx,
+                                          None,
+                                          "Add Tree Pointer",
+                                          |w| {
+                                            if let VisualWidget::Tree(t) = w
+                                              && let Some(slot) =
+                                                t.nodes.iter().position(Option::is_some)
+                                            {
+                                              let name = match t.pointers.len() {
+                                                0 => "i",
+                                                1 => "p",
+                                                _ => "curr",
+                                              };
+                                              t.pointers.push(VisualPointer {
+                                                name: name.to_owned(),
+                                                index: slot,
+                                                tone: Tone::Accent,
+                                                position: PointerPosition::Top,
+                                              });
+                                            }
+                                          },
+                                        );
+                                      },
+                                      "{loc.t(\"+ Pointer\", \"+ 指针\")}"
+                                    }
                                   }
                                 }
                                 VisualWidget::Graph(graph) => {
-                                  let lbl = graph.label.as_deref().unwrap_or("graph");
-                                  let n = graph.nodes.len();
-                                  let e = graph.edges.len();
+                                  let lbl = graph.label.clone().unwrap_or_default();
+                                  let layout_str = match graph.layout {
+                                    GraphLayoutMode::Circle => "circle",
+                                    GraphLayoutMode::Grid => "grid",
+                                    GraphLayoutMode::Coords => "coords",
+                                  };
+                                  let directed = graph.directed;
+                                  let g_nodes = graph.nodes.clone();
+                                  let g_edges = graph.edges.clone();
+                                  let g_ptrs = graph.pointers.clone();
                                   rsx! {
-                                    div { class: "studio-hint", "{lbl} · {n} node(s), {e} edge(s)" }
+                                    div {
+                                      class: "studio-form-row-2",
+                                      input {
+                                        class: "studio-form-input studio-form-mono",
+                                        r#type: "text",
+                                        placeholder: "G",
+                                        value: "{lbl}",
+                                        oninput: move |ev: FormEvent| {
+                                          let v = ev.value();
+                                          let key = format!("vw.{w_idx}.glbl");
+                                          let _ = workspace.write().update_visual_widget(
+                                            w_idx,
+                                            Some(&key),
+                                            "Edit Graph Label",
+                                            |w| {
+                                              if let VisualWidget::Graph(g) = w {
+                                                g.label = non_empty_opt(v);
+                                              }
+                                            },
+                                          );
+                                        },
+                                      }
+                                      div {
+                                        class: "studio-kv",
+                                        span { class: "studio-form-label", "{loc.t(\"Directed\", \"有向\")}" }
+                                        Switch {
+                                          checked: directed,
+                                          size: SwitchSize::Sm,
+                                          on_checked_change: move |checked: bool| {
+                                            let _ = workspace.write().update_visual_widget(
+                                              w_idx,
+                                              None,
+                                              "Toggle Graph Directed",
+                                              |w| {
+                                                if let VisualWidget::Graph(g) = w {
+                                                  g.directed = checked;
+                                                }
+                                              },
+                                            );
+                                          },
+                                        }
+                                      }
+                                    }
+                                    NativeSelect {
+                                      size: NativeSelectSize::Sm,
+                                      value: "{layout_str}",
+                                      on_value_change: move |val: String| {
+                                        let next = match val.as_str() {
+                                          "grid" => GraphLayoutMode::Grid,
+                                          "coords" => GraphLayoutMode::Coords,
+                                          _ => GraphLayoutMode::Circle,
+                                        };
+                                        let _ = workspace.write().update_visual_widget(
+                                          w_idx,
+                                          None,
+                                          "Change Graph Layout",
+                                          |w| {
+                                            if let VisualWidget::Graph(g) = w {
+                                              g.layout = next;
+                                              if next == GraphLayoutMode::Coords {
+                                                let total = g.nodes.len().max(1) as f32;
+                                                for (ni, nd) in g.nodes.iter_mut().enumerate() {
+                                                  if nd.x.is_none() || nd.y.is_none() {
+                                                    let a = std::f32::consts::TAU * (ni as f32) / total;
+                                                    nd.x = Some((0.5 + 0.36 * a.cos()).clamp(0.1, 0.9));
+                                                    nd.y = Some((0.5 + 0.34 * a.sin()).clamp(0.15, 0.85));
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          },
+                                        );
+                                      },
+                                      NativeSelectOption { value: "circle", "circle" }
+                                      NativeSelectOption { value: "grid", "grid" }
+                                      NativeSelectOption { value: "coords", "coords" }
+                                    }
+                                    for (n_idx, nd) in g_nodes.iter().enumerate() {
+                                      {
+                                        let nid = nd.id.clone();
+                                        let nbadge = nd.badge.clone().unwrap_or_default();
+                                        rsx! {
+                                          div {
+                                            key: "gnd-{w_idx}-{n_idx}",
+                                            class: "flex items-center gap-1",
+                                            input {
+                                              class: "studio-form-input studio-form-mono",
+                                              r#type: "text",
+                                              placeholder: "A",
+                                              value: "{nid}",
+                                              oninput: move |ev: FormEvent| {
+                                                let v = ev.value();
+                                                let key = format!("vw.{w_idx}.gnid.{n_idx}");
+                                                let _ = workspace.write().update_visual_widget(
+                                                  w_idx,
+                                                  Some(&key),
+                                                  "Edit Graph Node ID",
+                                                  |w| {
+                                                    if let VisualWidget::Graph(g) = w
+                                                      && let Some(n) = g.nodes.get_mut(n_idx)
+                                                    {
+                                                      let old = n.id.clone();
+                                                      n.id = v.clone();
+                                                      for e in &mut g.edges {
+                                                        if e.from == old {
+                                                          e.from = v.clone();
+                                                        }
+                                                        if e.to == old {
+                                                          e.to = v.clone();
+                                                        }
+                                                      }
+                                                      for p in &mut g.pointers {
+                                                        if p.node == old {
+                                                          p.node = v.clone();
+                                                        }
+                                                      }
+                                                    }
+                                                  },
+                                                );
+                                              },
+                                            }
+                                            input {
+                                              class: "studio-form-input studio-form-mono",
+                                              r#type: "text",
+                                              placeholder: "d=0",
+                                              value: "{nbadge}",
+                                              oninput: move |ev: FormEvent| {
+                                                let v = ev.value();
+                                                let key = format!("vw.{w_idx}.gnb.{n_idx}");
+                                                let _ = workspace.write().update_visual_widget(
+                                                  w_idx,
+                                                  Some(&key),
+                                                  "Edit Graph Node Badge",
+                                                  |w| {
+                                                    if let VisualWidget::Graph(g) = w
+                                                      && let Some(n) = g.nodes.get_mut(n_idx)
+                                                    {
+                                                      n.badge = non_empty_opt(v);
+                                                    }
+                                                  },
+                                                );
+                                              },
+                                            }
+                                            Button {
+                                              variant: ButtonVariant::Ghost,
+                                              size: ButtonSize::Xs,
+                                              onclick: move |_| {
+                                                let _ = workspace.write().update_visual_widget(
+                                                  w_idx,
+                                                  None,
+                                                  "Remove Graph Node",
+                                                  |w| {
+                                                    if let VisualWidget::Graph(g) = w
+                                                      && g.nodes.len() > 1
+                                                      && n_idx < g.nodes.len()
+                                                    {
+                                                      let removed = g.nodes.remove(n_idx).id;
+                                                      g.edges.retain(|e| {
+                                                        e.from != removed && e.to != removed
+                                                      });
+                                                      g.pointers.retain(|p| p.node != removed);
+                                                    }
+                                                  },
+                                                );
+                                              },
+                                              "×"
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                    for (e_idx, edge) in g_edges.iter().enumerate() {
+                                      {
+                                        let efrom = edge.from.clone();
+                                        let eto = edge.to.clone();
+                                        let ew = edge.weight.clone().unwrap_or_default();
+                                        let eact = edge.active;
+                                        rsx! {
+                                          div {
+                                            key: "ged-{w_idx}-{e_idx}",
+                                            class: "flex items-center gap-1",
+                                            input {
+                                              class: "studio-form-input studio-form-mono",
+                                              r#type: "text",
+                                              value: "{efrom}",
+                                              oninput: move |ev: FormEvent| {
+                                                let v = ev.value();
+                                                let key = format!("vw.{w_idx}.gef.{e_idx}");
+                                                let _ = workspace.write().update_visual_widget(
+                                                  w_idx,
+                                                  Some(&key),
+                                                  "Edit Edge From",
+                                                  |w| {
+                                                    if let VisualWidget::Graph(g) = w
+                                                      && let Some(e) = g.edges.get_mut(e_idx)
+                                                    {
+                                                      e.from = v;
+                                                    }
+                                                  },
+                                                );
+                                              },
+                                            }
+                                            input {
+                                              class: "studio-form-input studio-form-mono",
+                                              r#type: "text",
+                                              value: "{eto}",
+                                              oninput: move |ev: FormEvent| {
+                                                let v = ev.value();
+                                                let key = format!("vw.{w_idx}.get.{e_idx}");
+                                                let _ = workspace.write().update_visual_widget(
+                                                  w_idx,
+                                                  Some(&key),
+                                                  "Edit Edge To",
+                                                  |w| {
+                                                    if let VisualWidget::Graph(g) = w
+                                                      && let Some(e) = g.edges.get_mut(e_idx)
+                                                    {
+                                                      e.to = v;
+                                                    }
+                                                  },
+                                                );
+                                              },
+                                            }
+                                            input {
+                                              class: "studio-form-input studio-form-mono",
+                                              r#type: "text",
+                                              placeholder: "w",
+                                              value: "{ew}",
+                                              oninput: move |ev: FormEvent| {
+                                                let v = ev.value();
+                                                let key = format!("vw.{w_idx}.gew.{e_idx}");
+                                                let _ = workspace.write().update_visual_widget(
+                                                  w_idx,
+                                                  Some(&key),
+                                                  "Edit Edge Weight",
+                                                  |w| {
+                                                    if let VisualWidget::Graph(g) = w
+                                                      && let Some(e) = g.edges.get_mut(e_idx)
+                                                    {
+                                                      e.weight = non_empty_opt(v);
+                                                    }
+                                                  },
+                                                );
+                                              },
+                                            }
+                                            Switch {
+                                              checked: eact,
+                                              size: SwitchSize::Sm,
+                                              on_checked_change: move |checked: bool| {
+                                                let _ = workspace.write().update_visual_widget(
+                                                  w_idx,
+                                                  None,
+                                                  "Toggle Edge Active",
+                                                  |w| {
+                                                    if let VisualWidget::Graph(g) = w
+                                                      && let Some(e) = g.edges.get_mut(e_idx)
+                                                    {
+                                                      e.active = checked;
+                                                    }
+                                                  },
+                                                );
+                                              },
+                                            }
+                                            Button {
+                                              variant: ButtonVariant::Ghost,
+                                              size: ButtonSize::Xs,
+                                              onclick: move |_| {
+                                                let _ = workspace.write().update_visual_widget(
+                                                  w_idx,
+                                                  None,
+                                                  "Remove Graph Edge",
+                                                  |w| {
+                                                    if let VisualWidget::Graph(g) = w
+                                                      && e_idx < g.edges.len()
+                                                    {
+                                                      g.edges.remove(e_idx);
+                                                    }
+                                                  },
+                                                );
+                                              },
+                                              "×"
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                    for (p_idx, ptr) in g_ptrs.iter().enumerate() {
+                                      {
+                                        let pname = ptr.name.clone();
+                                        let pnode = ptr.node.clone();
+                                        rsx! {
+                                          div {
+                                            key: "gptr-{w_idx}-{p_idx}",
+                                            class: "flex items-center gap-1",
+                                            input {
+                                              class: "studio-form-input studio-form-mono",
+                                              r#type: "text",
+                                              value: "{pname}",
+                                              oninput: move |ev: FormEvent| {
+                                                let v = ev.value();
+                                                let key = format!("vw.{w_idx}.gpn.{p_idx}");
+                                                let _ = workspace.write().update_visual_widget(
+                                                  w_idx,
+                                                  Some(&key),
+                                                  "Edit Graph Pointer Name",
+                                                  |w| {
+                                                    if let VisualWidget::Graph(g) = w
+                                                      && let Some(p) = g.pointers.get_mut(p_idx)
+                                                    {
+                                                      p.name = v;
+                                                    }
+                                                  },
+                                                );
+                                              },
+                                            }
+                                            input {
+                                              class: "studio-form-input studio-form-mono",
+                                              r#type: "text",
+                                              value: "{pnode}",
+                                              oninput: move |ev: FormEvent| {
+                                                let v = ev.value();
+                                                let key = format!("vw.{w_idx}.gpv.{p_idx}");
+                                                let _ = workspace.write().update_visual_widget(
+                                                  w_idx,
+                                                  Some(&key),
+                                                  "Edit Graph Pointer Target",
+                                                  |w| {
+                                                    if let VisualWidget::Graph(g) = w
+                                                      && let Some(p) = g.pointers.get_mut(p_idx)
+                                                    {
+                                                      p.node = v;
+                                                    }
+                                                  },
+                                                );
+                                              },
+                                            }
+                                            Button {
+                                              variant: ButtonVariant::Ghost,
+                                              size: ButtonSize::Xs,
+                                              onclick: move |_| {
+                                                let _ = workspace.write().update_visual_widget(
+                                                  w_idx,
+                                                  None,
+                                                  "Remove Graph Pointer",
+                                                  |w| {
+                                                    if let VisualWidget::Graph(g) = w
+                                                      && p_idx < g.pointers.len()
+                                                    {
+                                                      g.pointers.remove(p_idx);
+                                                    }
+                                                  },
+                                                );
+                                              },
+                                              "×"
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                    div {
+                                      class: "flex items-center gap-1 flex-wrap",
+                                      Button {
+                                        variant: ButtonVariant::Outline,
+                                        size: ButtonSize::Xs,
+                                        onclick: move |_| {
+                                          let _ = workspace.write().update_visual_widget(
+                                            w_idx,
+                                            None,
+                                            "Add Graph Node",
+                                            |w| {
+                                              if let VisualWidget::Graph(g) = w
+                                                && g.nodes.len() < 10
+                                              {
+                                                let letter = (b'A' + (g.nodes.len() as u8).min(25)) as char;
+                                                let id = if g.nodes.iter().any(|n| n.id == letter.to_string()) {
+                                                  format!("N{}", g.nodes.len() + 1)
+                                                } else {
+                                                  letter.to_string()
+                                                };
+                                                g.nodes.push(GraphNode {
+                                                  id,
+                                                  label: None,
+                                                  badge: Some("d=∞".to_owned()),
+                                                  x: Some(0.85),
+                                                  y: Some(0.82),
+                                                  tone: None,
+                                                  changed: false,
+                                                  dimmed: false,
+                                                });
+                                              }
+                                            },
+                                          );
+                                        },
+                                        "{loc.t(\"+ Node\", \"+ 节点\")}"
+                                      }
+                                      Button {
+                                        variant: ButtonVariant::Outline,
+                                        size: ButtonSize::Xs,
+                                        onclick: move |_| {
+                                          let _ = workspace.write().update_visual_widget(
+                                            w_idx,
+                                            None,
+                                            "Add Graph Edge",
+                                            |w| {
+                                              if let VisualWidget::Graph(g) = w
+                                                && g.nodes.len() >= 2
+                                                && g.edges.len() < 20
+                                              {
+                                                g.edges.push(GraphEdge {
+                                                  from: g.nodes[0].id.clone(),
+                                                  to: g.nodes[g.nodes.len() - 1].id.clone(),
+                                                  weight: Some("1".to_owned()),
+                                                  tone: None,
+                                                  active: false,
+                                                  dimmed: false,
+                                                });
+                                              }
+                                            },
+                                          );
+                                        },
+                                        "{loc.t(\"+ Edge\", \"+ 边\")}"
+                                      }
+                                      Button {
+                                        variant: ButtonVariant::Outline,
+                                        size: ButtonSize::Xs,
+                                        onclick: move |_| {
+                                          let _ = workspace.write().update_visual_widget(
+                                            w_idx,
+                                            None,
+                                            "Add Graph Pointer",
+                                            |w| {
+                                              if let VisualWidget::Graph(g) = w
+                                                && let Some(first) = g.nodes.first()
+                                              {
+                                                g.pointers.push(GraphPointer {
+                                                  name: "u".to_owned(),
+                                                  node: first.id.clone(),
+                                                  tone: Tone::Accent,
+                                                });
+                                              }
+                                            },
+                                          );
+                                        },
+                                        "{loc.t(\"+ Pointer\", \"+ 指针\")}"
+                                      }
+                                    }
                                   }
                                 }
                               }

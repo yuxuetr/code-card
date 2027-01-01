@@ -241,7 +241,7 @@ annotations:
 - `camera` (`CameraSpec?`): `{ mode: "fit" | "focus-zoom", zoom?: f32 (1.0..=2.0) }`（`focus-zoom` 在推镜头时平稳放大当前 `focus` 区域）
 - `cover` (`CoverSpec?`): `{ eyebrow?: String, title: String, subtitle?: String, tags?: String[], tone?: Tone }`（排版级封面步，与 `code` 互斥，不拉低后续代码步统一字号）
 - `code` (`String?`): **可选！** 省略时自动继承上一步源码（仅切换 `focus` 聚光灯位置、标注、`values` 或展开终端，零重复代码！）
-- `filename` (`String?`), `language` (`String?`, 可继承上一步语言；多文件名序列或 `chrome: "tabs"` 自动开启多文件 IDE 标签栏与平滑切换), `cursor` (`Anchor?`, 行号槽纯矢量 `▶` 执行指针，Magic Move 中平滑滑移), `focus` (`FocusSpec?`), `diff` (`DiffMark[]`), `fold` (`FoldRange[]`), `annotations` (`Annotation[]`), `values` (`ValueLens[]`), `visual` (`VisualPanel?`, 跨步几何锁定的 6 类纯矢量数据结构面板), `terminal` (`TerminalDock?`)。
+- `filename` (`String?`), `language` (`String?`, 可继承上一步语言；多文件名序列或 `chrome: "tabs"` 自动开启多文件 IDE 标签栏与平滑切换), `cursor` (`Anchor?`, 行号槽纯矢量 `▶` 执行指针，Magic Move 中平滑滑移), `focus` (`FocusSpec?`), `diff` (`DiffMark[]`), `fold` (`FoldRange[]`), `annotations` (`Annotation[]`), `values` (`ValueLens[]`), `visual` (`VisualPanel?`, 跨步几何锁定的 8 类纯矢量数据结构面板：`array`/`matrix`/`stack`/`queue`/`map`/`list`/`tree`/`graph`), `terminal` (`TerminalDock?`)。
 
 ---
 
@@ -306,8 +306,8 @@ overrides:
 | `ORPHAN_OVERRIDE` | Warning | `overrides.annotations` 或 `overrides.focus_labels` 中存在已删除的 ID | 是（清理孤立键） | 列出孤立 key 并提示运行 `codecard validate --fix` |
 | `FORBIDDEN_TERM` | Error | 标题、代码、标注或终端输出命中 `meta.forbidden` 禁用词（如泄露内部秘钥/占位词） | 否 | 返回命中字段路径与禁用词 |
 | `INVALID_TIMELINE` | Error | `sequence` 步骤 `at` 时间戳格式非法、时间倒挂、`transition_ms >= step_duration` 或步骤数 `< 2` | 否 | 返回冲突步骤 ID 与建议时间戳 |
-| `VISUAL_OUT_OF_BOUNDS` | Error | `visual` 数组/链表指针、区间、高亮下标越界、`start > end`、矩阵坐标越界或行长度不一致 | 否 | 返回具体 widget 路径与有效索引范围 |
-| `VISUAL_DENSITY_EXCEEDED` | Warning | `visual` 数据规模过大（数组 > 16、矩阵 > 8×10、链表 > 10）或单元格字号低于可读下限 | 否 | 建议裁剪教学输入样例规模或切换 `placement: "bottom"` |
+| `VISUAL_OUT_OF_BOUNDS` | Error | `visual` 数组/链表/树指针、区间、高亮、`active_edges` 下标越界或指向 `null` 孤立节点；矩阵行列越界或不等长；图重复/空节点 ID、边/指针引用未知节点或 `coords` 超出 `[0,1]` | 否 | 返回具体 widget 路径与有效索引/节点范围 |
+| `VISUAL_DENSITY_EXCEEDED` | Warning | `visual` 数据规模过大（数组 > 16、矩阵 > 8×10、链表 > 10、树 > 15 槽位/深度 > 4、图 > 10 节点或 > 20 边）或单元格字号低于可读下限 | 否 | 建议裁剪教学输入样例规模、切换 `placement: "bottom"` 或复杂大图交给 `SpecDraw` |
 
 ---
 
@@ -323,3 +323,5 @@ overrides:
 | [algorithm-binary-search.codecard.yaml](../fixtures/algorithm-binary-search.codecard.yaml) | `sequence` | YAML | 二分查找算法讲解：同下标 `lo`/`hi`/`mid` 多指针防碰撞堆叠、淘汰半区置灰与收缩搜索区间 |
 | [algorithm-dp-knapsack.codecard.yaml](../fixtures/algorithm-dp-knapsack.codecard.yaml) | `sequence` | YAML | 0/1 背包二维 DP 讲解：`matrix` 行列头、`active` 目标格脉冲与 `sources` 依赖转移箭头 |
 | [algorithm-monotonic-stack.codecard.yaml](../fixtures/algorithm-monotonic-stack.codecard.yaml) | `sequence` | YAML | 单调栈每日温度讲解：双图元组合（`array` + `stack` `TOP` 入栈/弹栈脉冲）与实时状态推导 |
+| [algorithm-binary-heap.codecard.yaml](../fixtures/algorithm-binary-heap.codecard.yaml) | `sequence` | YAML | 二叉最小堆 `sift_up` 讲解：`tree` 层序树、堆下标、父子节点值对称弧线交换飞行与活跃边高亮 |
+| [algorithm-dijkstra.codecard.yaml](../fixtures/algorithm-dijkstra.codecard.yaml) | `sequence` | YAML | Dijkstra 最短路讲解：`graph`（`coords` 有向带权图、双向防重叠弧线、距离徽章脉冲与节点指针游走） |

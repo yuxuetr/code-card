@@ -1,0 +1,147 @@
+version: "0.1"
+meta:
+  slug: "algorithm-dijkstra"
+  title: "Dijkstra Shortest Path · Weighted Graph Relaxation"
+  subtitle: "Find shortest distances from source A across a directed weighted graph"
+  badges:
+    - { text: "O((V+E) log V)", tone: "success" }
+    - { text: "Greedy + Heap", tone: "accent" }
+    - { text: "Graph", tone: "info" }
+canvas:
+  preset: "ppt-16x9"
+  transparent: true
+  min_font_size: 16.0
+  wrap: "auto"
+theme:
+  preset: "catppuccin-mocha"
+  chrome: "macos"
+  shadow: "layered"
+card:
+  kind: "sequence"
+  filename: "src/dijkstra.py"
+  language: "python"
+  fps: 30
+  progress_badge: true
+  steps:
+    - id: "relax_from_a"
+      title: "Step 1 · Pop A (d=0), relax A -> B (w=2) and A -> C (w=5)"
+      duration_ms: 2400
+      transition: "cut"
+      transition_ms: 0
+      code: |
+        while pq:
+          d, u = heapq.heappop(pq)
+          if d > dist[u]:
+            continue
+          for v, w in graph[u]:
+            if d + w < dist[v]:
+              dist[v] = d + w
+              heapq.heappush(pq, (dist[v], v))
+      cursor: { match: "if d + w < dist[v]:" }
+      focus:
+        mode: "spotlight"
+        items:
+          - target: { match: "if d + w < dist[v]:" }
+            tone: "accent"
+      values:
+        - target: { match: "d, u = heapq.heappop(pq)" }
+          text: "u=A, d=0"
+          tone: "success"
+      visual:
+        placement: "auto"
+        title: "SHORTEST PATH · RELAXATION"
+        note: "Settled A (d=0): discover B (d=2) and C (d=5)"
+        items:
+          - kind: "graph"
+            label: "G"
+            layout: "coords"
+            directed: true
+            nodes:
+              - { id: "A", badge: "d=0", x: 0.12, y: 0.50, tone: "success" }
+              - { id: "B", badge: "d=2", x: 0.48, y: 0.18, tone: "accent", changed: true }
+              - { id: "C", badge: "d=5", x: 0.48, y: 0.82, tone: "info", changed: true }
+              - { id: "D", badge: "d=∞", x: 0.88, y: 0.50, dimmed: true }
+            edges:
+              - { from: "A", to: "B", weight: "2", active: true, tone: "accent" }
+              - { from: "B", to: "A", weight: "6" }
+              - { from: "A", to: "C", weight: "5", active: true, tone: "info" }
+              - { from: "B", to: "D", weight: "3" }
+              - { from: "C", to: "D", weight: "1" }
+            pointers:
+              - { name: "u", node: "A", tone: "success" }
+    - id: "relax_from_b"
+      title: "Step 2 · Pop min B (d=2), relax B -> D (2 + 3 = 5)"
+      duration_ms: 2600
+      transition: "magic-move"
+      transition_ms: 650
+      cursor: { match: "dist[v] = d + w" }
+      focus:
+        mode: "spotlight"
+        items:
+          - target: { match: "dist[v] = d + w" }
+            tone: "accent"
+      values:
+        - target: { match: "dist[v] = d + w" }
+          text: "dist[D]: ∞ -> 5"
+          tone: "accent"
+          changed: true
+      visual:
+        placement: "auto"
+        title: "SHORTEST PATH · RELAXATION"
+        note: "B (d=2) is settled; relaxing B -> D lowers dist[D] from ∞ to 5"
+        items:
+          - kind: "graph"
+            label: "G"
+            layout: "coords"
+            directed: true
+            nodes:
+              - { id: "A", badge: "d=0", x: 0.12, y: 0.50, tone: "success" }
+              - { id: "B", badge: "d=2", x: 0.48, y: 0.18, tone: "success" }
+              - { id: "C", badge: "d=5", x: 0.48, y: 0.82 }
+              - { id: "D", badge: "d=5", x: 0.88, y: 0.50, tone: "accent", changed: true }
+            edges:
+              - { from: "A", to: "B", weight: "2", tone: "success" }
+              - { from: "B", to: "A", weight: "6", dimmed: true }
+              - { from: "A", to: "C", weight: "5" }
+              - { from: "B", to: "D", weight: "3", active: true, tone: "accent" }
+              - { from: "C", to: "D", weight: "1" }
+            pointers:
+              - { name: "u", node: "B", tone: "accent" }
+    - id: "settle_d"
+      title: "Step 3 · Pop D (d=5): shortest path A -> B -> D (cost 5) locked"
+      duration_ms: 2800
+      transition: "magic-move"
+      transition_ms: 650
+      cursor: { match: "d, u = heapq.heappop(pq)" }
+      focus:
+        mode: "spotlight"
+        items:
+          - target: { match: "d, u = heapq.heappop(pq)" }
+            tone: "success"
+      values:
+        - target: { match: "d, u = heapq.heappop(pq)" }
+          text: "u=D, optimal d=5"
+          tone: "success"
+          changed: true
+      visual:
+        placement: "auto"
+        title: "SHORTEST PATH · RELAXATION"
+        note: "All non-negative weights -> first pop of D guarantees optimal dist[D] = 5"
+        items:
+          - kind: "graph"
+            label: "G"
+            layout: "coords"
+            directed: true
+            nodes:
+              - { id: "A", badge: "d=0", x: 0.12, y: 0.50, tone: "success" }
+              - { id: "B", badge: "d=2", x: 0.48, y: 0.18, tone: "success" }
+              - { id: "C", badge: "d=5", x: 0.48, y: 0.82, tone: "info" }
+              - { id: "D", badge: "d=5", x: 0.88, y: 0.50, tone: "success", changed: true }
+            edges:
+              - { from: "A", to: "B", weight: "2", active: true, tone: "success" }
+              - { from: "B", to: "A", weight: "6", dimmed: true }
+              - { from: "A", to: "C", weight: "5", dimmed: true }
+              - { from: "B", to: "D", weight: "3", active: true, tone: "success" }
+              - { from: "C", to: "D", weight: "1", dimmed: true }
+            pointers:
+              - { name: "u", node: "D", tone: "success" }

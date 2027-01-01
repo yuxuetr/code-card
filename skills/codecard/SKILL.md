@@ -4,9 +4,10 @@ license: MIT
 description: >-
   Generate pixel-exact, publication-grade technical code cards (`single`,
   `split`, `diff`), algorithm walkthroughs (complexity `meta.badges`, debugger
-  `▶` `cursor`, 6 pure-vector data-structure `visual` widgets — `array`,
-  `matrix`, `stack`, `queue`, `map`, `list` — plus zero-hallucination
-  `trace.jsonl` compilation via `codecard trace import` / `codecard_trace`),
+  `▶` `cursor`, 8 pure-vector data-structure `visual` widgets — `array`,
+  `matrix`, `stack`, `queue`, `map`, `list`, `tree`, `graph` — plus
+  zero-hallucination `trace.jsonl` compilation via `codecard trace import` /
+  `codecard_trace`),
   and transparent AI video code animations (`sequence` with Magic Move,
   focus-zoom camera, gliding spotlight, typewriter, Live Value Lenses, IDE
   multi-file tabs, 3:4 social carousels, procedural SFX, burned subtitles, and
@@ -28,7 +29,7 @@ description: >-
 
 # `CodeCard` — AI-Native Declarative Code Cards & Transparent Video Animations
 
-Write **semantic code intent only** (`.codecard.yaml` or `.codecard.json`); never ask an image/video model to paint code pixels and never calculate pixel coordinates by hand. Let `codecard` (CLI or stdio MCP Server) perform pure-Rust `syntect`+`two-face` (199 languages + ANSI) highlighting, `cosmic-text` mixed CJK/monospace shaping, adaptive readability layout, 13-gate deterministic self-checking, pure-vector rendering, zero-`ffmpeg` animated SVG / APNG export, procedural SFX + pure-vector subtitle burning, and parallel Alpha-channel video generation.
+Write **semantic code intent only** (`.codecard.yaml` or `.codecard.json`); never ask an image/video model to paint code pixels and never calculate pixel coordinates by hand. Let `codecard` (CLI or stdio MCP Server) perform pure-Rust `syntect`+`two-face` (199 languages + ANSI) highlighting, `cosmic-text` mixed CJK/monospace shaping, adaptive readability layout, 15-gate deterministic self-checking, pure-vector rendering, zero-`ffmpeg` animated SVG / APNG export, procedural SFX + pure-vector subtitle burning, and parallel Alpha-channel video generation.
 
 ## 0. Environment Check
 
@@ -162,9 +163,9 @@ Whenever the user asks to explain an algorithm, LeetCode problem, DP recurrence,
    ```
    *(MCP: call the 11th tool **`codecard_trace`** with `action: "schema"` or `action: "import"`, passing `path` or inline `trace_jsonl` + optional `source_path` / `dedup` / `max_steps` / `with_cover`.)*
 3. **Polish teaching notes & strict-validate**: Refine step `title` and `visual.note` invariants, then run `codecard validate algo.codecard.yaml --strict --json` (checks all 15 gates including `VISUAL_OUT_OF_BOUNDS` and `VISUAL_DENSITY_EXCEEDED`).
-4. **Complex Trees / Graphs → Pair with `SpecDraw`**:
-   - Use `codecard` `visual` for the 6 deterministic structures (`array`, `matrix`, `stack`, `queue`, `map`, `list`).
-   - For arbitrary graphs, red-black/AVL trees, or recursion DAGs, draw the topology in `SpecDraw` (`.specdraw.yaml`) and combine via `codecard video composite --base graph.specdraw.yaml --overlay algo.webm --layout split-h` or `codecard pptx inject deck.pptx algo.codecard.yaml --specdraw graph.specdraw.yaml`.
+4. **Trees & Graphs — Built-In `tree`/`graph` vs `SpecDraw`**:
+   - Use `codecard` `visual` for all **8** deterministic structures (`array`, `matrix`, `stack`, `queue`, `map`, `list`, `tree` `<= 15` level-order slots / depth `<= 4` for Binary Heaps & BSTs, and `graph` `<= 10` nodes / `<= 20` edges for Dijkstra / BFS / TopoSort with intra-frame swap flight & relaxation pulses).
+   - For large graphs (`> 10` nodes), arbitrary deep trees (`> 4` levels), or system architecture diagrams, draw the topology in `SpecDraw` (`.specdraw.yaml`) and combine via `codecard video composite --base graph.specdraw.yaml --overlay algo.webm --layout split-h` or `codecard pptx inject deck.pptx algo.codecard.yaml --specdraw graph.specdraw.yaml`.
 5. **Single Source → Multi-Deliverable Output**: From that one validated `.codecard.yaml`, export an offline interactive HTML courseware player (`codecard render algo.codecard.yaml --format html-player [--embed] -o algo.html`), progressive `.pptx` slides, 0-raster multi-page `.pdf` handouts (`--all-steps`), 3:4 social carousels (`--with-cover`), zero-`ffmpeg` `svg-anim`/`apng` README animations, and 1080p Alpha/MP4 explainer videos (`--sfx` + `--burn-subtitles`).
 
 ## 3. Existing `.pptx` Dual-Engine Template Injection (`CodeCard` × `SpecDraw`)
@@ -260,8 +261,8 @@ When asked to deliver a complete technical presentation, architecture review pac
 | `ORPHAN_OVERRIDE` | Yes | Run `--fix` or `codecard fmt --prune-overrides --write` |
 | `FORBIDDEN_TERM` | No | Remove matched term listed in `meta.forbidden` (checked across title, code, labels, values, cover) |
 | `INVALID_TIMELINE` | No | Ensure `>= 2` steps, monotonic `at` (`MM:SS.mmm`), and `transition_ms < duration_ms` |
-| `VISUAL_OUT_OF_BOUNDS` | No | Fix out-of-range array/list pointer, range (`start <= end < len`), highlight index, or uneven matrix rows |
-| `VISUAL_DENSITY_EXCEEDED` | No | Trim teaching input size (`array <= 16`, `matrix <= 8x10`, `list <= 10`) or use `visual.placement: "bottom"` |
+| `VISUAL_OUT_OF_BOUNDS` | No | Fix out-of-range array/list/tree index or null/orphan slot, uneven matrix rows, duplicate/unknown graph node IDs, or out-of-range `coords` `[0,1]` |
+| `VISUAL_DENSITY_EXCEEDED` | No | Trim teaching input size (`array <= 16`, `matrix <= 8x10`, `list <= 10`, `tree <= 15` slots, `graph <= 10` nodes / `<= 20` edges) or delegate large graphs to `SpecDraw` |
 
 ## 7. Optional `PostToolUse` Auto-Validation Hook
 

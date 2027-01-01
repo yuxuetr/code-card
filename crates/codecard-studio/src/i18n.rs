@@ -150,6 +150,8 @@ impl UiLocale {
       (Self::En, BuiltInSample::AlgorithmTrace) => "Algorithm · Sliding Window",
       (Self::En, BuiltInSample::AlgorithmBinarySearch) => "Algorithm · Binary Search",
       (Self::En, BuiltInSample::AlgorithmDpKnapsack) => "Algorithm · 2D DP Knapsack",
+      (Self::En, BuiltInSample::AlgorithmBinaryHeap) => "Algorithm · Binary Heap (Tree)",
+      (Self::En, BuiltInSample::AlgorithmDijkstra) => "Algorithm · Dijkstra (Graph)",
       (Self::En, BuiltInSample::MultiTabFlow) => "IDE Tabs · Multi-File Fullstack",
       (Self::Zh, BuiltInSample::PptSingle) => "PPT 16:9 · 单卡聚光灯",
       (Self::Zh, BuiltInSample::PdfSplit) => "PDF 印刷 · 双栏对比",
@@ -159,6 +161,8 @@ impl UiLocale {
       (Self::Zh, BuiltInSample::AlgorithmTrace) => "算法讲解 · 滑动窗口数组",
       (Self::Zh, BuiltInSample::AlgorithmBinarySearch) => "算法讲解 · 二分查找指针",
       (Self::Zh, BuiltInSample::AlgorithmDpKnapsack) => "算法讲解 · 0/1 背包二维 DP",
+      (Self::Zh, BuiltInSample::AlgorithmBinaryHeap) => "算法讲解 · 二叉堆树结构",
+      (Self::Zh, BuiltInSample::AlgorithmDijkstra) => "算法讲解 · Dijkstra 最短路图",
       (Self::Zh, BuiltInSample::MultiTabFlow) => "IDE 标签页 · 多文件全栈演进",
     }
   }
@@ -374,12 +378,16 @@ impl UiLocale {
       (Self::En, VisualWidgetKind::Queue) => "Queue",
       (Self::En, VisualWidgetKind::Map) => "Hash Map",
       (Self::En, VisualWidgetKind::List) => "Linked List",
+      (Self::En, VisualWidgetKind::Tree) => "Tree / Heap",
+      (Self::En, VisualWidgetKind::Graph) => "Graph",
       (Self::Zh, VisualWidgetKind::Array) => "数组 (Array)",
       (Self::Zh, VisualWidgetKind::Matrix) => "二维矩阵 (DP)",
       (Self::Zh, VisualWidgetKind::Stack) => "栈 (Stack)",
       (Self::Zh, VisualWidgetKind::Queue) => "队列 (Queue)",
       (Self::Zh, VisualWidgetKind::Map) => "哈希表 (Map)",
       (Self::Zh, VisualWidgetKind::List) => "链表 (List)",
+      (Self::Zh, VisualWidgetKind::Tree) => "树 / 堆 (Tree)",
+      (Self::Zh, VisualWidgetKind::Graph) => "小型图 (Graph)",
     }
   }
 }
