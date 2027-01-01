@@ -15,6 +15,7 @@ use std::sync::{Mutex, OnceLock};
 use serde_json::json;
 
 use crate::animate::{CompiledStoryboard, build_storyboard, export_animated_svg};
+use crate::export::html_player::{HtmlPlayerOptions, export_storyboard_html_player};
 use crate::ir::{Card, Document};
 use crate::lint::validate_document;
 use crate::render::{SvgTarget, render_layout_svg};
@@ -235,6 +236,46 @@ pub fn export_animated_svg_json(source: &str) -> String {
   )
 }
 
+/// Exports a `sequence` (or single) IR document as a zero-CDN single-file offline interactive HTML player JSON.
+#[must_use]
+pub fn export_html_player_json(source: &str, embed: bool) -> String {
+  let doc = match Document::parse_with_diagnostics(source) {
+    Ok(doc) => doc,
+    Err(report) => {
+      let msg = report
+        .diagnostics
+        .first()
+        .map(|d| d.message.clone())
+        .unwrap_or_else(|| "IR parse error".to_owned());
+      return json!({ "ok": false, "error": msg }).to_string();
+    }
+  };
+  with_engine(
+    |engine| match build_storyboard(&doc, engine, TextRenderMode::BrowserClean) {
+      Ok(sb) => {
+        let opts = HtmlPlayerOptions {
+          embed,
+          initial_step: 0,
+          autoplay: false,
+        };
+        match export_storyboard_html_player(&doc, &sb, &opts) {
+          Ok(html) => json!({
+            "ok": true,
+            "html": html,
+            "width": sb.canvas_width,
+            "height": sb.canvas_height,
+            "step_count": sb.steps.len(),
+            "slug": doc.meta.slug,
+          })
+          .to_string(),
+          Err(err) => json!({ "ok": false, "error": err.to_string() }).to_string(),
+        }
+      }
+      Err(err) => json!({ "ok": false, "error": err.to_string() }).to_string(),
+    },
+  )
+}
+
 #[cfg(target_arch = "wasm32")]
 mod abi {
   use super::*;
@@ -308,6 +349,12 @@ mod abi {
   pub extern "C" fn codecard_export_animated_svg(ptr: *const u8, len: usize) -> u64 {
     let src = read_utf8(ptr, len);
     pack_string(export_animated_svg_json(&src))
+  }
+
+  #[unsafe(no_mangle)]
+  pub extern "C" fn codecard_export_html_player(ptr: *const u8, len: usize, embed: u32) -> u64 {
+    let src = read_utf8(ptr, len);
+    pack_string(export_html_player_json(&src, embed != 0))
   }
 
   #[unsafe(no_mangle)]

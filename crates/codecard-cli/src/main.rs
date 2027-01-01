@@ -23,6 +23,7 @@ use codecard_core::animate::{
 };
 use codecard_core::config::{UserConfig, apply_theme_policy};
 use codecard_core::diagnostics::{Diagnostic, DiagnosticCode, ValidationReport};
+use codecard_core::export::html_player::{HtmlPlayerOptions, export_document_html_player};
 use codecard_core::export::pdf::{
   PdfCoordOrigin, PdfOverlayPlacement, inspect_pdf_pages, overlay_document_on_pdf,
 };
@@ -196,11 +197,11 @@ enum Command {
     #[arg(long)]
     json: bool,
   },
-  /// Renders a CodeCard IR file to SVG, high-DPI PNG, pure-vector PDF, or 16:9 PPTX.
+  /// Renders a CodeCard IR file to SVG, high-DPI PNG, pure-vector PDF, 16:9 PPTX, or offline interactive HTML player.
   Render {
     /// Input `.codecard.yaml` / `.codecard.json` file (or `-` for stdin).
     input: PathBuf,
-    /// Comma-separated output formats (`svg`, `png`, `pdf`, `pptx`).
+    /// Comma-separated output formats (`svg`, `png`, `pdf`, `pptx`, `html-player`).
     #[arg(long, default_value = "svg,png")]
     format: String,
     /// Output directory (or exact file path when rendering a single format).
@@ -218,6 +219,9 @@ enum Command {
     /// Export every step of a `sequence` card as `<slug>-step-01.<ext>` ...
     #[arg(long)]
     all_steps: bool,
+    /// Compact borderless `html-player` mode designed for blog / Slidev / docs `<iframe>` embeds.
+    #[arg(long)]
+    embed: bool,
     /// Refuse to render if any lint warning is present.
     #[arg(long)]
     strict: bool,
@@ -1092,6 +1096,7 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
       preset,
       step,
       all_steps,
+      embed,
       strict,
       json: as_json,
     } => {
@@ -1106,6 +1111,7 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
         preset.as_deref(),
         step,
         all_steps,
+        embed,
         strict,
         &mut engine,
       )?;
@@ -1236,7 +1242,7 @@ fn watch_and_render(
   engine: &mut TextEngine,
 ) -> Result<(), String> {
   match render_once(
-    input, format, out, scale, policy, None, 0, false, false, engine,
+    input, format, out, scale, policy, None, 0, false, false, false, engine,
   ) {
     Ok(val) => println!(
       "[watch] rendered {} ({:.1} ms)",
@@ -1258,7 +1264,7 @@ fn watch_and_render(
     // Coalesce burst editor write + atomic rename events within 120ms.
     while rx.recv_timeout(debounce).is_ok() {}
     match render_once(
-      input, format, out, scale, policy, None, 0, false, false, engine,
+      input, format, out, scale, policy, None, 0, false, false, false, engine,
     ) {
       Ok(val) => println!(
         "[watch] re-rendered {} ({:.1} ms)",
@@ -1315,6 +1321,7 @@ fn render_once(
   preset_override: Option<&str>,
   step: usize,
   all_steps: bool,
+  embed_html: bool,
   strict: bool,
   engine: &mut TextEngine,
 ) -> Result<serde_json::Value, String> {
@@ -1344,7 +1351,9 @@ fn render_once(
     .filter(|s| !s.is_empty())
     .collect();
   if formats.is_empty() {
-    return Err("`--format` must specify at least one of svg, png, pdf, pptx".to_string());
+    return Err(
+      "`--format` must specify at least one of svg, png, pdf, pptx, html-player".to_string(),
+    );
   }
 
   let single_format = formats.len() == 1 && !all_steps;
@@ -1425,9 +1434,27 @@ fn render_once(
         write_file_creating_parents(&path, &pptx)?;
         written_files.push(path.display().to_string());
       }
+      "html-player" | "html" => {
+        let opts = HtmlPlayerOptions {
+          embed: embed_html,
+          initial_step: step,
+          autoplay: false,
+        };
+        let html = export_document_html_player(&doc, engine, &opts).map_err(|e| e.to_string())?;
+        let path = resolve_cli_out_path(
+          out,
+          &doc.meta.slug,
+          "html",
+          single_document_format,
+          false,
+          0,
+        );
+        write_file_creating_parents(&path, html.as_bytes())?;
+        written_files.push(path.display().to_string());
+      }
       other => {
         return Err(format!(
-          "unsupported format '{other}'; expected svg|png|pdf|pptx"
+          "unsupported format '{other}'; expected svg|png|pdf|pptx|html-player"
         ));
       }
     }
@@ -1927,6 +1954,57 @@ mod tests {
       fixture_count >= 13,
       "expected at least 13 golden fixtures, found {fixture_count}"
     );
+  }
+
+  #[test]
+  fn cli_render_offline_html_player_standalone_and_embed() {
+    let tmp = std::env::temp_dir().join(format!("codecard-cli-html-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("mkdir");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+      .join("../../fixtures/algorithm-binary-search.codecard.yaml");
+    let standalone_out = tmp.join("bsearch.html");
+    let embed_out = tmp.join("bsearch-embed.html");
+
+    let cli = Cli::try_parse_from([
+      "codecard",
+      "render",
+      fixture.to_str().expect("str"),
+      "--format",
+      "html-player",
+      "-o",
+      standalone_out.to_str().expect("str"),
+      "--strict",
+      "--json",
+    ])
+    .expect("parse html-player render");
+    let out = run(cli).expect("run html-player").expect("json");
+    let parsed: serde_json::Value = serde_json::from_str(&out).expect("json");
+    assert_eq!(parsed["ok"], true);
+    let html = fs::read_to_string(&standalone_out).expect("read html");
+    assert!(html.starts_with("<!DOCTYPE html>"));
+    assert!(html.contains("<header class=\"cc-header\">"));
+    assert!(html.contains("data-step=\"3\""));
+
+    let cli_embed = Cli::try_parse_from([
+      "codecard",
+      "render",
+      fixture.to_str().expect("str"),
+      "--format",
+      "html-player",
+      "--embed",
+      "--step",
+      "1",
+      "-o",
+      embed_out.to_str().expect("str"),
+    ])
+    .expect("parse embed render");
+    run(cli_embed).expect("run embed");
+    let embed_html = fs::read_to_string(&embed_out).expect("read embed html");
+    assert!(embed_html.contains("cc-embed"));
+    assert!(!embed_html.contains("<header class=\"cc-header\">"));
+    assert!(embed_html.contains("\"initialStep\":1"));
+    let _ = fs::remove_dir_all(&tmp);
   }
 
   #[test]

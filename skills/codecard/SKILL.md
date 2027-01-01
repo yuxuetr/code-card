@@ -165,7 +165,7 @@ Whenever the user asks to explain an algorithm, LeetCode problem, DP recurrence,
 4. **Complex Trees / Graphs → Pair with `SpecDraw`**:
    - Use `codecard` `visual` for the 6 deterministic structures (`array`, `matrix`, `stack`, `queue`, `map`, `list`).
    - For arbitrary graphs, red-black/AVL trees, or recursion DAGs, draw the topology in `SpecDraw` (`.specdraw.yaml`) and combine via `codecard video composite --base graph.specdraw.yaml --overlay algo.webm --layout split-h` or `codecard pptx inject deck.pptx algo.codecard.yaml --specdraw graph.specdraw.yaml`.
-5. **Single Source → Multi-Deliverable Output**: From that one validated `.codecard.yaml`, export progressive `.pptx` slides, 0-raster multi-page `.pdf` handouts (`--all-steps`), 3:4 social carousels (`--with-cover`), zero-`ffmpeg` `svg-anim`/`apng` README animations, and 1080p Alpha/MP4 explainer videos (`--sfx` + `--burn-subtitles`).
+5. **Single Source → Multi-Deliverable Output**: From that one validated `.codecard.yaml`, export an offline interactive HTML courseware player (`codecard render algo.codecard.yaml --format html-player [--embed] -o algo.html`), progressive `.pptx` slides, 0-raster multi-page `.pdf` handouts (`--all-steps`), 3:4 social carousels (`--with-cover`), zero-`ffmpeg` `svg-anim`/`apng` README animations, and 1080p Alpha/MP4 explainer videos (`--sfx` + `--burn-subtitles`).
 
 ## 3. Existing `.pptx` Dual-Engine Template Injection (`CodeCard` × `SpecDraw`)
 

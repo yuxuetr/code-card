@@ -23,6 +23,7 @@ use codecard_core::animate::{
   CompiledStoryboard, DEFAULT_FRAME_BATCH_SIZE, apply_schedule_to_storyboard, build_storyboard,
 };
 use codecard_core::diagnostics::ValidationReport;
+use codecard_core::export::html_player::{HtmlPlayerOptions, export_document_html_player};
 use codecard_core::export::pdf::{
   PdfCoordOrigin, PdfOverlayPlacement, inspect_pdf_pages, overlay_document_on_pdf,
 };
@@ -266,7 +267,7 @@ fn tool_definitions() -> Value {
     }),
     json!({
       "name": "codecard_render",
-      "description": "Validates and renders a CodeCard IR document (`source` or local `path`) to SVG, high-DPI PNG, pure-vector PDF, or 16:9 PPTX. Set `include_png_preview: true` to receive a multimodal PNG image for visual self-inspection.",
+      "description": "Validates and renders a CodeCard IR document (`source` or local `path`) to SVG, high-DPI PNG, pure-vector PDF, 16:9 PPTX, or a zero-CDN offline interactive HTML algorithm player (`html-player`). Set `include_png_preview: true` to receive a multimodal PNG image for visual self-inspection.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -274,7 +275,7 @@ fn tool_definitions() -> Value {
           "path": { "type": "string" },
           "formats": {
             "type": "array",
-            "items": { "type": "string", "enum": ["svg", "png", "pdf", "pptx"] },
+            "items": { "type": "string", "enum": ["svg", "png", "pdf", "pptx", "html-player"] },
             "description": "Output formats to produce (default [\"svg\", \"png\"])."
           },
           "out_dir": { "type": "string", "description": "Directory to write output files into." },
@@ -282,10 +283,12 @@ fn tool_definitions() -> Value {
           "scale": { "type": "number", "description": "PNG/PPTX raster scale factor (default 2.0)." },
           "step": { "type": "integer", "description": "0-based sequence step index (default 0)." },
           "all_steps": { "type": "boolean", "description": "For `sequence` cards with `pdf`, export all steps into one unified multi-page pure-vector PDF." },
+          "embed": { "type": "boolean", "description": "Compact borderless mode for `html-player` blog / Slidev / docs `<iframe>` embeds." },
           "theme": { "type": "string", "enum": theme_ids, "description": "Optional theme preset override without modifying the IR source." },
           "backdrop": { "type": "string", "enum": backdrop_ids, "description": "Optional built-in pure-vector gradient backdrop override." },
           "font_family": { "type": "string", "description": "Optional custom code font family override (e.g. `Monaco`)." },
           "include_svg": { "type": "boolean", "description": "Return SVG text inline when true." },
+          "include_html": { "type": "boolean", "description": "Return standalone `html-player` HTML inline when true." },
           "include_png_preview": { "type": "boolean", "description": "Attach rendered PNG as an MCP multimodal image block for visual QA." }
         }
       }
@@ -855,6 +858,7 @@ fn tool_render(engine: &mut TextEngine, args: &Value) -> Value {
     .get("all_steps")
     .and_then(Value::as_bool)
     .unwrap_or(false);
+  let embed_html = args.get("embed").and_then(Value::as_bool).unwrap_or(false);
   let out_dir = args
     .get("out_dir")
     .and_then(Value::as_str)
@@ -867,6 +871,10 @@ fn tool_render(engine: &mut TextEngine, args: &Value) -> Value {
     .get("include_svg")
     .and_then(Value::as_bool)
     .unwrap_or(false);
+  let include_html = args
+    .get("include_html")
+    .and_then(Value::as_bool)
+    .unwrap_or(false);
   let include_png_preview = args
     .get("include_png_preview")
     .and_then(Value::as_bool)
@@ -874,14 +882,19 @@ fn tool_render(engine: &mut TextEngine, args: &Value) -> Value {
 
   let mut written_files: Vec<String> = Vec::new();
   let mut inline_svg: Option<String> = None;
+  let mut inline_html: Option<String> = None;
   let mut preview_png: Option<Vec<u8>> = None;
 
   for fmt in &formats {
+    let ext = match fmt.as_str() {
+      "html-player" | "html" => "html",
+      other => other,
+    };
     let target_file = resolve_output_file(
       out_path.as_ref(),
       out_dir.as_ref(),
       &doc.meta.slug,
-      fmt,
+      ext,
       formats.len() == 1,
     );
     match fmt.as_str() {
@@ -944,6 +957,26 @@ fn tool_render(engine: &mut TextEngine, args: &Value) -> Value {
           written_files.push(path.display().to_string());
         }
       }
+      "html-player" | "html" => {
+        let opts = HtmlPlayerOptions {
+          embed: embed_html,
+          initial_step: step,
+          autoplay: false,
+        };
+        let html = match export_document_html_player(&doc, engine, &opts) {
+          Ok(h) => h,
+          Err(e) => return tool_err(e.to_string()),
+        };
+        if let Some(path) = target_file {
+          if let Err(e) = write_file_creating_parents(&path, html.as_bytes()) {
+            return tool_err(e);
+          }
+          written_files.push(path.display().to_string());
+        }
+        if include_html {
+          inline_html = Some(html);
+        }
+      }
       other => return tool_err(format!("unsupported format '{other}'")),
     }
   }
@@ -963,7 +996,8 @@ fn tool_render(engine: &mut TextEngine, args: &Value) -> Value {
     "written_files": written_files,
     "elapsed_ms": (elapsed_ms * 100.0).round() / 100.0,
     "report": report,
-    "svg": inline_svg
+    "svg": inline_svg,
+    "html": inline_html
   });
 
   let mut content = vec![json!({
