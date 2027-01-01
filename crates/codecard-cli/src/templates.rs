@@ -75,6 +75,7 @@ pub fn starter_document(
         title: "Avoid Holding std::sync::Mutex Across .await".to_string(),
         subtitle: Some("Drop synchronous lock guards inside a local scope".to_string()),
         caption: None,
+        badges: Vec::new(),
         watermark: None,
         alt: None,
         forbidden: Vec::new(),
@@ -97,6 +98,7 @@ pub fn starter_document(
         line_start: 1,
         code: "pub async fn send_metric(state: &AppState, value: u64) -> Result<()> {\n  let payload = {\n    let mut guard = state.counter.lock()?;\n    *guard += value;\n    guard.snapshot()\n  };\n  state.tx.send(payload).await?;\n  Ok(())\n}\n"
           .to_string(),
+        cursor: None,
         focus: Some(FocusSpec {
           mode: FocusMode::Spotlight,
           dim_opacity: None,
@@ -139,6 +141,7 @@ pub fn starter_document(
           placement: AnnotationPlacement::Below,
         }],
         values: Vec::new(),
+        visual: None,
         terminal: Some(TerminalDock {
           command: Some("cargo check --lib".to_string()),
           output: "✓ Compiled cleanly: Future implements Send".to_string(),
@@ -155,6 +158,7 @@ pub fn starter_document(
         title: "Lock Scope Comparison: Before vs After".to_string(),
         subtitle: Some("Print-ready side-by-side comparison".to_string()),
         caption: None,
+        badges: Vec::new(),
         watermark: None,
         alt: None,
         forbidden: Vec::new(),
@@ -182,6 +186,7 @@ pub fn starter_document(
           language: "rust".to_string(),
           line_start: 1,
           code: "let mut g = state.lock()?;\n*g += 1;\ntx.send(g.read()).await?;\n".to_string(),
+          cursor: None,
           focus: Some(FocusSpec {
             mode: FocusMode::Box,
             dim_opacity: None,
@@ -209,6 +214,7 @@ pub fn starter_document(
           line_start: 1,
           code: "let snap = {\n  let mut g = state.lock()?;\n  *g += 1;\n  g.read()\n};\ntx.send(snap).await?;\n"
             .to_string(),
+          cursor: None,
           focus: Some(FocusSpec {
             mode: FocusMode::Box,
             dim_opacity: None,
@@ -243,6 +249,7 @@ pub fn starter_document(
         title: "Constant-Time Signature Verification".to_string(),
         subtitle: Some("Replace short-circuit slice equality with subtle::ConstantTimeEq".to_string()),
         caption: None,
+        badges: Vec::new(),
         watermark: None,
         alt: None,
         forbidden: Vec::new(),
@@ -293,6 +300,7 @@ pub fn starter_document(
         title: "Refactor Signature Check Step by Step".to_string(),
         subtitle: Some("Progressive slides and Magic Move video storyboard".to_string()),
         caption: None,
+        badges: Vec::new(),
         watermark: None,
         alt: None,
         forbidden: Vec::new(),
@@ -331,6 +339,7 @@ pub fn starter_document(
             code: Some("pub fn verify(sig: &[u8], expected: &[u8]) -> bool {\n  sig == expected\n}\n".to_string()),
             filename: None,
             language: None,
+            cursor: None,
             focus: Some(FocusSpec {
               mode: FocusMode::Spotlight,
               dim_opacity: None,
@@ -349,6 +358,7 @@ pub fn starter_document(
             fold: Vec::new(),
             annotations: Vec::new(),
             values: Vec::new(),
+            visual: None,
             terminal: None,
           },
           SequenceStep {
@@ -366,6 +376,7 @@ pub fn starter_document(
             code: Some("use subtle::ConstantTimeEq;\n\npub fn verify(sig: &[u8], expected: &[u8]) -> bool {\n  bool::from(sig.ct_eq(expected))\n}\n".to_string()),
             filename: None,
             language: None,
+            cursor: None,
             focus: Some(FocusSpec {
               mode: FocusMode::Popout,
               dim_opacity: None,
@@ -390,6 +401,7 @@ pub fn starter_document(
             fold: Vec::new(),
             annotations: Vec::new(),
             values: Vec::new(),
+            visual: None,
             terminal: Some(TerminalDock {
               command: Some("cargo test auth::verify".to_string()),
               output: "✓ test auth::verify ... ok".to_string(),
@@ -408,6 +420,7 @@ pub fn starter_document(
         title: "Sliding Window · Live State Trace".to_string(),
         subtitle: Some("Step-by-step variable tracking with Live Value Lenses".to_string()),
         caption: None,
+        badges: Vec::new(),
         watermark: None,
         alt: None,
         forbidden: Vec::new(),
@@ -449,6 +462,7 @@ pub fn starter_document(
             ),
             filename: None,
             language: None,
+            cursor: None,
             focus: Some(FocusSpec {
               mode: FocusMode::Spotlight,
               dim_opacity: None,
@@ -486,6 +500,7 @@ pub fn starter_document(
                 changed: true,
               },
             ],
+            visual: None,
             terminal: None,
           },
           SequenceStep {
@@ -503,6 +518,7 @@ pub fn starter_document(
             code: None,
             filename: None,
             language: None,
+            cursor: None,
             focus: Some(FocusSpec {
               mode: FocusMode::Spotlight,
               dim_opacity: None,
@@ -544,6 +560,7 @@ pub fn starter_document(
                 changed: true,
               },
             ],
+            visual: None,
             terminal: None,
           },
           SequenceStep {
@@ -561,6 +578,7 @@ pub fn starter_document(
             code: None,
             filename: None,
             language: None,
+            cursor: None,
             focus: Some(FocusSpec {
               mode: FocusMode::Spotlight,
               dim_opacity: None,
@@ -587,6 +605,7 @@ pub fn starter_document(
               tone: Tone::Success,
               changed: true,
             }],
+            visual: None,
             terminal: None,
           },
         ],
@@ -600,6 +619,7 @@ pub fn starter_document(
         title: "Prompt Engineering · Vague vs Structured".to_string(),
         subtitle: Some("Constrain role, schema, and edge cases to eliminate hallucination".to_string()),
         caption: None,
+        badges: Vec::new(),
         watermark: None,
         alt: None,
         forbidden: Vec::new(),
@@ -629,6 +649,7 @@ pub fn starter_document(
           line_start: 1,
           code: "Review this Rust PR and tell me\nif there are any issues.\n\nAlso suggest improvements and\nmake sure it is production ready.\n"
             .to_string(),
+          cursor: None,
           focus: Some(FocusSpec {
             mode: FocusMode::Band,
             dim_opacity: None,
@@ -656,6 +677,7 @@ pub fn starter_document(
           line_start: 1,
           code: "# Role\nPrincipal Rust security reviewer.\n\n# Audit Checklist\n1. MutexGuard held across `.await`\n2. Unchecked panics (`unwrap`/`expect`)\n\n# Output Schema (JSON)\n`{ severity, file, line, fix }`\n"
             .to_string(),
+          cursor: None,
           focus: Some(FocusSpec {
             mode: FocusMode::Band,
             dim_opacity: None,
@@ -686,6 +708,7 @@ pub fn starter_document(
         title: "Production Incident · Connection Pool Exhausted".to_string(),
         subtitle: Some("Spotlight root-cause ANSI log frame and remediation".to_string()),
         caption: None,
+        badges: Vec::new(),
         watermark: None,
         alt: None,
         forbidden: Vec::new(),
@@ -709,6 +732,7 @@ pub fn starter_document(
         line_start: 412,
         code: "\x1b[90m14:02:11.084\x1b[0m \x1b[32mINFO\x1b[0m  http.req method=POST path=/v1/checkout\n\x1b[90m14:02:11.209\x1b[0m \x1b[33mWARN\x1b[0m  db.pool active=32/32 wait_queue=148\n\x1b[90m14:02:14.210\x1b[0m \x1b[31mERROR\x1b[0m pool::acquire timeout after 3000ms (max_conns=32)\n\x1b[90m14:02:14.211\x1b[0m \x1b[36mHINT\x1b[0m  txn held 2.9s awaiting external webhook POST\n\x1b[90m14:02:14.212\x1b[0m \x1b[31mERROR\x1b[0m HTTP 503 Service Unavailable req_id=9f2c1a\n"
           .to_string(),
+        cursor: None,
         focus: Some(FocusSpec {
           mode: FocusMode::Spotlight,
           dim_opacity: None,
@@ -738,6 +762,7 @@ pub fn starter_document(
         fold: Vec::new(),
         annotations: Vec::new(),
         values: Vec::new(),
+        visual: None,
         terminal: Some(TerminalDock {
           command: Some("fix: commit DB txn before dispatching webhook via outbox".to_string()),
           output: "✓ p99 latency dropped 3120ms -> 24ms · pool active 4/32".to_string(),
@@ -754,6 +779,7 @@ pub fn starter_document(
         title: "Rust Async Pitfall in 3 Slides".to_string(),
         subtitle: Some("3:4 social carousel kit · cover + problem + fix".to_string()),
         caption: None,
+        badges: Vec::new(),
         watermark: Some("@codecard · rust-tips".to_string()),
         alt: None,
         forbidden: Vec::new(),
@@ -800,11 +826,13 @@ pub fn starter_document(
             code: None,
             filename: None,
             language: None,
+            cursor: None,
             focus: None,
             diff: Vec::new(),
             fold: Vec::new(),
             annotations: Vec::new(),
             values: Vec::new(),
+            visual: None,
             terminal: None,
           },
           SequenceStep {
@@ -822,6 +850,7 @@ pub fn starter_document(
             ),
             filename: None,
             language: None,
+            cursor: None,
             focus: Some(FocusSpec {
               mode: FocusMode::Spotlight,
               dim_opacity: None,
@@ -840,6 +869,7 @@ pub fn starter_document(
             fold: Vec::new(),
             annotations: Vec::new(),
             values: Vec::new(),
+            visual: None,
             terminal: None,
           },
           SequenceStep {
@@ -857,6 +887,7 @@ pub fn starter_document(
             ),
             filename: None,
             language: None,
+            cursor: None,
             focus: Some(FocusSpec {
               mode: FocusMode::Spotlight,
               dim_opacity: None,
@@ -879,6 +910,7 @@ pub fn starter_document(
             fold: Vec::new(),
             annotations: Vec::new(),
             values: Vec::new(),
+            visual: None,
             terminal: Some(TerminalDock {
               command: Some("cargo check".to_string()),
               output: "✓ Future implements Send".to_string(),
@@ -897,6 +929,7 @@ pub fn starter_document(
         title: "Full-Stack Feature · Schema -> Client -> Verify".to_string(),
         subtitle: Some("Multi-file IDE tabs with automatic per-step syntax switching".to_string()),
         caption: None,
+        badges: Vec::new(),
         watermark: None,
         alt: None,
         forbidden: Vec::new(),
@@ -935,6 +968,7 @@ pub fn starter_document(
             ),
             filename: Some("src/schema.rs".to_string()),
             language: Some("rust".to_string()),
+            cursor: None,
             focus: Some(FocusSpec {
               mode: FocusMode::Spotlight,
               dim_opacity: None,
@@ -953,6 +987,7 @@ pub fn starter_document(
             fold: Vec::new(),
             annotations: Vec::new(),
             values: Vec::new(),
+            visual: None,
             terminal: None,
           },
           SequenceStep {
@@ -970,6 +1005,7 @@ pub fn starter_document(
             ),
             filename: Some("web/client.ts".to_string()),
             language: Some("typescript".to_string()),
+            cursor: None,
             focus: Some(FocusSpec {
               mode: FocusMode::Spotlight,
               dim_opacity: None,
@@ -988,6 +1024,7 @@ pub fn starter_document(
             fold: Vec::new(),
             annotations: Vec::new(),
             values: Vec::new(),
+            visual: None,
             terminal: None,
           },
           SequenceStep {
@@ -1005,6 +1042,7 @@ pub fn starter_document(
             ),
             filename: Some("scripts/verify.sh".to_string()),
             language: Some("bash".to_string()),
+            cursor: None,
             focus: Some(FocusSpec {
               mode: FocusMode::Spotlight,
               dim_opacity: None,
@@ -1023,6 +1061,7 @@ pub fn starter_document(
             fold: Vec::new(),
             annotations: Vec::new(),
             values: Vec::new(),
+            visual: None,
             terminal: None,
           },
         ],

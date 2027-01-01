@@ -255,6 +255,16 @@ impl Document {
   }
 }
 
+/// Compact complexity or category pill displayed in the card header (`meta.badges`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct MetaBadge {
+  pub text: String,
+  #[serde(default)]
+  pub tone: Tone,
+}
+
 /// Document metadata, export filename slug, accessibility description, and forbidden terms.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -265,6 +275,9 @@ pub struct Meta {
   pub title: String,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub subtitle: Option<String>,
+  /// Optional compact header pills (e.g., `Time O(n)`, `Space O(1)`, `Two Pointers`).
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub badges: Vec<MetaBadge>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub caption: Option<String>,
   /// Optional subtle creator attribution / handle rendered right-aligned below the card frame.
@@ -921,6 +934,252 @@ pub struct ValueLens {
   pub changed: bool,
 }
 
+/// Dock placement policy for the declarative data-structure visual panel.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum VisualPlacement {
+  /// Automatically dock `right` on wide landscape canvases when room permits,
+  /// otherwise fall back to `bottom` so code stays >= `min_font_size`.
+  #[default]
+  Auto,
+  Bottom,
+  Right,
+}
+
+/// Side of an array or linked-list row where a pointer badge attaches.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum PointerPosition {
+  #[default]
+  Top,
+  Bottom,
+}
+
+/// Named pointer (e.g., `L`, `R`, `mid`, `curr`) targeting an element index.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct VisualPointer {
+  pub name: String,
+  pub index: usize,
+  #[serde(default)]
+  pub tone: Tone,
+  #[serde(default)]
+  pub position: PointerPosition,
+}
+
+/// Contiguous highlighted index window `[start, end]` on an array widget.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct VisualRange {
+  pub start: usize,
+  pub end: usize,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub label: Option<String>,
+  #[serde(default)]
+  pub tone: Tone,
+}
+
+/// Per-cell visual emphasis on an array or linked-list element.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct VisualCellHighlight {
+  pub index: usize,
+  #[serde(default)]
+  pub tone: Tone,
+  /// Renders an active mutation pulse ring / highlight indicator.
+  #[serde(default, skip_serializing_if = "is_false")]
+  pub changed: bool,
+  /// Mutes eliminated / out-of-window elements (e.g., discarded binary search half).
+  #[serde(default, skip_serializing_if = "is_false")]
+  pub dimmed: bool,
+}
+
+/// 0-based `(row, col)` coordinate in a 2D DP / grid matrix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct MatrixCoord {
+  pub row: usize,
+  pub col: usize,
+}
+
+/// Per-cell visual emphasis inside a 2D matrix widget.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct MatrixCellHighlight {
+  pub row: usize,
+  pub col: usize,
+  #[serde(default)]
+  pub tone: Tone,
+  #[serde(default, skip_serializing_if = "is_false")]
+  pub changed: bool,
+  #[serde(default, skip_serializing_if = "is_false")]
+  pub dimmed: bool,
+}
+
+/// Single key-value entry in a hash map / frequency table visual widget.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct MapEntry {
+  pub key: String,
+  pub value: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub tone: Option<Tone>,
+  #[serde(default, skip_serializing_if = "is_false")]
+  pub changed: bool,
+  #[serde(default, skip_serializing_if = "is_false")]
+  pub dimmed: bool,
+}
+
+/// 1D indexed array widget with optional indices, stacked pointers, ranges, and highlights.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct VisualArray {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub label: Option<String>,
+  pub values: Vec<String>,
+  #[serde(default = "default_true")]
+  pub show_indices: bool,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub pointers: Vec<VisualPointer>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub ranges: Vec<VisualRange>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub highlights: Vec<VisualCellHighlight>,
+}
+
+/// 2D DP / grid matrix widget with optional headers, active cell, and source dependency arrows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct VisualMatrix {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub label: Option<String>,
+  pub rows: Vec<Vec<String>>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub row_headers: Vec<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub col_headers: Vec<String>,
+  /// Currently computed target cell (drawn with active border + pulse ring).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub active: Option<MatrixCoord>,
+  /// Dependency source cells feeding into `active` (drawn with subtle highlight + vector arrows).
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub sources: Vec<MatrixCoord>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub highlights: Vec<MatrixCellHighlight>,
+  #[serde(default)]
+  pub tone: Tone,
+}
+
+/// LIFO stack strip with explicit `TOP` marker (last item is top of stack).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct VisualStack {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub label: Option<String>,
+  pub items: Vec<String>,
+  #[serde(default)]
+  pub tone: Tone,
+  /// Marks the top element as freshly pushed / mutated.
+  #[serde(default, skip_serializing_if = "is_false")]
+  pub changed_top: bool,
+}
+
+/// FIFO queue / deque strip with explicit `FRONT` and `BACK` markers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct VisualQueue {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub label: Option<String>,
+  pub items: Vec<String>,
+  #[serde(default)]
+  pub tone: Tone,
+  #[serde(default, skip_serializing_if = "is_false")]
+  pub changed_front: bool,
+  #[serde(default, skip_serializing_if = "is_false")]
+  pub changed_back: bool,
+}
+
+/// Key-value hash map / frequency table capsule grid.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct VisualMap {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub label: Option<String>,
+  pub entries: Vec<MapEntry>,
+}
+
+/// Singly linked list nodes connected by `->` arrows with optional pointers and trailing `null`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct VisualList {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub label: Option<String>,
+  pub nodes: Vec<String>,
+  #[serde(default = "default_true")]
+  pub show_null: bool,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub pointers: Vec<VisualPointer>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub highlights: Vec<VisualCellHighlight>,
+}
+
+/// One deterministic pure-vector data-structure widget inside [`VisualPanel`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum VisualWidget {
+  Array(VisualArray),
+  Matrix(VisualMatrix),
+  Stack(VisualStack),
+  Queue(VisualQueue),
+  Map(VisualMap),
+  List(VisualList),
+}
+
+impl VisualWidget {
+  /// Returns the canonical snake_case widget kind name.
+  #[must_use]
+  pub const fn kind_str(&self) -> &'static str {
+    match self {
+      Self::Array(_) => "array",
+      Self::Matrix(_) => "matrix",
+      Self::Stack(_) => "stack",
+      Self::Queue(_) => "queue",
+      Self::Map(_) => "map",
+      Self::List(_) => "list",
+    }
+  }
+}
+
+/// Declarative pure-vector algorithm state panel rendered alongside code.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct VisualPanel {
+  #[serde(default)]
+  pub placement: VisualPlacement,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub title: Option<String>,
+  /// Optional invariant / step explanation banner inside the visual dock.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub note: Option<String>,
+  pub items: Vec<VisualWidget>,
+}
+
 /// Optional bottom terminal output dock attached to a card or sequence step.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -1046,6 +1305,9 @@ pub struct SingleCard {
   #[serde(default = "default_line_start")]
   pub line_start: u32,
   pub code: String,
+  /// Optional debugger-style execution pointer (`▶`) anchored to the active line.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub cursor: Option<Anchor>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub focus: Option<FocusSpec>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1056,6 +1318,9 @@ pub struct SingleCard {
   pub annotations: Vec<Annotation>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub values: Vec<ValueLens>,
+  /// Optional declarative algorithm data-structure visual dock.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub visual: Option<VisualPanel>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub terminal: Option<TerminalDock>,
 }
@@ -1084,6 +1349,9 @@ pub struct CodePane {
   #[serde(default = "default_line_start")]
   pub line_start: u32,
   pub code: String,
+  /// Optional debugger-style execution pointer (`▶`) anchored to the active line.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub cursor: Option<Anchor>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub focus: Option<FocusSpec>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1231,6 +1499,9 @@ pub struct SequenceStep {
   /// Optional per-step syntax language override (inherited by subsequent steps).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub language: Option<String>,
+  /// Optional debugger-style execution pointer (`▶`) anchored to the active line.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub cursor: Option<Anchor>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub focus: Option<FocusSpec>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1241,6 +1512,9 @@ pub struct SequenceStep {
   pub annotations: Vec<Annotation>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub values: Vec<ValueLens>,
+  /// Optional declarative algorithm data-structure visual dock.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub visual: Option<VisualPanel>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub terminal: Option<TerminalDock>,
 }
@@ -1723,6 +1997,16 @@ card:
     assert!(schema_json.contains("progress_badge"));
     assert!(schema_json.contains("CoverSpec"));
     assert!(schema_json.contains("ValueLens"));
+    assert!(schema_json.contains("MetaBadge"));
+    assert!(schema_json.contains("VisualPanel"));
+    assert!(schema_json.contains("VisualWidget"));
+    assert!(schema_json.contains("\"show_indices\""));
+    assert!(schema_json.contains("\"row_headers\""));
+    assert!(schema_json.contains("\"changed_top\""));
+    assert!(schema_json.contains("\"changed_front\""));
+    assert!(schema_json.contains("\"entries\""));
+    assert!(schema_json.contains("\"show_null\""));
+    assert!(schema_json.contains("\"cursor\""));
     assert!(schema_json.contains("\"tabs\""));
     assert!(schema_json.contains("a4-print"));
     for &preset in ThemePreset::ALL {
@@ -1844,5 +2128,126 @@ card:
     let from_json = Document::from_json(&json).expect("reparse json");
     let from_yaml = Document::from_yaml(&from_json.to_yaml().expect("yaml")).expect("reparse yaml");
     assert_eq!(doc, from_yaml);
+  }
+
+  #[test]
+  fn algorithm_badges_cursor_and_all_six_visual_widgets_roundtrip_yaml_and_json() {
+    let raw = r#"version: "0.1"
+meta:
+  slug: "algo-walkthrough-all-widgets"
+  title: "Algorithm Walkthrough · All Visual Primitives"
+  subtitle: "Verifying badges, cursor, and 6 deterministic data structures"
+  badges:
+    - text: "Time O(n)"
+      tone: "success"
+    - text: "Space O(k)"
+      tone: "info"
+canvas:
+  preset: "ppt-16x9"
+card:
+  kind: "single"
+  filename: "src/algo.rs"
+  language: "rust"
+  code: |
+    let mut left = 0;
+    for right in 0..nums.len() {
+      sum += nums[right];
+    }
+  cursor:
+    match: "sum += nums[right];"
+  visual:
+    placement: "auto"
+    title: "Algorithm State"
+    note: "Invariant: window sum <= target after inner loop"
+    items:
+      - kind: "array"
+        label: "nums"
+        values: ["2", "3", "1", "2", "4", "3"]
+        show_indices: true
+        pointers:
+          - name: "L"
+            index: 1
+            tone: "info"
+            position: "top"
+          - name: "R"
+            index: 4
+            tone: "accent"
+            position: "bottom"
+        ranges:
+          - start: 1
+            end: 4
+            label: "window · sum=10"
+            tone: "accent"
+        highlights:
+          - index: 4
+            tone: "success"
+            changed: true
+          - index: 0
+            dimmed: true
+      - kind: "matrix"
+        label: "dp"
+        row_headers: ["i=0", "i=1"]
+        col_headers: ["w=0", "w=1", "w=2"]
+        rows:
+          - ["0", "0", "0"]
+          - ["0", "3", "4"]
+        active: { row: 1, col: 2 }
+        sources:
+          - { row: 0, col: 2 }
+          - { row: 0, col: 0 }
+        highlights:
+          - { row: 1, col: 1, tone: "info", changed: true }
+        tone: "accent"
+      - kind: "stack"
+        label: "mono_stack"
+        items: ["73", "74", "75"]
+        tone: "warning"
+        changed_top: true
+      - kind: "queue"
+        label: "bfs_queue"
+        items: ["A", "B", "C"]
+        tone: "info"
+        changed_front: false
+        changed_back: true
+      - kind: "map"
+        label: "freq"
+        entries:
+          - { key: "a", value: "2", tone: "success", changed: true }
+          - { key: "b", value: "1", dimmed: true }
+      - kind: "list"
+        label: "linked"
+        nodes: ["10", "20", "30"]
+        show_null: true
+        pointers:
+          - { name: "prev", index: 0, tone: "info" }
+          - { name: "curr", index: 1, tone: "accent" }
+        highlights:
+          - { index: 1, tone: "accent", changed: true }
+"#;
+    let doc = Document::from_yaml(raw).expect("parse algorithm walkthrough IR");
+    assert_eq!(doc.meta.badges.len(), 2);
+    assert_eq!(doc.meta.badges[0].text, "Time O(n)");
+    let Card::Single(ref single) = doc.card else {
+      panic!("expected single card");
+    };
+    assert!(single.cursor.is_some());
+    let visual = single.visual.as_ref().expect("visual panel");
+    assert_eq!(visual.placement, VisualPlacement::Auto);
+    assert_eq!(visual.items.len(), 6);
+    assert_eq!(
+      visual
+        .items
+        .iter()
+        .map(VisualWidget::kind_str)
+        .collect::<Vec<_>>(),
+      vec!["array", "matrix", "stack", "queue", "map", "list"]
+    );
+
+    let json = doc.to_json_pretty().expect("serialize json");
+    let from_json = Document::from_json(&json).expect("reparse json");
+    assert_eq!(from_json, doc, "JSON round-trip mismatch");
+    let yaml = from_json.to_yaml().expect("serialize yaml");
+    let from_yaml = Document::from_yaml(&yaml).expect("reparse yaml");
+    assert_eq!(from_yaml, doc, "YAML round-trip mismatch");
   }
 }

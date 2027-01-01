@@ -361,4 +361,13 @@ const AI_SYNONYM_MAP: &[(&str, &[&str])] = &[
   ("background", &["backdrop", "transparent"]),
   ("wallpaper", &["backdrop"]),
   ("gradient", &["backdrop"]),
+  ("pc", &["cursor"]),
+  ("exec_line", &["cursor"]),
+  ("current_line", &["cursor"]),
+  ("data_structures", &["visual"]),
+  ("structures", &["visual"]),
+  ("dock", &["visual", "terminal"]),
+  ("widgets", &["items"]),
+  ("complexity", &["badges"]),
+  ("pills", &["badges"]),
 ];

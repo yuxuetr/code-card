@@ -9,9 +9,10 @@ use crate::anchor::{prettify_badge, resolve_anchor};
 use crate::diff::{DiffLineKind, DiffRow, compute_diff, parse_unified_patch};
 use crate::highlight::{FontStyle, HighlightedLine, StyledSpan, highlight_ansi, highlight_code};
 use crate::ir::{
-  Annotation, AnnotationPlacement, CanvasPreset, Card, ChromeStyle, CodePane, CoverSpec, DiffCard,
-  DiffMark, DiffMarkKind, DiffView, Document, FocusMode, FocusSpec, FoldRange, Overrides,
-  SingleCard, SplitCard, SplitLayout, TerminalDock, ThemeConfig, Tone, ValueLens, WrapMode,
+  Anchor, Annotation, AnnotationPlacement, CanvasPreset, Card, ChromeStyle, CodePane, CoverSpec,
+  DiffCard, DiffMark, DiffMarkKind, DiffView, Document, FocusMode, FocusSpec, FoldRange, Overrides,
+  SingleCard, SplitCard, SplitLayout, TerminalDock, ThemeConfig, Tone, ValueLens, VisualPanel,
+  VisualWidget, WrapMode,
 };
 use crate::text::{FontRole, MissingGlyphHit, ShapedLine, ShapedRun, TextEngine, TextRenderMode};
 use crate::theme::{BackdropError, ResolvedBackdrop, ResolvedTheme, ThemeError};
@@ -318,6 +319,8 @@ pub struct PaneLayout {
   pub focus_groups: Vec<FocusGroupLayout>,
   pub side_callouts: Vec<SideCalloutLayout>,
   pub value_lenses: Vec<ValueLensLayout>,
+  /// Resolved 0-based source line index for the debugger-style `▶` execution cursor.
+  pub cursor_line: Option<usize>,
 }
 
 /// Laid-out bottom terminal output dock.
@@ -582,6 +585,7 @@ struct PaneInput<'a> {
   line_start: u32,
   lines: Vec<HighlightedLine>,
   diff_rows: Option<Vec<DiffRow>>,
+  cursor: Option<&'a Anchor>,
   focus: Option<&'a FocusSpec>,
   diff_marks: &'a [DiffMark],
   folds: &'a [FoldRange],
@@ -614,6 +618,17 @@ fn build_layout_pass(
   let code_font_family = text_engine.primary_family(FontRole::Code, custom_font);
   let code_font_css = text_engine.css_font_stack(FontRole::Code, custom_font);
   let mut metrics = LayoutMetrics::default();
+  for badge in &doc.meta.badges {
+    metrics.focus_tones.push(badge.tone);
+  }
+  let step_visual: Option<&VisualPanel> = match &doc.card {
+    Card::Single(c) => c.visual.as_ref(),
+    Card::Sequence(seq) => seq.steps.get(step_index).and_then(|s| s.visual.as_ref()),
+    Card::Split(_) | Card::Diff(_) => None,
+  };
+  if let Some(panel) = step_visual {
+    record_visual_tones(panel, &mut metrics.focus_tones);
+  }
 
   // Optional progress badge label for multi-step sequence cards (`01 / 06`).
   let progress_label = match &doc.card {
@@ -1036,6 +1051,7 @@ fn extract_card_inputs<'a>(
           line_start: c.line_start,
           lines,
           diff_rows: None,
+          cursor: c.cursor.as_ref(),
           focus: c.focus.as_ref(),
           diff_marks: &c.diff,
           folds: &c.fold,
@@ -1089,6 +1105,7 @@ fn extract_card_inputs<'a>(
           line_start: d.line_start,
           lines,
           diff_rows: Some(diff_rows),
+          cursor: None,
           focus: d.focus.as_ref(),
           diff_marks: &[],
           folds: &[],
@@ -1125,6 +1142,7 @@ fn extract_card_inputs<'a>(
           line_start: seq.line_start,
           lines,
           diff_rows: None,
+          cursor: step.cursor.as_ref(),
           focus: step.focus.as_ref(),
           diff_marks: &step.diff,
           folds: &step.fold,
@@ -1157,6 +1175,7 @@ fn pane_input_from_code_pane<'a>(
     line_start: pane.line_start,
     lines,
     diff_rows: None,
+    cursor: pane.cursor.as_ref(),
     focus: pane.focus.as_ref(),
     diff_marks: &pane.diff,
     folds: &pane.fold,
@@ -2273,6 +2292,23 @@ fn layout_pane(
     }
   }
 
+  // Resolve optional execution cursor (`▶` pointer decoupled from `focus`).
+  let cursor_line = if let Some(cursor_anchor) = input.cursor {
+    match resolve_anchor(cursor_anchor, &plain_lines, input.line_start) {
+      Ok(res) => Some(res.start_line),
+      Err(err) => {
+        metrics.anchor_errors.push(AnchorDiagnostic {
+          path: format!("{}.cursor", input.path_prefix),
+          message: err.message,
+          suggestion: err.suggestion,
+        });
+        None
+      }
+    }
+  } else {
+    None
+  };
+
   // Resolve execution-trace value lenses (`values`).
   let mut resolved_values: Vec<ResolvedValueLens<'_>> = Vec::new();
   for (idx, lens) in input.values.iter().enumerate() {
@@ -2854,6 +2890,48 @@ fn layout_pane(
     focus_groups,
     side_callouts,
     value_lenses,
+    cursor_line,
+  }
+}
+
+fn record_visual_tones(panel: &VisualPanel, tones: &mut Vec<Tone>) {
+  for widget in &panel.items {
+    match widget {
+      VisualWidget::Array(arr) => {
+        for ptr in &arr.pointers {
+          tones.push(ptr.tone);
+        }
+        for range in &arr.ranges {
+          tones.push(range.tone);
+        }
+        for hl in &arr.highlights {
+          tones.push(hl.tone);
+        }
+      }
+      VisualWidget::Matrix(mat) => {
+        tones.push(mat.tone);
+        for hl in &mat.highlights {
+          tones.push(hl.tone);
+        }
+      }
+      VisualWidget::Stack(st) => tones.push(st.tone),
+      VisualWidget::Queue(q) => tones.push(q.tone),
+      VisualWidget::Map(mp) => {
+        for entry in &mp.entries {
+          if let Some(tone) = entry.tone {
+            tones.push(tone);
+          }
+        }
+      }
+      VisualWidget::List(list) => {
+        for ptr in &list.pointers {
+          tones.push(ptr.tone);
+        }
+        for hl in &list.highlights {
+          tones.push(hl.tone);
+        }
+      }
+    }
   }
 }
 

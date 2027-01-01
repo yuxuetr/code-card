@@ -10,7 +10,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::diagnostics::{Diagnostic, DiagnosticCode, ValidationReport};
 use crate::highlight::{is_supported_language, suggest_language};
-use crate::ir::{AnnotationPlacement, Card, Document, FocusSpec, TerminalDock, Tone, WrapMode};
+use crate::ir::{
+  AnnotationPlacement, Card, Document, FocusSpec, TerminalDock, Tone, VisualPanel, VisualWidget,
+  WrapMode,
+};
 use crate::layout::{CardLayout, build_diff_rows, layout_document_step};
 use crate::text::{TextEngine, TextRenderMode};
 use crate::theme::ResolvedTheme;
@@ -97,6 +100,9 @@ pub fn validate_document(doc: &Document, text_engine: &mut TextEngine) -> Valida
 
   // 5. Sequence timeline checks (`INVALID_TIMELINE`).
   check_timeline(doc, &mut diagnostics);
+
+  // 5b. Algorithm visual data-structure panel checks (`VISUAL_OUT_OF_BOUNDS`, `VISUAL_DENSITY_EXCEEDED`).
+  check_visual_panels(doc, &mut diagnostics);
 
   // 6. Orphan overrides (`ORPHAN_OVERRIDE`).
   diagnostics.extend(doc.resolve_overrides().warnings);
@@ -292,6 +298,16 @@ fn check_schema_ranges(doc: &Document, out: &mut Vec<Diagnostic>) {
       "`meta.title` cannot be empty",
       Some("Provide a concise descriptive title for the code card."),
     ));
+  }
+  for (idx, badge) in doc.meta.badges.iter().enumerate() {
+    if badge.text.trim().is_empty() {
+      out.push(Diagnostic::error(
+        DiagnosticCode::IrSchemaError,
+        Some(format!("meta.badges[{idx}].text")),
+        "Header badge `text` cannot be empty",
+        Some("Provide a concise pill label such as `Time O(n)` or `Space O(1)`."),
+      ));
+    }
   }
   if let Some(w) = doc.canvas.width
     && !(320..=7680).contains(&w)
@@ -660,6 +676,9 @@ fn check_forbidden_terms(doc: &Document, out: &mut Vec<Diagnostic>) {
   if let Some(sub) = doc.meta.subtitle.as_deref() {
     scan("meta.subtitle", sub);
   }
+  for (idx, badge) in doc.meta.badges.iter().enumerate() {
+    scan(&format!("meta.badges[{idx}].text"), &badge.text);
+  }
   if let Some(cap) = doc.meta.caption.as_deref() {
     scan("meta.caption", cap);
   }
@@ -700,6 +719,91 @@ fn check_forbidden_terms(doc: &Document, out: &mut Vec<Diagnostic>) {
         scan(&format!("{prefix}[{idx}].text"), &val.text);
       }
     };
+  let scan_visual =
+    |prefix: &str, panel: Option<&VisualPanel>, scan: &mut dyn FnMut(&str, &str)| {
+      let Some(panel) = panel else {
+        return;
+      };
+      if let Some(title) = panel.title.as_deref() {
+        scan(&format!("{prefix}.title"), title);
+      }
+      if let Some(note) = panel.note.as_deref() {
+        scan(&format!("{prefix}.note"), note);
+      }
+      for (idx, widget) in panel.items.iter().enumerate() {
+        let wpath = format!("{prefix}.items[{idx}]");
+        match widget {
+          VisualWidget::Array(arr) => {
+            if let Some(lbl) = arr.label.as_deref() {
+              scan(&format!("{wpath}.label"), lbl);
+            }
+            for (vi, v) in arr.values.iter().enumerate() {
+              scan(&format!("{wpath}.values[{vi}]"), v);
+            }
+            for (pi, p) in arr.pointers.iter().enumerate() {
+              scan(&format!("{wpath}.pointers[{pi}].name"), &p.name);
+            }
+            for (ri, r) in arr.ranges.iter().enumerate() {
+              if let Some(lbl) = r.label.as_deref() {
+                scan(&format!("{wpath}.ranges[{ri}].label"), lbl);
+              }
+            }
+          }
+          VisualWidget::Matrix(mat) => {
+            if let Some(lbl) = mat.label.as_deref() {
+              scan(&format!("{wpath}.label"), lbl);
+            }
+            for (ri, hdr) in mat.row_headers.iter().enumerate() {
+              scan(&format!("{wpath}.row_headers[{ri}]"), hdr);
+            }
+            for (ci, hdr) in mat.col_headers.iter().enumerate() {
+              scan(&format!("{wpath}.col_headers[{ci}]"), hdr);
+            }
+            for (r, row) in mat.rows.iter().enumerate() {
+              for (c, cell) in row.iter().enumerate() {
+                scan(&format!("{wpath}.rows[{r}][{c}]"), cell);
+              }
+            }
+          }
+          VisualWidget::Stack(st) => {
+            if let Some(lbl) = st.label.as_deref() {
+              scan(&format!("{wpath}.label"), lbl);
+            }
+            for (ii, item) in st.items.iter().enumerate() {
+              scan(&format!("{wpath}.items[{ii}]"), item);
+            }
+          }
+          VisualWidget::Queue(q) => {
+            if let Some(lbl) = q.label.as_deref() {
+              scan(&format!("{wpath}.label"), lbl);
+            }
+            for (ii, item) in q.items.iter().enumerate() {
+              scan(&format!("{wpath}.items[{ii}]"), item);
+            }
+          }
+          VisualWidget::Map(mp) => {
+            if let Some(lbl) = mp.label.as_deref() {
+              scan(&format!("{wpath}.label"), lbl);
+            }
+            for (ei, entry) in mp.entries.iter().enumerate() {
+              scan(&format!("{wpath}.entries[{ei}].key"), &entry.key);
+              scan(&format!("{wpath}.entries[{ei}].value"), &entry.value);
+            }
+          }
+          VisualWidget::List(list) => {
+            if let Some(lbl) = list.label.as_deref() {
+              scan(&format!("{wpath}.label"), lbl);
+            }
+            for (ni, node) in list.nodes.iter().enumerate() {
+              scan(&format!("{wpath}.nodes[{ni}]"), node);
+            }
+            for (pi, p) in list.pointers.iter().enumerate() {
+              scan(&format!("{wpath}.pointers[{pi}].name"), &p.name);
+            }
+          }
+        }
+      }
+    };
 
   match &doc.card {
     Card::Single(c) => {
@@ -707,6 +811,7 @@ fn check_forbidden_terms(doc: &Document, out: &mut Vec<Diagnostic>) {
       scan_focus("card.focus", c.focus.as_ref(), &mut scan);
       scan_anns("card.annotations", &c.annotations, &mut scan);
       scan_values("card.values", &c.values, &mut scan);
+      scan_visual("card.visual", c.visual.as_ref(), &mut scan);
       scan_terminal("card.terminal", c.terminal.as_ref(), &mut scan);
     }
     Card::Split(s) => {
@@ -767,6 +872,11 @@ fn check_forbidden_terms(doc: &Document, out: &mut Vec<Diagnostic>) {
         scan_values(
           &format!("card.steps[{idx}].values"),
           &step.values,
+          &mut scan,
+        );
+        scan_visual(
+          &format!("card.steps[{idx}].visual"),
+          step.visual.as_ref(),
           &mut scan,
         );
         scan_terminal(
@@ -911,6 +1021,382 @@ fn check_timeline(doc: &Document, out: &mut Vec<Diagnostic>) {
         ),
         Some("Reduce `transition_ms` or increase step `duration_ms` so viewers can read the code."),
       ));
+    }
+  }
+}
+
+fn check_visual_panels(doc: &Document, out: &mut Vec<Diagnostic>) {
+  match &doc.card {
+    Card::Single(c) => {
+      if let Some(ref panel) = c.visual {
+        check_one_visual_panel(panel, "card.visual", out);
+      }
+    }
+    Card::Sequence(seq) => {
+      for (idx, step) in seq.steps.iter().enumerate() {
+        if let Some(ref panel) = step.visual {
+          check_one_visual_panel(panel, &format!("card.steps[{idx}].visual"), out);
+        }
+      }
+    }
+    Card::Split(_) | Card::Diff(_) => {}
+  }
+}
+
+fn check_one_visual_panel(panel: &VisualPanel, path: &str, out: &mut Vec<Diagnostic>) {
+  const MAX_WIDGETS_PER_PANEL: usize = 4;
+  const MAX_ARRAY_LEN: usize = 16;
+  const MAX_ARRAY_POINTERS: usize = 6;
+  const MAX_MATRIX_ROWS: usize = 8;
+  const MAX_MATRIX_COLS: usize = 10;
+  const MAX_LINEAR_ITEMS: usize = 12;
+  const MAX_LIST_NODES: usize = 10;
+
+  if panel.items.is_empty() {
+    out.push(Diagnostic::error(
+      DiagnosticCode::IrSchemaError,
+      Some(format!("{path}.items")),
+      "`visual.items` must contain at least one data-structure widget",
+      Some(
+        "Add an `array`, `matrix`, `stack`, `queue`, `map`, or `list` item, or remove `visual`.",
+      ),
+    ));
+    return;
+  }
+
+  if panel.items.len() > MAX_WIDGETS_PER_PANEL {
+    out.push(Diagnostic::warning(
+      DiagnosticCode::VisualDensityExceeded,
+      Some(format!("{path}.items")),
+      format!(
+        "Visual panel has {} widgets (recommended <= {MAX_WIDGETS_PER_PANEL})",
+        panel.items.len()
+      ),
+      Some("Keep 1–4 focused data structures per card so both code and state remain readable."),
+    ));
+  }
+
+  for (idx, widget) in panel.items.iter().enumerate() {
+    let wpath = format!("{path}.items[{idx}]");
+    match widget {
+      VisualWidget::Array(arr) => {
+        let len = arr.values.len();
+        if len > MAX_ARRAY_LEN {
+          out.push(Diagnostic::warning(
+            DiagnosticCode::VisualDensityExceeded,
+            Some(format!("{wpath}.values")),
+            format!("Array widget has {len} elements (recommended <= {MAX_ARRAY_LEN})"),
+            Some("Trim the input example to 5–12 elements so cell values and pointers stay crisp."),
+          ));
+        }
+        if arr.pointers.len() > MAX_ARRAY_POINTERS {
+          out.push(Diagnostic::warning(
+            DiagnosticCode::VisualDensityExceeded,
+            Some(format!("{wpath}.pointers")),
+            format!(
+              "Array widget has {} pointers (recommended <= {MAX_ARRAY_POINTERS})",
+              arr.pointers.len()
+            ),
+            Some("Display only the active pointers for the current step (typically 2–4)."),
+          ));
+        }
+        for (pi, ptr) in arr.pointers.iter().enumerate() {
+          if ptr.name.trim().is_empty() {
+            out.push(Diagnostic::error(
+              DiagnosticCode::IrSchemaError,
+              Some(format!("{wpath}.pointers[{pi}].name")),
+              "Array pointer `name` cannot be empty",
+              Some("Provide a short pointer label such as `L`, `R`, `mid`, or `i`."),
+            ));
+          }
+          if ptr.index >= len {
+            out.push(Diagnostic::error(
+              DiagnosticCode::VisualOutOfBounds,
+              Some(format!("{wpath}.pointers[{pi}].index")),
+              format!(
+                "Pointer '{}' targets index {} on array of length {len}",
+                ptr.name, ptr.index
+              ),
+              Some(if len == 0 {
+                "Add elements to `values` or remove pointers on an empty array.".to_string()
+              } else {
+                format!("Use an index in `0..={}`.", len - 1)
+              }),
+            ));
+          }
+        }
+        for (ri, range) in arr.ranges.iter().enumerate() {
+          if range.start > range.end {
+            out.push(Diagnostic::error(
+              DiagnosticCode::VisualOutOfBounds,
+              Some(format!("{wpath}.ranges[{ri}]")),
+              format!(
+                "Inverted array range [{}, {}]: `start` must be <= `end`",
+                range.start, range.end
+              ),
+              Some(format!(
+                "Swap to `start: {}, end: {}`.",
+                range.end, range.start
+              )),
+            ));
+          } else if range.end >= len {
+            out.push(Diagnostic::error(
+              DiagnosticCode::VisualOutOfBounds,
+              Some(format!("{wpath}.ranges[{ri}].end")),
+              format!(
+                "Array range [{}, {}] exceeds array length {len}",
+                range.start, range.end
+              ),
+              Some(if len == 0 {
+                "Add elements to `values` or remove ranges on an empty array.".to_string()
+              } else {
+                format!("Clamp `end` to <= {}.", len - 1)
+              }),
+            ));
+          }
+        }
+        for (hi, hl) in arr.highlights.iter().enumerate() {
+          if hl.index >= len {
+            out.push(Diagnostic::error(
+              DiagnosticCode::VisualOutOfBounds,
+              Some(format!("{wpath}.highlights[{hi}].index")),
+              format!(
+                "Array highlight targets index {} on array of length {len}",
+                hl.index
+              ),
+              Some(if len == 0 {
+                "Add elements to `values` or remove highlights on an empty array.".to_string()
+              } else {
+                format!("Use an index in `0..={}`.", len - 1)
+              }),
+            ));
+          }
+        }
+      }
+      VisualWidget::Matrix(mat) => {
+        let row_count = mat.rows.len();
+        if row_count == 0 {
+          out.push(Diagnostic::error(
+            DiagnosticCode::VisualOutOfBounds,
+            Some(format!("{wpath}.rows")),
+            "Matrix widget must contain at least 1 row",
+            Some("Provide a non-empty rectangular 2D `rows` grid."),
+          ));
+          continue;
+        }
+        let col_count = mat.rows[0].len();
+        if col_count == 0 {
+          out.push(Diagnostic::error(
+            DiagnosticCode::VisualOutOfBounds,
+            Some(format!("{wpath}.rows[0]")),
+            "Matrix rows must contain at least 1 column",
+            Some("Provide at least one cell value in each matrix row."),
+          ));
+          continue;
+        }
+        for (r, row) in mat.rows.iter().enumerate() {
+          if row.len() != col_count {
+            out.push(Diagnostic::error(
+              DiagnosticCode::VisualOutOfBounds,
+              Some(format!("{wpath}.rows[{r}]")),
+              format!(
+                "Ragged matrix: row {r} has {} column(s), expected {col_count}",
+                row.len()
+              ),
+              Some("Ensure every row in `matrix.rows` has the exact same column count."),
+            ));
+          }
+        }
+        if !mat.row_headers.is_empty() && mat.row_headers.len() != row_count {
+          out.push(Diagnostic::error(
+            DiagnosticCode::VisualOutOfBounds,
+            Some(format!("{wpath}.row_headers")),
+            format!(
+              "`row_headers` length ({}) does not match row count ({row_count})",
+              mat.row_headers.len()
+            ),
+            Some(format!("Provide exactly {row_count} row header label(s).")),
+          ));
+        }
+        if !mat.col_headers.is_empty() && mat.col_headers.len() != col_count {
+          out.push(Diagnostic::error(
+            DiagnosticCode::VisualOutOfBounds,
+            Some(format!("{wpath}.col_headers")),
+            format!(
+              "`col_headers` length ({}) does not match column count ({col_count})",
+              mat.col_headers.len()
+            ),
+            Some(format!(
+              "Provide exactly {col_count} column header label(s)."
+            )),
+          ));
+        }
+        if let Some(active) = mat.active
+          && (active.row >= row_count || active.col >= col_count)
+        {
+          out.push(Diagnostic::error(
+            DiagnosticCode::VisualOutOfBounds,
+            Some(format!("{wpath}.active")),
+            format!(
+              "Matrix `active` coordinate ({}, {}) is out of bounds for {row_count}x{col_count} grid",
+              active.row, active.col
+            ),
+            Some(format!(
+              "Use `row` in `0..={}` and `col` in `0..={}`.",
+              row_count - 1,
+              col_count - 1
+            )),
+          ));
+        }
+        for (si, src) in mat.sources.iter().enumerate() {
+          if src.row >= row_count || src.col >= col_count {
+            out.push(Diagnostic::error(
+              DiagnosticCode::VisualOutOfBounds,
+              Some(format!("{wpath}.sources[{si}]")),
+              format!(
+                "Matrix source coordinate ({}, {}) is out of bounds for {row_count}x{col_count} grid",
+                src.row, src.col
+              ),
+              Some(format!(
+                "Use `row` in `0..={}` and `col` in `0..={}`.",
+                row_count - 1,
+                col_count - 1
+              )),
+            ));
+          }
+        }
+        for (hi, hl) in mat.highlights.iter().enumerate() {
+          if hl.row >= row_count || hl.col >= col_count {
+            out.push(Diagnostic::error(
+              DiagnosticCode::VisualOutOfBounds,
+              Some(format!("{wpath}.highlights[{hi}]")),
+              format!(
+                "Matrix highlight ({}, {}) is out of bounds for {row_count}x{col_count} grid",
+                hl.row, hl.col
+              ),
+              Some(format!(
+                "Use `row` in `0..={}` and `col` in `0..={}`.",
+                row_count - 1,
+                col_count - 1
+              )),
+            ));
+          }
+        }
+        if row_count > MAX_MATRIX_ROWS || col_count > MAX_MATRIX_COLS {
+          out.push(Diagnostic::warning(
+            DiagnosticCode::VisualDensityExceeded,
+            Some(format!("{wpath}.rows")),
+            format!(
+              "Matrix size {row_count}x{col_count} exceeds recommended readable budget ({MAX_MATRIX_ROWS}x{MAX_MATRIX_COLS})"
+            ),
+            Some("Use a compact teaching example (e.g. 3–6 rows x 4–8 cols) so DP cells stay crisp."),
+          ));
+        }
+      }
+      VisualWidget::Stack(st) => {
+        if st.items.len() > MAX_LINEAR_ITEMS {
+          out.push(Diagnostic::warning(
+            DiagnosticCode::VisualDensityExceeded,
+            Some(format!("{wpath}.items")),
+            format!(
+              "Stack widget has {} items (recommended <= {MAX_LINEAR_ITEMS})",
+              st.items.len()
+            ),
+            Some("Use a smaller input sample so stack elements stay readable."),
+          ));
+        }
+      }
+      VisualWidget::Queue(q) => {
+        if q.items.len() > MAX_LINEAR_ITEMS {
+          out.push(Diagnostic::warning(
+            DiagnosticCode::VisualDensityExceeded,
+            Some(format!("{wpath}.items")),
+            format!(
+              "Queue widget has {} items (recommended <= {MAX_LINEAR_ITEMS})",
+              q.items.len()
+            ),
+            Some("Use a smaller input sample so queue elements stay readable."),
+          ));
+        }
+      }
+      VisualWidget::Map(mp) => {
+        if mp.entries.len() > MAX_LINEAR_ITEMS {
+          out.push(Diagnostic::warning(
+            DiagnosticCode::VisualDensityExceeded,
+            Some(format!("{wpath}.entries")),
+            format!(
+              "Map widget has {} entries (recommended <= {MAX_LINEAR_ITEMS})",
+              mp.entries.len()
+            ),
+            Some("Show the active subset of keys (<= 12) for slide clarity."),
+          ));
+        }
+        for (ei, entry) in mp.entries.iter().enumerate() {
+          if entry.key.trim().is_empty() {
+            out.push(Diagnostic::error(
+              DiagnosticCode::IrSchemaError,
+              Some(format!("{wpath}.entries[{ei}].key")),
+              "Map entry `key` cannot be empty",
+              Some("Provide a non-empty key string for every map entry."),
+            ));
+          }
+        }
+      }
+      VisualWidget::List(list) => {
+        let len = list.nodes.len();
+        if len > MAX_LIST_NODES {
+          out.push(Diagnostic::warning(
+            DiagnosticCode::VisualDensityExceeded,
+            Some(format!("{wpath}.nodes")),
+            format!("Linked list has {len} nodes (recommended <= {MAX_LIST_NODES})"),
+            Some(
+              "Trim the linked list example to <= 8–10 nodes so arrows and pointers stay crisp.",
+            ),
+          ));
+        }
+        for (pi, ptr) in list.pointers.iter().enumerate() {
+          if ptr.name.trim().is_empty() {
+            out.push(Diagnostic::error(
+              DiagnosticCode::IrSchemaError,
+              Some(format!("{wpath}.pointers[{pi}].name")),
+              "List pointer `name` cannot be empty",
+              Some("Provide a short pointer label such as `head`, `prev`, or `curr`."),
+            ));
+          }
+          if ptr.index >= len {
+            out.push(Diagnostic::error(
+              DiagnosticCode::VisualOutOfBounds,
+              Some(format!("{wpath}.pointers[{pi}].index")),
+              format!(
+                "List pointer '{}' targets index {} on list of length {len}",
+                ptr.name, ptr.index
+              ),
+              Some(if len == 0 {
+                "Add nodes to `list.nodes` or remove pointers on an empty list.".to_string()
+              } else {
+                format!("Use an index in `0..={}`.", len - 1)
+              }),
+            ));
+          }
+        }
+        for (hi, hl) in list.highlights.iter().enumerate() {
+          if hl.index >= len {
+            out.push(Diagnostic::error(
+              DiagnosticCode::VisualOutOfBounds,
+              Some(format!("{wpath}.highlights[{hi}].index")),
+              format!(
+                "List highlight targets index {} on list of length {len}",
+                hl.index
+              ),
+              Some(if len == 0 {
+                "Add nodes to `list.nodes` or remove highlights on an empty list.".to_string()
+              } else {
+                format!("Use an index in `0..={}`.", len - 1)
+              }),
+            ));
+          }
+        }
+      }
     }
   }
 }
@@ -1834,5 +2320,240 @@ card:
       seq.steps[1].language = Some("typescript".to_string());
     }
     assert!(validate_document(&bad_lang, &mut engine).is_strict_ok());
+  }
+
+  // Gate 19 (Red -> Green): VISUAL_OUT_OF_BOUNDS across array, matrix, and list widgets
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn gate_visual_out_of_bounds_red_then_green() {
+    let base = r#"version: "0.1"
+meta:
+  slug: "algo-visual-oob"
+  title: "Algorithm Bounds Check"
+  badges:
+    - text: "Time O(n)"
+      tone: "success"
+canvas:
+  preset: "ppt-16x9"
+card:
+  kind: "single"
+  language: "rust"
+  code: |
+    let mid = lo + (hi - lo) / 2;
+    if nums[mid] < target { lo = mid + 1; }
+  cursor:
+    match: "let mid = lo + (hi - lo) / 2;"
+  visual:
+    title: "State"
+    items:
+      - kind: "array"
+        label: "nums"
+        values: ["1", "3", "5", "7"]
+        pointers:
+          - { name: "mid", index: 1, tone: "accent" }
+        ranges:
+          - { start: 0, end: 3, label: "search", tone: "info" }
+        highlights:
+          - { index: 1, tone: "success", changed: true }
+      - kind: "matrix"
+        label: "dp"
+        row_headers: ["r0", "r1"]
+        col_headers: ["c0", "c1", "c2"]
+        rows:
+          - ["0", "1", "2"]
+          - ["0", "2", "4"]
+        active: { row: 1, col: 2 }
+        sources:
+          - { row: 0, col: 2 }
+      - kind: "list"
+        label: "nodes"
+        nodes: ["10", "20"]
+        pointers:
+          - { name: "curr", index: 1, tone: "info" }
+"#;
+    let mut engine = TextEngine::with_default_fonts();
+    let clean = Document::from_yaml(base).expect("parse visual bounds doc");
+    assert!(
+      validate_document(&clean, &mut engine).is_strict_ok(),
+      "clean visual doc should pass strictly: {:?}",
+      validate_document(&clean, &mut engine).diagnostics
+    );
+
+    // Red 1: array pointer OOB, inverted range, highlight OOB
+    let mut bad_arr = clean.clone();
+    if let Card::Single(ref mut c) = bad_arr.card
+      && let Some(ref mut vis) = c.visual
+      && let VisualWidget::Array(ref mut arr) = vis.items[0]
+    {
+      arr.pointers[0].index = 9;
+      arr.ranges[0].start = 3;
+      arr.ranges[0].end = 1;
+      arr.highlights[0].index = 4;
+    }
+    let r_arr = validate_document(&bad_arr, &mut engine);
+    assert!(r_arr.diagnostics.iter().any(|d| {
+      d.code == DiagnosticCode::VisualOutOfBounds
+        && d.path.as_deref() == Some("card.visual.items[0].pointers[0].index")
+    }));
+    assert!(r_arr.diagnostics.iter().any(|d| {
+      d.code == DiagnosticCode::VisualOutOfBounds
+        && d.path.as_deref() == Some("card.visual.items[0].ranges[0]")
+    }));
+    assert!(r_arr.diagnostics.iter().any(|d| {
+      d.code == DiagnosticCode::VisualOutOfBounds
+        && d.path.as_deref() == Some("card.visual.items[0].highlights[0].index")
+    }));
+
+    // Red 2: ragged matrix row + OOB active/source + header mismatch
+    let mut bad_mat = clean.clone();
+    if let Card::Single(ref mut c) = bad_mat.card
+      && let Some(ref mut vis) = c.visual
+      && let VisualWidget::Matrix(ref mut mat) = vis.items[1]
+    {
+      mat.rows[1].pop();
+      mat.active = Some(crate::ir::MatrixCoord { row: 4, col: 0 });
+      mat.sources[0] = crate::ir::MatrixCoord { row: 0, col: 5 };
+      mat.col_headers.push("extra".to_string());
+    }
+    let r_mat = validate_document(&bad_mat, &mut engine);
+    assert!(r_mat.diagnostics.iter().any(|d| {
+      d.code == DiagnosticCode::VisualOutOfBounds
+        && d.path.as_deref() == Some("card.visual.items[1].rows[1]")
+    }));
+    assert!(r_mat.diagnostics.iter().any(|d| {
+      d.code == DiagnosticCode::VisualOutOfBounds
+        && d.path.as_deref() == Some("card.visual.items[1].active")
+    }));
+    assert!(r_mat.diagnostics.iter().any(|d| {
+      d.code == DiagnosticCode::VisualOutOfBounds
+        && d.path.as_deref() == Some("card.visual.items[1].sources[0]")
+    }));
+    assert!(r_mat.diagnostics.iter().any(|d| {
+      d.code == DiagnosticCode::VisualOutOfBounds
+        && d.path.as_deref() == Some("card.visual.items[1].col_headers")
+    }));
+
+    // Red 3: list pointer OOB
+    let mut bad_list = clean.clone();
+    if let Card::Single(ref mut c) = bad_list.card
+      && let Some(ref mut vis) = c.visual
+      && let VisualWidget::List(ref mut list) = vis.items[2]
+    {
+      list.pointers[0].index = 2;
+    }
+    let r_list = validate_document(&bad_list, &mut engine);
+    assert!(r_list.diagnostics.iter().any(|d| {
+      d.code == DiagnosticCode::VisualOutOfBounds
+        && d.path.as_deref() == Some("card.visual.items[2].pointers[0].index")
+    }));
+
+    // Green: original clean document remains strictly green
+    assert!(validate_document(&clean, &mut engine).is_strict_ok());
+  }
+
+  // Gate 20 (Red -> Green): VISUAL_DENSITY_EXCEEDED, cursor anchor, and FORBIDDEN_TERM on visual/badges
+  #[cfg(feature = "bundled-fonts")]
+  #[test]
+  fn gate_visual_density_cursor_and_forbidden_red_then_green() {
+    let base = r#"version: "0.1"
+meta:
+  slug: "algo-density-cursor"
+  title: "Binary Search Trace"
+  badges:
+    - text: "Time O(log n)"
+      tone: "success"
+  forbidden:
+    - "SECRET_TOKEN"
+canvas:
+  preset: "ppt-16x9"
+card:
+  kind: "single"
+  language: "rust"
+  code: |
+    let mut lo = 0usize;
+    let mut hi = nums.len();
+    let mid = lo + (hi - lo) / 2;
+  cursor:
+    match: "let mid = lo + (hi - lo) / 2;"
+  visual:
+    title: "Search Space"
+    note: "Invariant: target in [lo, hi)"
+    items:
+      - kind: "array"
+        label: "nums"
+        values: ["1", "3", "5", "7", "9"]
+"#;
+    let mut engine = TextEngine::with_default_fonts();
+    let clean = Document::from_yaml(base).expect("parse doc");
+    assert!(validate_document(&clean, &mut engine).is_strict_ok());
+
+    // Red 1: oversized array triggers VISUAL_DENSITY_EXCEEDED
+    let mut dense = clean.clone();
+    if let Card::Single(ref mut c) = dense.card
+      && let Some(ref mut vis) = c.visual
+      && let VisualWidget::Array(ref mut arr) = vis.items[0]
+    {
+      arr.values = (0..20).map(|i| i.to_string()).collect();
+    }
+    let r_dense = validate_document(&dense, &mut engine);
+    assert!(r_dense.diagnostics.iter().any(|d| {
+      d.code == DiagnosticCode::VisualDensityExceeded
+        && d.path.as_deref() == Some("card.visual.items[0].values")
+    }));
+
+    // Red 2: broken cursor anchor triggers ANCHOR_NOT_FOUND
+    let mut bad_cursor = clean.clone();
+    if let Card::Single(ref mut c) = bad_cursor.card {
+      c.cursor = Some(crate::ir::Anchor::Match {
+        pattern: "does_not_exist()".to_string(),
+        occurrence: 1,
+      });
+    }
+    let r_cursor = validate_document(&bad_cursor, &mut engine);
+    assert!(r_cursor.diagnostics.iter().any(|d| {
+      d.code == DiagnosticCode::AnchorNotFound && d.path.as_deref() == Some("card.cursor")
+    }));
+
+    // Red 3: forbidden term inside meta.badges, visual.note, and array value
+    let mut leaked = clean.clone();
+    leaked.meta.badges[0].text = "SECRET_TOKEN".to_string();
+    if let Card::Single(ref mut c) = leaked.card
+      && let Some(ref mut vis) = c.visual
+    {
+      vis.note = Some("Note: SECRET_TOKEN".to_string());
+      if let VisualWidget::Array(ref mut arr) = vis.items[0] {
+        arr.values[0] = "SECRET_TOKEN".to_string();
+      }
+    }
+    let r_forbid = validate_document(&leaked, &mut engine);
+    assert!(r_forbid.diagnostics.iter().any(|d| {
+      d.code == DiagnosticCode::ForbiddenTerm && d.path.as_deref() == Some("meta.badges[0].text")
+    }));
+    assert!(r_forbid.diagnostics.iter().any(|d| {
+      d.code == DiagnosticCode::ForbiddenTerm && d.path.as_deref() == Some("card.visual.note")
+    }));
+    assert!(r_forbid.diagnostics.iter().any(|d| {
+      d.code == DiagnosticCode::ForbiddenTerm
+        && d.path.as_deref() == Some("card.visual.items[0].values[0]")
+    }));
+
+    // Red 4: empty visual.items & empty badge text -> IR_SCHEMA_ERROR
+    let mut empty_vis = clean.clone();
+    empty_vis.meta.badges[0].text = " ".to_string();
+    if let Card::Single(ref mut c) = empty_vis.card
+      && let Some(ref mut vis) = c.visual
+    {
+      vis.items.clear();
+    }
+    let r_schema = validate_document(&empty_vis, &mut engine);
+    assert!(r_schema.diagnostics.iter().any(|d| {
+      d.code == DiagnosticCode::IrSchemaError && d.path.as_deref() == Some("meta.badges[0].text")
+    }));
+    assert!(r_schema.diagnostics.iter().any(|d| {
+      d.code == DiagnosticCode::IrSchemaError && d.path.as_deref() == Some("card.visual.items")
+    }));
+
+    // Green: clean doc passes strictly
+    assert!(validate_document(&clean, &mut engine).is_strict_ok());
   }
 }

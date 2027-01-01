@@ -50,6 +50,10 @@ pub enum DiagnosticCode {
   ForbiddenTerm,
   /// Invalid sequence timestamp, non-monotonic timeline, overlong transition, or `< 2` steps.
   InvalidTimeline,
+  /// Visual data-structure pointer, range, highlight, or matrix coordinate is out of bounds or ragged.
+  VisualOutOfBounds,
+  /// Visual data-structure panel exceeds readable element/dimension density budget.
+  VisualDensityExceeded,
 }
 
 impl DiagnosticCode {
@@ -71,6 +75,8 @@ impl DiagnosticCode {
       Self::OrphanOverride => "ORPHAN_OVERRIDE",
       Self::ForbiddenTerm => "FORBIDDEN_TERM",
       Self::InvalidTimeline => "INVALID_TIMELINE",
+      Self::VisualOutOfBounds => "VISUAL_OUT_OF_BOUNDS",
+      Self::VisualDensityExceeded => "VISUAL_DENSITY_EXCEEDED",
     }
   }
 }

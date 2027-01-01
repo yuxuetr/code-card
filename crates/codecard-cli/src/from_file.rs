@@ -263,6 +263,7 @@ pub fn extract_document(opts: &ExtractOptions) -> Result<Document, String> {
       slug,
       title,
       subtitle: None,
+      badges: Vec::new(),
       caption: None,
       watermark: None,
       alt: None,
@@ -305,11 +306,13 @@ fn extract_single_file(
     language: language.to_owned(),
     line_start,
     code: sliced,
+    cursor: None,
     focus,
     diff: Vec::new(),
     fold: Vec::new(),
     annotations: Vec::new(),
     values: Vec::new(),
+    visual: None,
     terminal: None,
   });
 
@@ -458,11 +461,13 @@ fn extract_git_sequence(
       code: Some(sliced),
       filename: None,
       language: None,
+      cursor: None,
       focus,
       diff: Vec::new(),
       fold: Vec::new(),
       annotations: Vec::new(),
       values: Vec::new(),
+      visual: None,
       terminal: None,
     });
   }
