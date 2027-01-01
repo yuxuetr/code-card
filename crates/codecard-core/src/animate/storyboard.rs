@@ -290,8 +290,10 @@ fn build_sequence_storyboard(
     canvas_width: None,
     min_gutter_digits: Some(max_digits),
     reserve_diff_gutter: any_diff_marks,
-    skip_vertical_center: true,
+    ..StepLayoutOverrides::default()
   };
+  let mut pass1_overrides = pass1_overrides;
+  pass1_overrides.skip_vertical_center = true;
 
   let mut layouts = Vec::with_capacity(seq.steps.len());
   let mut unified_code_font = f32::INFINITY;
@@ -320,6 +322,7 @@ fn build_sequence_storyboard(
     min_gutter_digits: Some(max_digits),
     reserve_diff_gutter: any_diff_marks,
     skip_vertical_center: true,
+    ..StepLayoutOverrides::default()
   };
 
   for (idx, layout) in layouts.iter_mut().enumerate() {

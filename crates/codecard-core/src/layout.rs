@@ -16,6 +16,10 @@ use crate::ir::{
 };
 use crate::text::{FontRole, MissingGlyphHit, ShapedLine, ShapedRun, TextEngine, TextRenderMode};
 use crate::theme::{BackdropError, ResolvedBackdrop, ResolvedTheme, ThemeError};
+use crate::visual::{
+  VisualDockSide, VisualPanelLayout, choose_visual_placement, layout_visual_panel,
+  right_dock_width, shift_visual_layout_y,
+};
 
 /// Axis-aligned rectangle in logical SVG pixels.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -99,6 +103,17 @@ pub struct LayoutMetrics {
   pub focus_tones: Vec<Tone>,
 }
 
+/// One compact complexity or category pill rendered in the card header (`meta.badges`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeaderBadgeLayout {
+  pub text: String,
+  pub tone: Tone,
+  pub rect: Rect,
+  pub text_x: f32,
+  pub text_y: f32,
+  pub runs: Vec<ShapedRun>,
+}
+
 /// Outer or embedded title + subtitle block rendered cleanly for the card.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HeaderBlockLayout {
@@ -107,6 +122,7 @@ pub struct HeaderBlockLayout {
   pub title_x: f32,
   pub title_lines: Vec<(f32, Vec<ShapedRun>)>,
   pub subtitle_lines: Vec<(f32, Vec<ShapedRun>)>,
+  pub badges: Vec<HeaderBadgeLayout>,
 }
 
 /// Collision-free slide/step progress capsule (e.g., `02 / 06`) for `sequence` cards.
@@ -371,6 +387,8 @@ pub struct CardLayout {
   pub chrome: ChromeLayout,
   pub split_layout: Option<SplitLayout>,
   pub panes: Vec<PaneLayout>,
+  /// Optional declarative pure-vector algorithm data-structure panel.
+  pub visual: Option<VisualPanelLayout>,
   pub terminal: Option<TerminalLayout>,
   pub caption: Option<CaptionLayout>,
   pub watermark: Option<CaptionLayout>,
@@ -401,6 +419,12 @@ pub struct StepLayoutOverrides {
   pub min_gutter_digits: Option<usize>,
   /// Reserve diff sign gutter (`+`/`-`) even on steps without explicit `diff` marks.
   pub reserve_diff_gutter: bool,
+  /// Reserve left execution-cursor gutter (`▶`) across all sequence steps so `code_x` never shifts.
+  pub reserve_cursor_gutter: bool,
+  /// Lock the visual dock side (`Bottom` / `Right`) across all sequence steps.
+  pub visual_side: Option<VisualDockSide>,
+  /// Enforce a minimum visual dock height across sequence steps for zero-jitter transitions.
+  pub visual_min_height: Option<f32>,
   /// Skip per-step vertical centering so a storyboard can apply one uniform top alignment.
   pub skip_vertical_center: bool,
 }
@@ -817,8 +841,14 @@ fn build_layout_pass(
     }
   });
 
-  // 3. Lay out one or two panes.
+  // 3. Lay out one or two panes (+ optional declarative data-structure visual dock).
+  let visual_path_prefix = match &doc.card {
+    Card::Sequence(_) => format!("card.steps[{step_index}].visual"),
+    _ => "card.visual".to_string(),
+  };
   let mut panes = Vec::with_capacity(pane_inputs.len());
+  let mut visual_layout: Option<VisualPanelLayout> = None;
+
   match (split_layout, pane_inputs.len()) {
     (Some(SplitLayout::Horizontal), 2) => {
       let ratio = split_ratio.clamp(0.25, 0.75);
@@ -862,23 +892,117 @@ fn build_layout_pass(
       panes.push(rp);
     }
     _ => {
-      for input in &pane_inputs {
-        let pane = layout_pane(
-          input,
-          doc,
-          theme,
-          &doc.overrides,
-          step_overrides,
-          card_x,
-          inner_y,
-          card_w,
-          font_size,
-          text_engine,
-          mode,
-          &mut metrics,
-        );
-        inner_y = pane.rect.bottom();
-        panes.push(pane);
+      if let (Some(vis_panel), Some(single_input)) = (step_visual, pane_inputs.first())
+        && pane_inputs.len() == 1
+      {
+        let max_code_needed =
+          estimate_pane_code_width_needed(single_input, doc, font_size, custom_font, text_engine);
+        let dock_side = step_overrides
+          .visual_side
+          .unwrap_or_else(|| choose_visual_placement(vis_panel, card_w, fixed_h, max_code_needed));
+        match dock_side {
+          VisualDockSide::Right => {
+            let right_w = right_dock_width(card_w);
+            let left_w = card_w - right_w;
+            let mut pane = layout_pane(
+              single_input,
+              doc,
+              theme,
+              &doc.overrides,
+              step_overrides,
+              card_x,
+              inner_y,
+              left_w,
+              font_size,
+              text_engine,
+              mode,
+              &mut metrics,
+            );
+            let mut vis = layout_visual_panel(
+              vis_panel,
+              &visual_path_prefix,
+              VisualDockSide::Right,
+              card_x + left_w,
+              inner_y,
+              right_w,
+              font_size,
+              custom_font,
+              theme,
+              text_engine,
+              mode,
+              &mut metrics,
+            );
+            let max_h = pane
+              .rect
+              .h
+              .max(vis.rect.h)
+              .max(step_overrides.visual_min_height.unwrap_or(0.0));
+            pane.rect.h = max_h;
+            vis.rect.h = max_h;
+            inner_y += max_h;
+            panes.push(pane);
+            visual_layout = Some(vis);
+          }
+          VisualDockSide::Bottom => {
+            let pane = layout_pane(
+              single_input,
+              doc,
+              theme,
+              &doc.overrides,
+              step_overrides,
+              card_x,
+              inner_y,
+              card_w,
+              font_size,
+              text_engine,
+              mode,
+              &mut metrics,
+            );
+            inner_y = pane.rect.bottom();
+            panes.push(pane);
+
+            let mut vis = layout_visual_panel(
+              vis_panel,
+              &visual_path_prefix,
+              VisualDockSide::Bottom,
+              card_x,
+              inner_y,
+              card_w,
+              font_size,
+              custom_font,
+              theme,
+              text_engine,
+              mode,
+              &mut metrics,
+            );
+            if let Some(min_h) = step_overrides.visual_min_height
+              && vis.rect.h < min_h
+            {
+              vis.rect.h = min_h;
+            }
+            inner_y = vis.rect.bottom();
+            visual_layout = Some(vis);
+          }
+        }
+      } else {
+        for input in &pane_inputs {
+          let pane = layout_pane(
+            input,
+            doc,
+            theme,
+            &doc.overrides,
+            step_overrides,
+            card_x,
+            inner_y,
+            card_w,
+            font_size,
+            text_engine,
+            mode,
+            &mut metrics,
+          );
+          inner_y = pane.rect.bottom();
+          panes.push(pane);
+        }
       }
     }
   }
@@ -1003,6 +1127,7 @@ fn build_layout_pass(
     chrome,
     split_layout,
     panes,
+    visual: visual_layout,
     terminal,
     caption,
     watermark,
@@ -1228,8 +1353,14 @@ fn estimate_auto_canvas_width(
     Card::Split(s) if s.layout == SplitLayout::Horizontal => 2.0,
     _ => 1.0,
   };
+  let has_visual = match &doc.card {
+    Card::Single(c) => c.visual.is_some(),
+    Card::Sequence(seq) => seq.steps.iter().any(|s| s.visual.is_some()),
+    Card::Split(_) | Card::Diff(_) => false,
+  };
+  let min_w = if has_visual { 680.0 } else { 540.0 };
   let desired = (max_line_w + gutter + 56.0 + value_allowance) * multiplier + pad * 2.0;
-  desired.clamp(540.0, 1280.0).ceil()
+  desired.clamp(min_w, 1280.0).ceil()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1732,6 +1863,7 @@ fn build_cover_card_layout(
     chrome,
     split_layout: None,
     panes: Vec::new(),
+    visual: None,
     terminal: None,
     caption,
     watermark,
@@ -1848,6 +1980,62 @@ fn build_header_block(
       height += sub_lh;
     }
   }
+  // Optional complexity / category badges (`meta.badges`) wrapped neatly below subtitle/title.
+  let mut badges = Vec::new();
+  if !doc.meta.badges.is_empty() {
+    let badge_sz = (code_font_size * 0.66).clamp(10.5, 13.0);
+    let badge_h = (badge_sz + 9.0).clamp(20.0, 24.0);
+    let gap_x = 7.0f32;
+    let gap_y = 6.0f32;
+    let start_x = x + pad_x;
+    let mut bx = start_x;
+    let mut by = y + height + 6.0;
+
+    for (idx, badge) in doc.meta.badges.iter().enumerate() {
+      let text = badge.text.trim();
+      if text.is_empty() {
+        continue;
+      }
+      let fg = theme.callout_label_fg(badge.tone);
+      let span = StyledSpan {
+        text: text.to_string(),
+        color: fg,
+        bg: None,
+        style: FontStyle {
+          bold: true,
+          italic: false,
+          underline: false,
+        },
+        byte_start: 0,
+        byte_end: text.len(),
+      };
+      let shaped = text_engine.shape_spans(&[span], FontRole::Ui, badge_sz, None, true, mode);
+      for hit in shaped.missing_glyphs {
+        metrics.missing_glyphs.push(LineMissingGlyph {
+          path: format!("meta.badges[{idx}].text"),
+          display_line: None,
+          hit,
+        });
+      }
+      let pill_w = (shaped.width + 18.0).min(max_text_w);
+      if bx > start_x + 0.5 && bx + pill_w > start_x + max_text_w + 0.5 {
+        bx = start_x;
+        by += badge_h + gap_y;
+      }
+      badges.push(HeaderBadgeLayout {
+        text: text.to_string(),
+        tone: badge.tone,
+        rect: Rect::new(bx, by, pill_w, badge_h),
+        text_x: bx + 9.0,
+        text_y: by + badge_h * 0.5 + badge_sz * 0.34,
+        runs: shaped.runs,
+      });
+      bx += pill_w + gap_x;
+    }
+    if !badges.is_empty() {
+      height = (by + badge_h - y) + 2.0;
+    }
+  }
   height += pad_bot;
 
   Some(HeaderBlockLayout {
@@ -1856,6 +2044,7 @@ fn build_header_block(
     title_x: x + pad_x,
     title_lines,
     subtitle_lines,
+    badges,
   })
 }
 
@@ -2351,7 +2540,9 @@ fn layout_pane(
   let is_split_pane = input.label.is_some();
   let show_line_numbers = doc.theme.line_numbers;
   let has_diff_gutter = !line_diff_kinds.is_empty() || step_overrides.reserve_diff_gutter;
-  let gutter_x = x + if is_split_pane { 10.0 } else { 14.0 };
+  let has_cursor_gutter = cursor_line.is_some() || step_overrides.reserve_cursor_gutter;
+  let cursor_pad = if has_cursor_gutter { 16.0 } else { 0.0 };
+  let gutter_x = x + if is_split_pane { 10.0 } else { 14.0 } + cursor_pad;
   let gutter_width = if show_line_numbers {
     let base = (digits as f32) * char_w + if is_split_pane { 10.0 } else { 16.0 };
     if is_diff_pane {
@@ -2894,6 +3085,32 @@ fn layout_pane(
   }
 }
 
+fn estimate_pane_code_width_needed(
+  input: &PaneInput<'_>,
+  doc: &Document,
+  font_size: f32,
+  custom_font: Option<&str>,
+  text_engine: &mut TextEngine,
+) -> f32 {
+  let max_line_w = input
+    .lines
+    .iter()
+    .map(|l| {
+      text_engine.measure_text(
+        &l.text,
+        FontRole::Code,
+        font_size,
+        FontStyle::default(),
+        custom_font,
+      )
+    })
+    .fold(0.0f32, f32::max);
+  let gutter_est = if doc.theme.line_numbers { 64.0 } else { 24.0 }
+    + if input.cursor.is_some() { 16.0 } else { 0.0 };
+  let lens_est = if input.values.is_empty() { 0.0 } else { 150.0 };
+  gutter_est + max_line_w + lens_est + 36.0
+}
+
 fn record_visual_tones(panel: &VisualPanel, tones: &mut Vec<Tone>) {
   for widget in &panel.items {
     match widget {
@@ -3369,6 +3586,10 @@ pub fn shift_layout_y(layout: &mut CardLayout, dy: f32) {
     for (ly, _) in &mut h.subtitle_lines {
       *ly += dy;
     }
+    for badge in &mut h.badges {
+      badge.rect.y += dy;
+      badge.text_y += dy;
+    }
   }
   if let Some(ref mut pb) = layout.progress_badge {
     pb.rect.y += dy;
@@ -3453,6 +3674,9 @@ pub fn shift_layout_y(layout: &mut CardLayout, dy: f32) {
         *cy += dy;
       }
     }
+  }
+  if let Some(ref mut vis) = layout.visual {
+    shift_visual_layout_y(vis, dy);
   }
   if let Some(ref mut term) = layout.terminal {
     term.rect.y += dy;

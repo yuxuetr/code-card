@@ -9,9 +9,9 @@ use std::fmt::Write as _;
 use crate::diff::DiffLineKind;
 use crate::ir::{ChromeStyle, Document, FocusMode, ShadowStyle, SplitLayout, Tone};
 use crate::layout::{
-  CardLayout, CodeRowLayout, CoverLayout, FocusGroupLayout, FoldRowLayout, InlineCalloutRowLayout,
-  PaneLayout, PaneRow, ProgressBadgeLayout, Rect, SideCalloutLayout, TerminalLayout,
-  ValueLensLayout, layout_document_step,
+  CardLayout, CodeRowLayout, CoverLayout, FocusGroupLayout, FoldRowLayout, HeaderBadgeLayout,
+  InlineCalloutRowLayout, PaneLayout, PaneRow, ProgressBadgeLayout, Rect, SideCalloutLayout,
+  TerminalLayout, ValueLensLayout, layout_document_step,
 };
 use crate::text::{ShapedRun, TextEngine, TextRenderMode};
 use crate::theme::{Color, ResolvedBackdrop, ResolvedTheme};
@@ -180,6 +180,7 @@ pub fn render_layout_svg(
         "    ",
       );
     }
+    emit_header_badges(&mut svg, &hdr.badges, theme, 1.0, text_mode);
     if let Some(ref pb) = layout.progress_badge
       && !pb.in_card
     {
@@ -276,6 +277,7 @@ pub fn render_layout_svg(
           "    ",
         );
       }
+      emit_header_badges(&mut svg, &hdr.badges, theme, 1.0, text_mode);
     }
 
     if let Some(ref pb) = layout.progress_badge
@@ -320,6 +322,10 @@ pub fn render_layout_svg(
           None => {}
         }
       }
+    }
+
+    if let Some(ref vis) = layout.visual {
+      crate::visual::emit_visual_panel(&mut svg, vis, theme, 1.0, None, text_mode);
     }
 
     if let Some(ref term) = layout.terminal {
@@ -477,6 +483,94 @@ pub(crate) fn emit_layered_shadow(
     );
   }
   svg.push_str("  </g>\n");
+}
+
+pub(crate) fn emit_header_badges(
+  svg: &mut String,
+  badges: &[HeaderBadgeLayout],
+  theme: &ResolvedTheme,
+  opacity: f32,
+  text_mode: TextRenderMode,
+) {
+  if badges.is_empty() || opacity <= 0.01 {
+    return;
+  }
+  let _ = writeln!(
+    svg,
+    r##"    <g id="header-badges" opacity="{opacity:.3}">"##
+  );
+  for badge in badges {
+    let r = badge.rect;
+    let rx = (r.h * 0.5).min(12.0);
+    let pal = theme.tone(badge.tone);
+    let pill_bg = theme.callout_pill_bg(badge.tone);
+    let _ = writeln!(
+      svg,
+      r##"      <rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="{rx:.1}" ry="{rx:.1}" fill="{}" stroke="{}" stroke-opacity="0.52" stroke-width="1"/>"##,
+      r.x,
+      r.y,
+      r.w,
+      r.h,
+      pill_bg.to_hex(),
+      pal.stroke.to_hex()
+    );
+    emit_text_runs(
+      svg,
+      &badge.runs,
+      badge.text_x,
+      badge.text_y,
+      1.0,
+      true,
+      text_mode,
+      "      ",
+    );
+  }
+  svg.push_str("    </g>\n");
+}
+
+/// Emits a debugger-style pure-vector `▶` execution pointer on the active row (`cursor`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn emit_execution_cursor(
+  svg: &mut String,
+  pane_x: f32,
+  pane_w: f32,
+  row_y: f32,
+  row_h: f32,
+  has_focus_bar: bool,
+  theme: &ResolvedTheme,
+  opacity: f32,
+) {
+  if opacity <= 0.01 {
+    return;
+  }
+  let accent = crate::visual::cursor_accent_color(theme);
+  let fill_hex = accent.to_hex();
+  let _ = writeln!(
+    svg,
+    r##"    <g class="execution-cursor" opacity="{opacity:.3}">"##
+  );
+  // Subtle full-row active tint when not already inside a focus group.
+  if !has_focus_bar {
+    let _ = writeln!(
+      svg,
+      r##"      <rect x="{:.1}" y="{row_y:.1}" width="{:.1}" height="{row_h:.1}" fill="{fill_hex}" fill-opacity="{:.3}"/>"##,
+      pane_x + 4.0,
+      (pane_w - 8.0).max(20.0),
+      if theme.is_light { 0.08 } else { 0.12 }
+    );
+  }
+  // Crisp pure-vector right-pointing triangle (`▶`) centered vertically in the cursor gutter slot.
+  let cy = row_y + row_h * 0.5;
+  let left_x = pane_x + 12.5;
+  let tip_x = left_x + 8.5;
+  let half_h = (row_h * 0.22).clamp(4.2, 6.2);
+  let _ = writeln!(
+    svg,
+    r##"      <polygon points="{left_x:.1},{:.1} {tip_x:.1},{cy:.1} {left_x:.1},{:.1}" fill="{fill_hex}"/>"##,
+    cy - half_h,
+    cy + half_h
+  );
+  svg.push_str("    </g>\n");
 }
 
 pub(crate) fn emit_progress_badge(
@@ -887,6 +981,32 @@ fn emit_pane(
     }
   }
 
+  // Pass 2b: Debugger-style `▶` execution cursor (`cursor`).
+  if let Some(cursor_idx) = pane.cursor_line
+    && let Some(PaneRow::Code(row)) = pane.rows.iter().find(
+      |r| matches!(r, PaneRow::Code(c) if c.source_line_idx == cursor_idx && !c.is_continuation),
+    )
+  {
+    let is_popout = row.focus_group_idx.is_some_and(|gi| {
+      pane
+        .focus_groups
+        .get(gi)
+        .is_some_and(|fg| fg.mode == FocusMode::Popout)
+    });
+    if !is_popout {
+      emit_execution_cursor(
+        svg,
+        pane.rect.x,
+        pane.rect.w,
+        row.y,
+        row.height,
+        row.focus_group_idx.is_some(),
+        theme,
+        1.0,
+      );
+    }
+  }
+
   // Pass 3: Code text, line numbers, fold bands, and inline callout rows.
   for row in &pane.rows {
     match row {
@@ -1197,6 +1317,18 @@ fn emit_popout_overlay(
     if let PaneRow::Code(c) = row
       && c.focus_group_idx == Some(fg.item_index)
     {
+      if pane.cursor_line == Some(c.source_line_idx) && !c.is_continuation {
+        emit_execution_cursor(
+          svg,
+          pane.rect.x,
+          pane.rect.w,
+          c.y,
+          c.height,
+          true,
+          theme,
+          1.0,
+        );
+      }
       emit_code_row_text(
         svg,
         pane,
