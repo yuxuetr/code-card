@@ -250,6 +250,9 @@ enum Command {
     /// Remove stale `overrides` entries while formatting.
     #[arg(long)]
     prune_overrides: bool,
+    /// Explicitly upgrade legacy IR `"0.1"` documents to canonical `"1.0"` (preserves original version when omitted).
+    #[arg(long)]
+    upgrade_ir: bool,
   },
   /// Watches a `.codecard` file and re-validates + re-renders automatically on save.
   Watch {
@@ -265,7 +268,7 @@ enum Command {
     #[arg(long, default_value_t = 2.0)]
     scale: f32,
   },
-  /// Exports the CodeCard IR v0.1 JSON Schema.
+  /// Exports the CodeCard IR v1.0 JSON Schema.
   Schema {
     /// Write schema to a file instead of stdout.
     #[arg(short, long)]
@@ -1088,11 +1091,15 @@ fn run(cli: Cli) -> Result<Option<String>, String> {
       write,
       check,
       prune_overrides,
+      upgrade_ir,
     } => {
       let raw = read_input(&input)?;
       let mut doc = Document::parse_with_diagnostics(&raw).map_err(|r| format_report_human(&r))?;
       if prune_overrides {
         let _ = doc.prune_orphan_overrides();
+      }
+      if upgrade_ir {
+        doc.version = codecard_core::IR_VERSION.to_string();
       }
       let target_fmt = to
         .map(IrFormat::from)
@@ -1835,8 +1842,39 @@ mod tests {
     let json_cli = Cli::try_parse_from(["codecard", "info", "--json"]).expect("parse info --json");
     let json_out = run(json_cli).expect("run info --json").expect("output");
     let parsed: serde_json::Value = serde_json::from_str(&json_out).expect("valid json");
-    assert_eq!(parsed["ir_version"], "0.1");
+    assert_eq!(parsed["ir_version"], "1.0");
     assert!(parsed["syntax_count"].as_u64().unwrap_or(0) >= 150);
+
+    // `codecard fmt` preserves legacy `0.1` by default and upgrades to `1.0` with `--upgrade-ir`.
+    let tmp = std::env::temp_dir().join(format!("codecard-cli-fmt-up-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("mkdir");
+    let legacy = tmp.join("legacy.codecard.yaml");
+    fs::write(
+      &legacy,
+      "version: \"0.1\"\nmeta:\n  slug: \"legacy\"\n  title: \"Legacy Card\"\ncard:\n  kind: \"single\"\n  language: \"rust\"\n  code: \"fn main() {}\\n\"\n",
+    )
+    .expect("write legacy");
+    let keep_cli = Cli::try_parse_from(["codecard", "fmt", legacy.to_str().expect("str")])
+      .expect("parse fmt keep");
+    let keep_out = run(keep_cli).expect("run fmt keep").expect("out");
+    assert!(
+      keep_out.contains("version: \"0.1\"") || keep_out.contains("version: '0.1'"),
+      "default fmt must preserve version 0.1:\n{keep_out}"
+    );
+    let up_cli = Cli::try_parse_from([
+      "codecard",
+      "fmt",
+      legacy.to_str().expect("str"),
+      "--upgrade-ir",
+    ])
+    .expect("parse fmt upgrade");
+    let up_out = run(up_cli).expect("run fmt upgrade").expect("out");
+    assert!(
+      up_out.contains("version: \"1.0\"") || up_out.contains("version: '1.0'"),
+      "`--upgrade-ir` must promote version to 1.0:\n{up_out}"
+    );
+    let _ = fs::remove_dir_all(&tmp);
   }
 
   #[test]

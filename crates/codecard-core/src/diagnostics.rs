@@ -143,9 +143,9 @@ const DIAGNOSTIC_CATALOG: &[DiagnosticCodeInfo] = &[
     code: "IR_SYNTAX_HYGIENE",
     default_severity: "error/warning",
     fixable: true,
-    summary: "Pre-parse IR hygiene issue: stray Markdown code fences (```yaml), leading YAML Tab indentation, or unquoted float `version: 0.1`.",
-    ai_failure_pattern: "Agent copies Markdown ```yaml fences into `.codecard.yaml`, mixes tabs into YAML structure, or omits quotes on `version: \"0.1\"`.",
-    how_to_fix: "Run `codecard validate <file> --fix` to strip fences, normalize YAML tabs (preserving code block tabs), and quote `version: \"0.1\"`.",
+    summary: "Pre-parse IR hygiene issue: stray Markdown code fences (```yaml), leading YAML Tab indentation, or unquoted float `version: 1.0` / `0.1`.",
+    ai_failure_pattern: "Agent copies Markdown ```yaml fences into `.codecard.yaml`, mixes tabs into YAML structure, or omits quotes on `version: \"1.0\"`.",
+    how_to_fix: "Run `codecard validate <file> --fix` to strip fences, normalize YAML tabs (preserving code block tabs), and quote `version: \"1.0\"` (or `\"0.1\"`).",
   },
   DiagnosticCodeInfo {
     code: "UNSUPPORTED_LANGUAGE",

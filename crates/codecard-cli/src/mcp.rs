@@ -221,7 +221,7 @@ fn tool_definitions() -> Value {
   Value::Array(vec![
     json!({
       "name": "codecard_schema",
-      "description": "Returns the CodeCard IR v0.1 JSON Schema plus available presets, themes, backdrops, focus modes, and diagnostic codes.",
+      "description": "Returns the CodeCard IR v1.0 JSON Schema (with permanent 0.1 compatibility) plus available presets, themes, backdrops, focus modes, and diagnostic codes.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -299,7 +299,7 @@ fn tool_definitions() -> Value {
     }),
     json!({
       "name": "codecard_format",
-      "description": "Canonicalizes a CodeCard IR document to YAML or JSON and optionally prunes orphan overrides.",
+      "description": "Canonicalizes a CodeCard IR document to YAML or JSON, optionally prunes orphan overrides, and optionally upgrades legacy `0.1` documents to canonical `1.0` (`upgrade_ir: true`).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -307,6 +307,7 @@ fn tool_definitions() -> Value {
           "path": { "type": "string" },
           "to": { "type": "string", "enum": ["yaml", "json"] },
           "prune_overrides": { "type": "boolean" },
+          "upgrade_ir": { "type": "boolean", "description": "Explicitly upgrade `version: \"0.1\"` to `\"1.0\"` (defaults to preserving original version)." },
           "write": { "type": "boolean" }
         }
       }
@@ -386,7 +387,7 @@ fn tool_definitions() -> Value {
     }),
     json!({
       "name": "codecard_from_file",
-      "description": "Deterministically extracts a real source file line slice (`single`), Git diff (`diff`), single-file Git commit history (`sequence`), or multi-file Git PR / commit storyboard (`multi_file: true`, Cover + IDE multi-file tabs + focused diffs) directly into CodeCard IR v0.1.",
+      "description": "Deterministically extracts a real source file line slice (`single`), Git diff (`diff`), single-file Git commit history (`sequence`), or multi-file Git PR / commit storyboard (`multi_file: true`, Cover + IDE multi-file tabs + focused diffs) directly into CodeCard IR v1.0.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1124,6 +1125,13 @@ fn tool_format(args: &Value) -> Value {
   } else {
     Vec::new()
   };
+  if args
+    .get("upgrade_ir")
+    .and_then(Value::as_bool)
+    .unwrap_or(false)
+  {
+    doc.version = IR_VERSION.to_string();
+  }
 
   let target_fmt = match args.get("to").and_then(Value::as_str) {
     Some("json") => IrFormat::Json,

@@ -269,7 +269,7 @@ Run `codecard validate <path-or-dir> [--recursive] --strict --verify-render [--s
 | :--- | :---: | :--- |
 | `IR_SCHEMA_ERROR` | No | Follow `line`/`column` and `Did you mean` hint; verify safe `meta.slug` and `references/ir-quickref.md` |
 | `DUPLICATE_KEY` | No | Merge or remove duplicate YAML/JSON mapping key at reported first & repeated line numbers |
-| `IR_SYNTAX_HYGIENE` | Yes | Run `--fix` to strip stray Markdown fences (```` ```yaml ````), fix leading YAML Tabs, and quote `version: "0.1"` |
+| `IR_SYNTAX_HYGIENE` | Yes | Run `--fix` to strip stray Markdown fences (```` ```yaml ````), fix leading YAML Tabs, and quote `version: "1.0"` (or `"0.1"`) |
 | `UNSUPPORTED_LANGUAGE` | No | Apply suggested grammar name or use `ansi` / `text` |
 | `ANCHOR_NOT_FOUND` | No | Copy exact substring from `Closest line (LN): ...` hint |
 | `AMBIGUOUS_ANCHOR` | No | Lengthen `match`/`range` substring to be unique, or explicitly set `occurrence: 1` (lists all matched lines) |

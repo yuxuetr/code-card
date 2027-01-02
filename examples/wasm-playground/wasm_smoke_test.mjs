@@ -32,7 +32,7 @@ assert.ok(
 // 3. Instantiate real WASM binary and execute engineInfo, validateIr, renderSvg, renderSequenceFrame.
 const engine = await loadCodeCardWasm(wasmBytes);
 const info = engine.engineInfo();
-assert.equal(info.ir_version, "0.1");
+assert.equal(info.ir_version, "1.0");
 assert.equal(info.pure_rust_regex, true);
 assert.ok(
   info.syntax_count >= 30,

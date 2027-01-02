@@ -1,4 +1,4 @@
-version: "0.1"
+version: "1.0"
 meta:
   slug: "monotonic-stack-temps"
   title: "单调递减栈：每日温度等待天数"

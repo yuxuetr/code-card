@@ -4,7 +4,7 @@
 import { loadCodeCardWasm } from "./codecard-wasm.js";
 
 const SAMPLES = {
-  heap: `version: "0.1"
+  heap: `version: "1.0"
 meta:
   slug: "binary-heap-sandbox"
   title: "Binary Min-Heap Sift-Up · Level-Order Tree"
@@ -117,7 +117,7 @@ card:
             active_edges: [1]
             tone: "success"
 `,
-  dijkstra: `version: "0.1"
+  dijkstra: `version: "1.0"
 meta:
   slug: "dijkstra-sandbox"
   title: "Dijkstra Shortest Path · Weighted Graph Relaxation"
@@ -210,7 +210,7 @@ card:
             pointers:
               - { name: "u", node: "B", tone: "accent" }
 `,
-  bsearch: `version: "0.1"
+  bsearch: `version: "1.0"
 meta:
   slug: "binary-search-sandbox"
   title: "Binary Search · Closed Interval Invariant"
@@ -315,7 +315,7 @@ card:
               - { index: 5, dimmed: true }
               - { index: 6, dimmed: true }
 `,
-  knapsack: `version: "0.1"
+  knapsack: `version: "1.0"
 meta:
   slug: "dp-knapsack-sandbox"
   title: "0/1 Knapsack · 2D DP State Transition"
@@ -415,7 +415,7 @@ card:
               - { row: 2, col: 1 }
             tone: "success"
 `,
-  ppt: `version: "0.1"
+  ppt: `version: "1.0"
 meta:
   slug: "tokio-mutex-guard"
   title: "Avoid Holding std::sync::Mutex Across .await"
@@ -450,7 +450,7 @@ card:
         badge: "1"
         label: "MutexGuard dropped cleanly inside inner scope"
 `,
-  social: `version: "0.1"
+  social: `version: "1.0"
 meta:
   slug: "social-gradient-dracula"
   title: "Zero-Copy Async Pipeline in Pure Rust"
@@ -488,7 +488,7 @@ card:
         badge: "1"
         label: "Zero temp files — stream RGBA straight into FFmpeg stdin"
 `,
-  carousel: `version: "0.1"
+  carousel: `version: "1.0"
 meta:
   slug: "social-carousel-demo"
   title: "Rust Async Pitfall in 3 Slides"
@@ -536,7 +536,7 @@ card:
             badge: "✓"
             label: "Guard drops cleanly before .await"
 `,
-  trace: `version: "0.1"
+  trace: `version: "1.0"
 meta:
   slug: "algorithm-value-lens"
   title: "Sliding Window · Array & Value Lenses"
@@ -633,7 +633,7 @@ card:
             highlights:
               - { index: 0, dimmed: true }
 `,
-  tabs: `version: "0.1"
+  tabs: `version: "1.0"
 meta:
   slug: "multi-tab-demo"
   title: "Multi-File IDE Tabs · Rust -> TypeScript"
@@ -681,7 +681,7 @@ card:
           - target: { match: "await fetch" }
             tone: "info"
 `,
-  diff: `version: "0.1"
+  diff: `version: "1.0"
 meta:
   slug: "auth-constant-time"
   title: "Constant-Time Signature Verification"
@@ -705,7 +705,7 @@ card:
       bool::from(sig.ct_eq(expected))
     }
 `,
-  sequence: `version: "0.1"
+  sequence: `version: "1.0"
 meta:
   slug: "magic-move-demo"
   title: "Magic Move Code Evolution"

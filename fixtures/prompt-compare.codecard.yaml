@@ -1,4 +1,4 @@
-version: "0.1"
+version: "1.0"
 meta:
   slug: "prompt-compare"
   title: "Prompt 工程对比：模糊指令 vs 契约化提示词"

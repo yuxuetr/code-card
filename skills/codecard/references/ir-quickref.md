@@ -1,11 +1,11 @@
-# CodeCard IR v0.1 Quick Reference (v0.8 Full Algorithm & Visual Widget Set)
+# CodeCard IR v1.0 Quick Reference (100% Backward Compatible with `0.1`)
 
 All top-level and nested objects enforce `deny_unknown_fields`. Unknown keys fail fast with exact `line`/`column` and `Did you mean` hints.
 
 ## Top-Level Envelope
 
 ```yaml
-version: "0.1"              # required, always "0.1"
+version: "1.0"              # required; canonical "1.0" (legacy "0.1" permanently supported)
 meta:
   slug: "my-card"           # optional (default "code-card"), matches {{code:<slug>}}
   title: "Card Title"       # required, non-empty
@@ -17,6 +17,7 @@ meta:
   watermark: "@handle"      # optional right-aligned footer attribution (collision-free with caption)
   alt: "..."                # optional (auto-synthesized if omitted)
   forbidden: []             # optional list of blocked terms
+  allow_placeholders: false # optional bool; set true only to intentionally keep placeholder stubs
 canvas:
   preset: "ppt-16x9"        # auto | ppt-16x9 | ppt-half | video-16x9 | video-9x16 | social-3x4 | square | a4-print
   width: null               # optional u32 (320..=7680)

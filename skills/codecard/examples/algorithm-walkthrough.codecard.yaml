@@ -1,4 +1,4 @@
-version: "0.1"
+version: "1.0"
 meta:
   slug: "binary-search-walkthrough"
   title: "二分查找：闭区间不变量逐步演示"

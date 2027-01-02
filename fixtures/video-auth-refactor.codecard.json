@@ -1,5 +1,5 @@
 {
-  "version": "0.1",
+  "version": "1.0",
   "meta": {
     "slug": "auth-refactor-video",
     "title": "从明文切片比较重构为恒定时间签名验证",

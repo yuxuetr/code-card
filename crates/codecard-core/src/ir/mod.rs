@@ -1,4 +1,4 @@
-//! Strongly typed declarative Intermediate Representation (`IR v0.1`).
+//! Strongly typed declarative Intermediate Representation (`IR v1.0`, with 100% `0.1` compatibility).
 //!
 //! Provides lossless YAML (`.codecard.yaml`) and JSON (`.codecard.json`) round-trip
 //! codecs, strict unknown-field rejection with `line`/`column` + `Did you mean` error
@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::diagnostics::{Diagnostic, DiagnosticCode, DiagnosticSeverity, ValidationReport};
-use crate::{IR_VERSION, is_supported_ir_version};
+use crate::is_supported_ir_version;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{IrFormat, detect_ir_format};
 
@@ -32,16 +32,16 @@ pub enum IrError {
   YamlSerialize(String),
   #[error("JSON parse error: {0}")]
   JsonParse(#[from] serde_json::Error),
-  #[error("Unsupported IR version '{0}'; expected '{IR_VERSION}'")]
+  #[error("Unsupported IR version '{0}'; supported versions: \"1.0\", \"0.1\"")]
   UnsupportedVersion(String),
 }
 
-/// Top-level declarative CodeCard document (`docs/ir-spec-v0.1.md`).
+/// Top-level declarative CodeCard document (`docs/ir-spec-v1.0.md`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Document {
-  /// IR schema version. Canonical value is `"0.1"`.
+  /// IR schema version. Canonical value is `"1.0"` (legacy `"0.1"` permanently supported).
   pub version: String,
   /// Document metadata, export slug, and accessibility fields.
   pub meta: Meta,
@@ -1890,7 +1890,7 @@ mod tests {
 
     for (name, raw, expected_kind) in cases {
       let doc = Document::parse(raw).unwrap_or_else(|e| panic!("failed to parse {name}: {e}"));
-      assert_eq!(doc.version, IR_VERSION);
+      assert_eq!(doc.version, crate::IR_VERSION);
       assert_eq!(doc.card.kind_str(), expected_kind);
 
       let json = doc
@@ -2400,5 +2400,166 @@ card:
     let yaml = from_json.to_yaml().expect("serialize yaml");
     let from_yaml = Document::from_yaml(&yaml).expect("reparse yaml");
     assert_eq!(from_yaml, doc, "YAML round-trip mismatch");
+  }
+
+  #[test]
+  fn ir_v0_1_backward_compatibility_across_all_card_kinds_and_outputs() {
+    let mut engine = crate::text::TextEngine::with_default_fonts();
+    let legacy_cards: &[(&str, &str)] = &[
+      (
+        "single-0.1",
+        r#"version: "0.1"
+meta:
+  slug: "compat-single"
+  title: "Legacy 0.1 Single Card"
+canvas:
+  preset: "ppt-16x9"
+card:
+  kind: "single"
+  filename: "src/lib.rs"
+  language: "rust"
+  code: |
+    pub fn add(a: i32, b: i32) -> i32 {
+      a + b
+    }
+  focus:
+    items:
+      - target: { match: "a + b" }
+        tone: "accent"
+"#,
+      ),
+      (
+        "split-0.1",
+        r#"version: "0.1"
+meta:
+  slug: "compat-split"
+  title: "Legacy 0.1 Split Card"
+canvas:
+  preset: "ppt-16x9"
+card:
+  kind: "split"
+  left:
+    label: "Before"
+    language: "rust"
+    code: "let x = 1;"
+  right:
+    label: "After"
+    language: "rust"
+    code: "let x = 2;"
+"#,
+      ),
+      (
+        "diff-0.1",
+        r#"version: "0.1"
+meta:
+  slug: "compat-diff"
+  title: "Legacy 0.1 Diff Card"
+canvas:
+  preset: "ppt-16x9"
+card:
+  kind: "diff"
+  language: "rust"
+  before: "let secret = a == b;"
+  after: "let secret = ct_eq(a, b);"
+"#,
+      ),
+      (
+        "sequence-0.1",
+        r#"version: "0.1"
+meta:
+  slug: "compat-seq"
+  title: "Legacy 0.1 Sequence Card"
+canvas:
+  preset: "video-16x9"
+card:
+  kind: "sequence"
+  language: "python"
+  steps:
+    - id: "s1"
+      title: "Init"
+      narration: "Initialize left and right pointers."
+      code: |
+        lo, hi = 0, len(nums) - 1
+        mid = (lo + hi) // 2
+      cursor: { match: "lo, hi = 0" }
+      visual:
+        items:
+          - kind: "array"
+            label: "nums"
+            values: ["1", "3", "5", "7"]
+            pointers: [{ name: "lo", index: 0, tone: "info" }]
+    - id: "s2"
+      title: "Compute mid"
+      narration: "Inspect middle element."
+      cursor: { match: "mid = (lo + hi)" }
+      visual:
+        items:
+          - kind: "array"
+            label: "nums"
+            values: ["1", "3", "5", "7"]
+            pointers: [{ name: "mid", index: 1, tone: "accent" }]
+"#,
+      ),
+    ];
+
+    for (name, raw) in legacy_cards {
+      let doc = Document::from_yaml(raw).expect("parse 0.1 card");
+      assert_eq!(doc.version, "0.1", "{name}: preserve 0.1 version");
+
+      // 24-gate strict validation + SVG render invariant audit must pass with 0 warnings.
+      let report = crate::lint::validate_source_with_options(raw, &mut engine, true);
+      assert!(
+        report.is_strict_ok(),
+        "{name} must pass all 24 gates in IR 1.0 engine: {:?}",
+        report.diagnostics
+      );
+
+      // Pure SVG rendering.
+      let svg = crate::render::render_document_step_svg(
+        &doc,
+        0,
+        &mut engine,
+        crate::render::SvgTarget::Web,
+      )
+      .expect("render 0.1 svg");
+      assert!(svg.contains("<svg") && !svg.contains("<foreignObject"));
+
+      // Raster PNG, 0-raster vector PDF, and PPTX when features are enabled.
+      #[cfg(feature = "export-raster")]
+      {
+        let png = crate::render::render_document_step_png(&doc, 0, &mut engine, 1.0)
+          .expect("render 0.1 png");
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+      }
+      #[cfg(feature = "export-pdf")]
+      {
+        let pdf =
+          crate::render::render_document_all_steps_pdf(&doc, &mut engine).expect("render 0.1 pdf");
+        assert!(pdf.starts_with(b"%PDF-"));
+      }
+      #[cfg(feature = "export-pptx")]
+      {
+        let pptx = crate::export::pptx::export_document_pptx(&doc, &mut engine, 1.0)
+          .expect("render 0.1 pptx");
+        assert!(pptx.starts_with(b"PK\x03\x04"));
+      }
+      if matches!(doc.card, Card::Sequence(_)) {
+        let sb = crate::animate::build_storyboard(
+          &doc,
+          &mut engine,
+          crate::text::TextRenderMode::BrowserClean,
+        )
+        .expect("build 0.1 storyboard");
+        assert_eq!(sb.steps.len(), 2);
+      }
+    }
+
+    // Hygiene auto-fix quotes both bare `version: 0.1` and bare `version: 1.0`.
+    let (fixed_01, acts_01) = fix_ir_source_hygiene("version: 0.1\nmeta:\n  title: \"T\"\n");
+    assert!(fixed_01.starts_with("version: \"0.1\""));
+    assert_eq!(acts_01.len(), 1);
+    let (fixed_10, acts_10) = fix_ir_source_hygiene("version: 1.0\nmeta:\n  title: \"T\"\n");
+    assert!(fixed_10.starts_with("version: \"1.0\""));
+    assert_eq!(acts_10.len(), 1);
   }
 }

@@ -1,4 +1,4 @@
-version: "0.1"
+version: "1.0"
 meta:
   slug: "log-triage-pool"
   title: "线上故障复盘：连接池耗尽根因定位"

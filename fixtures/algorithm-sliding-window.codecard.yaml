@@ -1,4 +1,4 @@
-version: "0.1"
+version: "1.0"
 meta:
   slug: "sliding-window-trace"
   title: "滑动窗口最小子数组：单步执行追踪"

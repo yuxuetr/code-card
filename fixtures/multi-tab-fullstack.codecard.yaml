@@ -1,4 +1,4 @@
-version: "0.1"
+version: "1.0"
 meta:
   slug: "multi-tab-fullstack"
   title: "全栈特性演进：Rust 契约 -> TS 调用 -> Shell 验收"

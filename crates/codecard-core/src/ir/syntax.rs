@@ -34,11 +34,15 @@ pub fn syntax_error_diagnostic(source: &str, err: &IrError) -> Diagnostic {
       DiagnosticCode::IrSchemaError,
       Some("version"),
       format!(
-        "Unsupported IR version '{ver}'; expected '{}'",
-        crate::IR_VERSION
+        "Unsupported IR version '{ver}'; supported versions: {}",
+        crate::SUPPORTED_IR_VERSIONS
+          .iter()
+          .map(|v| format!("\"{v}\""))
+          .collect::<Vec<_>>()
+          .join(", ")
       ),
       Some(format!(
-        "Set `version: \"{}\"` at the top of the document.",
+        "Set `version: \"{}\"` (or legacy `\"0.1\"`) at the top of the document.",
         crate::IR_VERSION
       )),
     ),
@@ -1201,7 +1205,7 @@ impl JsonDupScanner<'_> {
 /// 1. Strips stray opening/closing Markdown code fences (```` ```yaml ```` / ```` ``` ````)
 /// 2. Converts leading Tab (`\t`) indentation on YAML structural lines to 2 spaces
 ///    (preserving Tabs inside `code: |` / `>` block scalars)
-/// 3. Quotes unquoted top-level numeric `version: 0.1` -> `version: "0.1"`
+/// 3. Quotes unquoted top-level numeric `version: 1.0` / `0.1` -> `version: "1.0"` / `"0.1"`
 #[must_use]
 pub fn fix_ir_source_hygiene(source: &str) -> (String, Vec<crate::lint::FixAction>) {
   let has_trailing_nl = source.ends_with('\n');

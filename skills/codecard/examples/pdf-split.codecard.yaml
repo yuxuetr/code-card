@@ -1,4 +1,4 @@
-version: "0.1"
+version: "1.0"
 meta:
   slug: "pdf-lock-comparison"
   title: "同步互斥锁跨 .await 的错误与修正对比"

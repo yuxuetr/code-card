@@ -1,4 +1,4 @@
-version: "0.1"
+version: "1.0"
 meta:
   slug: "dp-knapsack-2d"
   title: "0/1 背包动态规划：二维状态转移表"

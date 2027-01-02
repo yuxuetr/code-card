@@ -1,4 +1,4 @@
-version: "0.1"
+version: "1.0"
 meta:
   slug: "social-carousel-rust"
   title: "3 页看懂 Rust 异步死锁与避坑指南"

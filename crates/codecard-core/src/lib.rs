@@ -31,11 +31,11 @@ use serde::Serialize;
 use syntect::parsing::{SyntaxReference, SyntaxSet};
 use thiserror::Error;
 
-/// Canonical IR specification version emitted by this crate (`IR v0.1`).
-pub const IR_VERSION: &str = "0.1";
+/// Canonical IR specification version emitted by this crate (`IR v1.0`).
+pub const IR_VERSION: &str = "1.0";
 
-/// All IR schema versions accepted by `codecard-core`.
-pub const SUPPORTED_IR_VERSIONS: &[&str] = &[IR_VERSION];
+/// All IR schema versions accepted by `codecard-core` (`1.0` canonical + permanent `0.1` compatibility).
+pub const SUPPORTED_IR_VERSIONS: &[&str] = &["1.0", "0.1"];
 
 static SYNTAX_SET: OnceLock<SyntaxSet> = OnceLock::new();
 
@@ -164,11 +164,12 @@ mod tests {
   use super::*;
 
   #[test]
-  fn ir_version_check_accepts_v0_1_only() {
-    assert_eq!(IR_VERSION, "0.1");
+  fn ir_version_check_accepts_v1_0_and_v0_1() {
+    assert_eq!(IR_VERSION, "1.0");
+    assert!(is_supported_ir_version("1.0"));
     assert!(is_supported_ir_version("0.1"));
     assert!(!is_supported_ir_version("0.2"));
-    assert!(!is_supported_ir_version("1.0"));
+    assert!(!is_supported_ir_version("2.0"));
   }
 
   #[test]
@@ -184,10 +185,10 @@ mod tests {
       let resolved = resolve_syntax(lang);
       assert!(resolved.is_some(), "expected syntax for '{lang}'");
     }
-    assert!(engine_banner().contains("IR v0.1"));
+    assert!(engine_banner().contains("IR v1.0"));
     let caps = engine_capabilities();
     assert!(caps.pure_rust_regex);
-    assert_eq!(caps.ir_version, "0.1");
+    assert_eq!(caps.ir_version, "1.0");
   }
 
   #[test]
@@ -218,7 +219,7 @@ mod tests {
     for (raw, expected_fmt, expected_kind) in fixtures {
       assert_eq!(detect_ir_format(raw), expected_fmt);
       let val = parse_raw_value(raw).expect("golden fixture must parse cleanly");
-      assert_eq!(val["version"], "0.1");
+      assert_eq!(val["version"], "1.0");
       assert_eq!(val["card"]["kind"], expected_kind);
     }
   }
