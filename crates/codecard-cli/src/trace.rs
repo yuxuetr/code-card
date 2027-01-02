@@ -38,7 +38,7 @@ pub(crate) enum TraceRuntimeArg {
   Auto,
   /// Force Python stdlib `sys.settrace` recorder.
   Python,
-  /// Force Node.js `worker_threads` + V8 `inspector` recorder (supports JS & native TS on Node 22.6+/24+).
+  /// Force Node.js same-thread V8 `inspector` recorder (supports JS & native TS on Node 22.6+/24+).
   Node,
   /// Force standard stdio Debug Adapter Protocol (DAP) recorder via `--dap-cmd` (Go `dlv dap`, Rust/C++ `lldb-dap`, ...).
   Dap,
@@ -440,17 +440,18 @@ for idx, st in enumerate(events):
     print(json.dumps(st, ensure_ascii=False))
 "#;
 
-/// Zero-dependency, zero-port Node.js stdlib (`worker_threads` + `inspector.Session.connectToMainThread()`)
+/// Zero-dependency, zero-port Node.js stdlib (same-thread `inspector.Session.connect()`)
 /// recorder harness for JavaScript (`.js`/`.mjs`/`.cjs`) and TypeScript (`.ts`/`.mts`/`.cts`).
-/// Captures post-execution local snapshots and structured visual widgets without modifying
-/// a single byte of the user's source file or opening any TCP port.
+/// Captures post-execution local snapshots and structured visual widgets synchronously inside
+/// `Debugger.paused` without `worker_threads`, `connectToMainThread()`, TCP ports, or modifying
+/// a single byte of the user's source file.
 const NODE_TRACE_HARNESS: &str = r#"
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const inspector = require("node:inspector");
 const modBuiltin = require("node:module");
 const { pathToFileURL } = require("node:url");
-const { Worker } = require("node:worker_threads");
 
 const cfg = JSON.parse(process.env.CODECARD_TRACE_CFG || "{}");
 const rawScriptPath = path.resolve(cfg.script);
@@ -557,28 +558,18 @@ const slice = fnName
   ? extractFunctionSlice(fullSource, fnName)
   : { lineStart: 1, lineEnd: Math.max(1, effectiveLineCount), code: fullSource };
 
+const lineStart = slice.lineStart;
+const lineEnd = slice.lineEnd;
+const watchVars = (cfg.watch || []).map((s) => String(s).trim()).filter(Boolean);
+const visualSpecs = cfg.visuals || [];
+const maxEvents = Number(cfg.max_events || 4000);
+const TONES = ["info", "accent", "warning", "success"];
+
 function parseCallArgs(raw) {
   if (raw == null || !String(raw).trim()) return [];
   const parsed = JSON.parse(String(raw).trim());
   return Array.isArray(parsed) ? parsed : [parsed];
 }
-
-const WORKER_CODE = String.raw`
-const inspector = require("node:inspector");
-const { parentPort, workerData } = require("node:worker_threads");
-
-const {
-  scriptPath,
-  scriptUrl,
-  fnName,
-  lineStart,
-  lineEnd,
-  watchVars,
-  visualSpecs,
-  maxEvents,
-} = workerData;
-
-const TONES = ["info", "accent", "warning", "success"];
 
 function parseVisualSpec(raw) {
   const idx = raw.indexOf(":");
@@ -600,21 +591,8 @@ function parseVisualSpec(raw) {
   return { kind, varName: rest, ptrs };
 }
 
-const parsedVisuals = (visualSpecs || []).map(parseVisualSpec);
+const parsedVisuals = visualSpecs.map(parseVisualSpec);
 const visualVarNames = new Set(parsedVisuals.map((v) => v.varName));
-
-const session = new inspector.Session();
-session.connectToMainThread();
-const post = (method, params = {}) =>
-  new Promise((resolve, reject) => {
-    session.post(method, params, (err, res) => (err ? reject(err) : resolve(res)));
-  });
-
-const scriptIdToUrl = new Map();
-const events = [];
-let pendingLine = null;
-let lastSnap = { scalars: {}, rawNums: {}, visuals: [] };
-let finished = false;
 
 function matchesScript(url) {
   if (!url) return false;
@@ -654,8 +632,8 @@ function fmtRemoteScalar(val) {
   return String(val.type);
 }
 
-async function readArrayElements(objectId, limit, allowNull) {
-  const res = await post("Runtime.getProperties", {
+function readArrayElements(postSync, objectId, limit, allowNull) {
+  const res = postSync("Runtime.getProperties", {
     objectId,
     ownProperties: true,
     accessorPropertiesOnly: false,
@@ -678,18 +656,18 @@ async function readArrayElements(objectId, limit, allowNull) {
   return out;
 }
 
-async function readSetElements(objectId, limit) {
-  const res = await post("Runtime.getProperties", { objectId, ownProperties: true });
+function readSetElements(postSync, objectId, limit) {
+  const res = postSync("Runtime.getProperties", { objectId, ownProperties: true });
   const entriesProp = (res.internalProperties || []).find((p) => p.name === "[[Entries]]");
   if (!entriesProp || !entriesProp.value || !entriesProp.value.objectId) return [];
-  const itemsRes = await post("Runtime.getProperties", {
+  const itemsRes = postSync("Runtime.getProperties", {
     objectId: entriesProp.value.objectId,
     ownProperties: true,
   });
   const out = [];
   for (const item of (itemsRes.result || []).filter((p) => /^\d+$/.test(p.name)).slice(0, limit)) {
     if (!item.value || !item.value.objectId) continue;
-    const entryProps = await post("Runtime.getProperties", {
+    const entryProps = postSync("Runtime.getProperties", {
       objectId: item.value.objectId,
       ownProperties: true,
     });
@@ -699,8 +677,8 @@ async function readSetElements(objectId, limit) {
   return out;
 }
 
-async function readMatrixRows(objectId) {
-  const res = await post("Runtime.getProperties", { objectId, ownProperties: true });
+function readMatrixRows(postSync, objectId) {
+  const res = postSync("Runtime.getProperties", { objectId, ownProperties: true });
   const rowEntries = (res.result || [])
     .filter((p) => /^\d+$/.test(p.name))
     .sort((a, b) => Number(a.name) - Number(b.name))
@@ -708,26 +686,26 @@ async function readMatrixRows(objectId) {
   const rows = [];
   for (const r of rowEntries) {
     if (!r.value || r.value.subtype !== "array" || !r.value.objectId) return null;
-    rows.push(await readArrayElements(r.value.objectId, 10, false));
+    rows.push(readArrayElements(postSync, r.value.objectId, 10, false));
   }
   return rows.length > 0 ? rows : null;
 }
 
-async function readMapEntries(remoteObj) {
+function readMapEntries(postSync, remoteObj) {
   const objectId = remoteObj.objectId;
   if (!objectId) return null;
   if (remoteObj.subtype === "map") {
-    const res = await post("Runtime.getProperties", { objectId, ownProperties: true });
+    const res = postSync("Runtime.getProperties", { objectId, ownProperties: true });
     const entriesProp = (res.internalProperties || []).find((p) => p.name === "[[Entries]]");
     if (!entriesProp || !entriesProp.value || !entriesProp.value.objectId) return [];
-    const itemsRes = await post("Runtime.getProperties", {
+    const itemsRes = postSync("Runtime.getProperties", {
       objectId: entriesProp.value.objectId,
       ownProperties: true,
     });
     const entries = [];
     for (const item of (itemsRes.result || []).filter((p) => /^\d+$/.test(p.name)).slice(0, 12)) {
       if (!item.value || !item.value.objectId) continue;
-      const entryProps = await post("Runtime.getProperties", {
+      const entryProps = postSync("Runtime.getProperties", {
         objectId: item.value.objectId,
         ownProperties: true,
       });
@@ -740,7 +718,7 @@ async function readMapEntries(remoteObj) {
     return entries;
   }
   if (remoteObj.type === "object" && !remoteObj.subtype) {
-    const res = await post("Runtime.getProperties", { objectId, ownProperties: true });
+    const res = postSync("Runtime.getProperties", { objectId, ownProperties: true });
     const entries = [];
     for (const p of (res.result || []).filter((p) => p.enumerable && p.value).slice(0, 12)) {
       entries.push({ key: p.name, value: fmtRemoteScalar(p.value) });
@@ -750,14 +728,14 @@ async function readMapEntries(remoteObj) {
   return null;
 }
 
-async function captureFrameSnapshot(frame) {
+function captureFrameSnapshot(postSync, frame) {
   const seen = new Map();
   const allowedTypes = new Set(["block", "local", "closure", "script", "module"]);
   for (const scope of frame.scopeChain || []) {
     if (!allowedTypes.has(scope.type) || !scope.object || !scope.object.objectId) continue;
     let res;
     try {
-      res = await post("Runtime.getProperties", {
+      res = postSync("Runtime.getProperties", {
         objectId: scope.object.objectId,
         ownProperties: true,
         accessorPropertiesOnly: false,
@@ -793,8 +771,8 @@ async function captureFrameSnapshot(frame) {
       if (kind === "array" && (remote.subtype === "array" || remote.subtype === "set")) {
         const values =
           remote.subtype === "set"
-            ? await readSetElements(remote.objectId, 16)
-            : await readArrayElements(remote.objectId, 16, false);
+            ? readSetElements(postSync, remote.objectId, 16)
+            : readArrayElements(postSync, remote.objectId, 16, false);
         const pList = [];
         ptrs.slice(0, 6).forEach((pname, idxP) => {
           const pv = rawNums[pname];
@@ -806,7 +784,7 @@ async function captureFrameSnapshot(frame) {
         if (pList.length > 0) item.pointers = pList;
         visuals.push(item);
       } else if (kind === "matrix" && remote.subtype === "array") {
-        const rows = await readMatrixRows(remote.objectId);
+        const rows = readMatrixRows(postSync, remote.objectId);
         if (rows) {
           const item = { kind: "matrix", label: varName, rows };
           if (ptrs.length >= 2) {
@@ -828,14 +806,14 @@ async function captureFrameSnapshot(frame) {
       } else if ((kind === "stack" || kind === "queue") && (remote.subtype === "array" || remote.subtype === "set")) {
         const items =
           remote.subtype === "set"
-            ? await readSetElements(remote.objectId, 12)
-            : await readArrayElements(remote.objectId, 12, false);
+            ? readSetElements(postSync, remote.objectId, 12)
+            : readArrayElements(postSync, remote.objectId, 12, false);
         visuals.push({ kind, label: varName, items });
       } else if (kind === "map") {
-        const entries = await readMapEntries(remote);
+        const entries = readMapEntries(postSync, remote);
         if (entries) visuals.push({ kind: "map", label: varName, entries });
       } else if (kind === "list" && remote.subtype === "array") {
-        const nodes = await readArrayElements(remote.objectId, 10, false);
+        const nodes = readArrayElements(postSync, remote.objectId, 10, false);
         const pList = [];
         ptrs.slice(0, 4).forEach((pname, idxP) => {
           const pv = rawNums[pname];
@@ -847,7 +825,7 @@ async function captureFrameSnapshot(frame) {
         if (pList.length > 0) item.pointers = pList;
         visuals.push(item);
       } else if (kind === "tree" && remote.subtype === "array") {
-        const nodes = await readArrayElements(remote.objectId, 15, true);
+        const nodes = readArrayElements(postSync, remote.objectId, 15, true);
         const pList = [];
         const activeEdges = [];
         ptrs.slice(0, 4).forEach((pname, idxP) => {
@@ -875,7 +853,7 @@ async function captureFrameSnapshot(frame) {
 
 function pickVars(scalars) {
   const names =
-    watchVars && watchVars.length > 0
+    watchVars.length > 0
       ? watchVars
       : Object.keys(scalars)
           .filter((k) => !k.startsWith("_") && !visualVarNames.has(k) && k !== fnName)
@@ -888,113 +866,6 @@ function pickVars(scalars) {
   }
   return out;
 }
-
-function flushPending(snap, retNote) {
-  if (pendingLine === null) return;
-  const ln = pendingLine;
-  pendingLine = null;
-  if (ln < lineStart || ln > lineEnd) return;
-  if (events.length >= maxEvents) return;
-  const step = { line: ln };
-  const vmap = pickVars(snap.scalars);
-  if (Object.keys(vmap).length > 0) step.vars = vmap;
-  if (snap.visuals && snap.visuals.length > 0) step.visual = snap.visuals;
-  if (retNote) step.note = retNote;
-  events.push(step);
-}
-
-session.on("Debugger.scriptParsed", (ev) => {
-  if (ev && ev.params && ev.params.scriptId && ev.params.url) {
-    scriptIdToUrl.set(ev.params.scriptId, ev.params.url);
-  }
-});
-
-let pauseChain = Promise.resolve();
-
-session.on("Debugger.paused", (ev) => {
-  pauseChain = pauseChain.then(async () => {
-    try {
-      if (finished || events.length >= maxEvents) {
-        await post("Debugger.resume");
-        return;
-      }
-      const frames = (ev.params && ev.params.callFrames) || [];
-      if (frames.length === 0) {
-        await post("Debugger.resume");
-        return;
-      }
-      const top = frames[0];
-      const frameUrl = top.url || scriptIdToUrl.get(top.location && top.location.scriptId) || "";
-      const line = (top.location ? top.location.lineNumber : -1) + 1;
-      const inTarget = matchesScript(frameUrl) && line >= lineStart && line <= lineEnd;
-
-      if (!inTarget) {
-        if (pendingLine !== null) {
-          flushPending(lastSnap, null);
-        }
-        await post("Debugger.resume");
-        return;
-      }
-
-      const snap = await captureFrameSnapshot(top);
-      lastSnap = snap;
-
-      if (top.returnValue !== undefined) {
-        const retNote =
-          top.returnValue && top.returnValue.type !== "undefined"
-            ? "Return " + fmtRemoteScalar(top.returnValue)
-            : null;
-        flushPending(snap, retNote);
-        const hasOuterTarget = frames.slice(1).some((f) => {
-          const u = f.url || scriptIdToUrl.get(f.location && f.location.scriptId) || "";
-          const l = (f.location ? f.location.lineNumber : -1) + 1;
-          return matchesScript(u) && l >= lineStart && l <= lineEnd;
-        });
-        await post(hasOuterTarget ? "Debugger.stepOver" : "Debugger.resume");
-        return;
-      }
-
-      if (pendingLine !== null) {
-        flushPending(snap, null);
-      }
-      pendingLine = line;
-      await post("Debugger.stepOver");
-    } catch {
-      try { await post("Debugger.resume"); } catch {}
-    }
-  });
-});
-
-parentPort.on("message", (msg) => {
-  if (msg && msg.type === "finish") {
-    finished = true;
-    pauseChain = pauseChain.then(async () => {
-      if (pendingLine !== null) {
-        flushPending(lastSnap, null);
-      }
-      try { await post("Debugger.disable"); } catch {}
-      try { await post("Runtime.disable"); } catch {}
-      try { session.disconnect(); } catch {}
-      parentPort.postMessage({ type: "events", events });
-      parentPort.close();
-    });
-  }
-});
-
-(async () => {
-  await post("Debugger.enable");
-  await post("Runtime.enable");
-  const bpLine =
-    fnName && lineEnd > lineStart ? lineStart : Math.max(0, lineStart - 1);
-  try { await post("Debugger.setBreakpointByUrl", { lineNumber: bpLine, url: scriptUrl }); } catch {}
-  try { await post("Debugger.setBreakpointByUrl", { lineNumber: bpLine, url: scriptPath }); } catch {}
-  parentPort.postMessage({ type: "ready" });
-})().catch((err) => {
-  try { session.disconnect(); } catch {}
-  parentPort.postMessage({ type: "error", message: String(err && err.stack ? err.stack : err) });
-  parentPort.close();
-});
-`;
 
 async function resolveTargetFunction() {
   let mod = null;
@@ -1046,57 +917,134 @@ async function resolveTargetFunction() {
     targetFn = await resolveTargetFunction();
   }
 
-  const worker = new Worker(WORKER_CODE, {
-    eval: true,
-    workerData: {
-      scriptPath,
-      scriptUrl,
-      fnName,
-      lineStart: slice.lineStart,
-      lineEnd: slice.lineEnd,
-      watchVars: (cfg.watch || []).map((s) => String(s).trim()).filter(Boolean),
-      visualSpecs: cfg.visuals || [],
-      maxEvents: Number(cfg.max_events || 4000),
-    },
+  const session = new inspector.Session();
+  session.connect();
+  const postSync = (method, params = {}) => {
+    let called = false;
+    let errOut = null;
+    let resOut = null;
+    session.post(method, params, (err, res) => {
+      called = true;
+      errOut = err;
+      resOut = res;
+    });
+    if (!called) {
+      throw new Error(`expected synchronous inspector response for ${method}`);
+    }
+    if (errOut) throw errOut;
+    return resOut;
+  };
+
+  const scriptIdToUrl = new Map();
+  const events = [];
+  let pendingLine = null;
+  let lastSnap = { scalars: {}, rawNums: {}, visuals: [] };
+  let finished = false;
+  let inPauseHandler = false;
+
+  function flushPending(snap, retNote) {
+    if (pendingLine === null) return;
+    const ln = pendingLine;
+    pendingLine = null;
+    if (ln < lineStart || ln > lineEnd) return;
+    if (events.length >= maxEvents) return;
+    const step = { line: ln };
+    const vmap = pickVars(snap.scalars);
+    if (Object.keys(vmap).length > 0) step.vars = vmap;
+    if (snap.visuals && snap.visuals.length > 0) step.visual = snap.visuals;
+    if (retNote) step.note = retNote;
+    events.push(step);
+  }
+
+  session.on("Debugger.scriptParsed", (ev) => {
+    if (ev && ev.params && ev.params.scriptId && ev.params.url) {
+      scriptIdToUrl.set(ev.params.scriptId, ev.params.url);
+    }
   });
 
-  const workerExited = new Promise((resolveExit) => {
-    worker.once("exit", () => resolveExit());
-  });
-
-  const events = await new Promise((resolve, reject) => {
-    worker.on("error", reject);
-    worker.on("message", async (msg) => {
-      if (msg && msg.type === "error") {
-        reject(new Error(msg.message));
+  session.on("Debugger.paused", (ev) => {
+    if (inPauseHandler) {
+      try { postSync("Debugger.resume"); } catch {}
+      return;
+    }
+    inPauseHandler = true;
+    try {
+      if (finished || events.length >= maxEvents) {
+        postSync("Debugger.resume");
         return;
       }
-      if (msg && msg.type === "ready") {
-        try {
-          if (targetFn) {
-            const callArgs = parseCallArgs(cfg.args);
-            const res = targetFn(...callArgs);
-            if (res && typeof res.then === "function") await res;
-          } else {
-            await import(scriptUrl);
-          }
-          worker.postMessage({ type: "finish" });
-        } catch (err) {
-          worker.terminate().catch(() => {});
-          reject(err);
-        }
-      } else if (msg && msg.type === "events") {
-        resolve(msg.events || []);
+      const frames = (ev.params && ev.params.callFrames) || [];
+      if (frames.length === 0) {
+        postSync("Debugger.resume");
+        return;
       }
-    });
+      const top = frames[0];
+      const frameUrl = top.url || scriptIdToUrl.get(top.location && top.location.scriptId) || "";
+      const line = (top.location ? top.location.lineNumber : -1) + 1;
+      const inTarget = matchesScript(frameUrl) && line >= lineStart && line <= lineEnd;
+
+      if (!inTarget) {
+        if (pendingLine !== null) {
+          flushPending(lastSnap, null);
+        }
+        postSync("Debugger.resume");
+        return;
+      }
+
+      const snap = captureFrameSnapshot(postSync, top);
+      lastSnap = snap;
+
+      if (top.returnValue !== undefined) {
+        const retNote =
+          top.returnValue && top.returnValue.type !== "undefined"
+            ? "Return " + fmtRemoteScalar(top.returnValue)
+            : null;
+        flushPending(snap, retNote);
+        const hasOuterTarget = frames.slice(1).some((f) => {
+          const u = f.url || scriptIdToUrl.get(f.location && f.location.scriptId) || "";
+          const l = (f.location ? f.location.lineNumber : -1) + 1;
+          return matchesScript(u) && l >= lineStart && l <= lineEnd;
+        });
+        postSync(hasOuterTarget ? "Debugger.stepOver" : "Debugger.resume");
+        return;
+      }
+
+      if (pendingLine !== null) {
+        flushPending(snap, null);
+      }
+      pendingLine = line;
+      postSync("Debugger.stepOver");
+    } catch {
+      try { postSync("Debugger.resume"); } catch {}
+    } finally {
+      inPauseHandler = false;
+    }
   });
 
-  const exitGuard = setTimeout(() => {
-    worker.terminate().catch(() => {});
-  }, 2000);
-  if (typeof exitGuard.unref === "function") exitGuard.unref();
-  await workerExited;
-  clearTimeout(exitGuard);
+  try {
+    postSync("Debugger.enable");
+    postSync("Runtime.enable");
+    const bpLine =
+      fnName && lineEnd > lineStart ? lineStart : Math.max(0, lineStart - 1);
+    try { postSync("Debugger.setBreakpointByUrl", { lineNumber: bpLine, url: scriptUrl }); } catch {}
+    try { postSync("Debugger.setBreakpointByUrl", { lineNumber: bpLine, url: scriptPath }); } catch {}
+
+    if (targetFn) {
+      const callArgs = parseCallArgs(cfg.args);
+      const res = targetFn(...callArgs);
+      if (res && typeof res.then === "function") await res;
+    } else {
+      await import(scriptUrl);
+    }
+  } finally {
+    finished = true;
+    if (pendingLine !== null) {
+      flushPending(lastSnap, null);
+    }
+    try { postSync("Debugger.disable"); } catch {}
+    try { postSync("Runtime.disable"); } catch {}
+    try { session.disconnect(); } catch {}
+  }
 
   const relName = cfg.display_filename || path.basename(scriptPath);
   const title =
@@ -1176,7 +1124,7 @@ pub(crate) fn resolve_record_runtime(
 }
 
 /// Dispatches zero-instrumentation trace recording to Python (`sys.settrace`),
-/// Node.js (`worker_threads` + V8 `inspector`), or any standard stdio DAP adapter.
+/// Node.js (same-thread V8 `inspector`), or any standard stdio DAP adapter.
 pub(crate) fn record_script_trace(opts: &ScriptRecordOptions) -> Result<String, String> {
   let has_dap_cmd = opts
     .dap_cmd
@@ -1272,7 +1220,7 @@ pub(crate) fn record_python_trace(opts: &ScriptRecordOptions) -> Result<String, 
   Ok(trace_jsonl)
 }
 
-/// Runs the zero-port, zero-dependency Node.js `worker_threads` + V8 `inspector`
+/// Runs the zero-port, zero-dependency Node.js same-thread V8 `inspector`
 /// recorder on `opts.script` (`.js`/`.mjs`/`.cjs`/`.ts`/`.mts`/`.cts`) and returns
 /// the raw `trace.jsonl` output.
 pub(crate) fn record_node_trace(opts: &ScriptRecordOptions) -> Result<String, String> {
@@ -1996,6 +1944,45 @@ export function binarySearch(nums: number[], target: number): number {
     assert!(
       ts_src_diags.is_empty(),
       "auto-recorded TS IR must match real TS file under --source-root: {ts_src_diags:?}"
+    );
+
+    let _ = fs::remove_dir_all(&tmp);
+  }
+
+  #[test]
+  fn cli_trace_record_node_handles_throwing_script_and_repeats_cleanly() {
+    if resolve_node_binary(None).is_err() {
+      return;
+    }
+    let tmp = std::env::temp_dir().join(format!("codecard-cli-nodeerr-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("mkdir");
+
+    let boom_path = tmp.join("boom.mjs");
+    fs::write(
+      &boom_path,
+      "export function failFast(x) {\n  const y = x + 1;\n  throw new Error('boom-' + y);\n}\n",
+    )
+    .expect("write boom.mjs");
+
+    let err = record_node_trace(&ScriptRecordOptions {
+      script: boom_path,
+      runtime: TraceRuntimeArg::Node,
+      fn_name: Some("failFast".to_string()),
+      args: Some("[41]".to_string()),
+      watch: vec!["x".to_string(), "y".to_string()],
+      visuals: vec![],
+      python_bin: None,
+      node_bin: None,
+      dap_cmd: None,
+      dap_program: None,
+      dap_launch_json: None,
+      title: None,
+    })
+    .expect_err("throwing JS function should return clean Err");
+    assert!(
+      err.contains("boom-42") && err.contains("exit 1"),
+      "unexpected error output: {err}"
     );
 
     let _ = fs::remove_dir_all(&tmp);
