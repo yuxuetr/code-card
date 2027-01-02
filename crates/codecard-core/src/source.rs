@@ -70,7 +70,7 @@ pub fn infer_language_from_path(path: &Path) -> &'static str {
     .as_deref()
   {
     Some("rs") => "rust",
-    Some("ts") => "typescript",
+    Some("ts" | "mts" | "cts") => "typescript",
     Some("tsx") => "tsx",
     Some("js" | "mjs" | "cjs") => "javascript",
     Some("jsx") => "jsx",

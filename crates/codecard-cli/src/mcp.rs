@@ -458,14 +458,17 @@ fn tool_definitions() -> Value {
     }),
     json!({
       "name": "codecard_trace",
-      "description": "Compiles a real execution trace (`trace.jsonl`, via `action: \"import\"`), records an unmodified Python script via stdlib `sys.settrace` (`action: \"record\"`), or returns the `trace.jsonl` schema and Python/JS/Rust emitter snippets (`action: \"schema\"`).",
+      "description": "Compiles a real execution trace (`trace.jsonl`, via `action: \"import\"`), records an unmodified Python (`.py`) or JavaScript/TypeScript (`.js`/`.mjs`/`.cjs`/`.ts`/`.mts`) script via zero-dependency stdlib hooks (`action: \"record\"`), or returns the `trace.jsonl` schema and Python/JS/Rust emitter snippets (`action: \"schema\"`).",
       "inputSchema": {
         "type": "object",
         "properties": {
           "action": { "type": "string", "enum": ["import", "record", "schema"], "description": "Action to perform (default `import`)." },
           "path": { "type": "string", "description": "Local path to a `trace.jsonl` file (`import`)." },
           "trace_jsonl": { "type": "string", "description": "Inline `trace.jsonl` text (`import`)." },
-          "script_path": { "type": "string", "description": "Local Python `.py` script path to trace unmodified (`record`)." },
+          "script_path": { "type": "string", "description": "Local Python (`.py`) or JavaScript/TypeScript (`.js`/`.mjs`/`.cjs`/`.ts`/`.mts`) script path to trace unmodified (`record`)." },
+          "runtime": { "type": "string", "enum": ["auto", "python", "node"], "description": "Optional recorder runtime override (`record`; defaults to `auto` by file extension)." },
+          "python_bin": { "type": "string", "description": "Optional Python executable path (`record`)." },
+          "node_bin": { "type": "string", "description": "Optional Node.js executable path (`record`)." },
           "fn_name": { "type": "string", "description": "Function name in `script_path` to invoke and trace (`record`)." },
           "args_json": { "type": "string", "description": "JSON array/object arguments passed to `fn_name` (`record`)." },
           "watch": { "type": "array", "items": { "type": "string" }, "description": "Scalar local variable names to emit as Value Lenses (`record`)." },
@@ -1786,8 +1789,16 @@ fn tool_trace(engine: &mut TextEngine, args: &Value) -> Value {
           .collect()
       })
       .unwrap_or_default();
-    let rec_opts = crate::trace::PythonRecordOptions {
+    let runtime = match args.get("runtime").and_then(Value::as_str) {
+      Some(raw) => match crate::trace::TraceRuntimeArg::parse_str(raw) {
+        Ok(r) => r,
+        Err(e) => return tool_err(e),
+      },
+      None => crate::trace::TraceRuntimeArg::Auto,
+    };
+    let rec_opts = crate::trace::ScriptRecordOptions {
       script: PathBuf::from(script_str),
+      runtime,
       fn_name: args
         .get("fn_name")
         .and_then(Value::as_str)
@@ -1798,13 +1809,20 @@ fn tool_trace(engine: &mut TextEngine, args: &Value) -> Value {
         .map(ToOwned::to_owned),
       watch,
       visuals,
-      python_bin: None,
+      python_bin: args
+        .get("python_bin")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned),
+      node_bin: args
+        .get("node_bin")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned),
       title: args
         .get("title")
         .and_then(Value::as_str)
         .map(ToOwned::to_owned),
     };
-    match crate::trace::record_python_trace(&rec_opts) {
+    match crate::trace::record_script_trace(&rec_opts) {
       Ok(raw) => raw,
       Err(e) => return tool_err(e),
     }
@@ -2438,6 +2456,66 @@ card:
       "expected fence + version fix actions: {fix_json}"
     );
 
+    let _ = fs::remove_dir_all(&tmp);
+  }
+
+  #[test]
+  fn mcp_trace_record_auto_routes_typescript_script_to_node_inspector() {
+    if std::process::Command::new("node")
+      .arg("--version")
+      .output()
+      .is_err_and(|_| true)
+    {
+      return;
+    }
+    let tmp = std::env::temp_dir().join(format!("codecard-mcp-tsrec-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("mkdir");
+    let ts_file = tmp.join("mono_stack.ts");
+    fs::write(
+      &ts_file,
+      "export function nextGreater(nums: number[]): number[] {\n  const st: number[] = [];\n  const ans: number[] = nums.map(() => -1);\n  for (let i = 0; i < nums.length; i++) {\n    while (st.length > 0 && nums[st[st.length - 1]] < nums[i]) {\n      ans[st.pop()!] = nums[i];\n    }\n    st.push(i);\n  }\n  return ans;\n}\n",
+    )
+    .expect("write ts");
+
+    let req = json!({
+      "jsonrpc": "2.0",
+      "id": 41,
+      "method": "tools/call",
+      "params": {
+        "name": "codecard_trace",
+        "arguments": {
+          "action": "record",
+          "script_path": ts_file.to_str().expect("utf8"),
+          "fn_name": "nextGreater",
+          "args_json": "[[2, 1, 5, 3]]",
+          "watch": ["i"],
+          "visual": ["array:nums(i)", "stack:st"],
+          "preset": "video-16x9",
+          "max_steps": 5
+        }
+      }
+    });
+    let mut out = Vec::new();
+    serve_stdio(
+      Cursor::new(format!("{req}\n").into_bytes()),
+      &mut out,
+      TextEngine::with_default_fonts(),
+    )
+    .expect("serve mcp trace record");
+    let resp: Value = serde_json::from_slice(&out).expect("jsonrpc");
+    assert_eq!(resp["result"]["isError"], false, "mcp error: {resp}");
+    let payload: Value = serde_json::from_str(
+      resp["result"]["content"][0]["text"]
+        .as_str()
+        .expect("payload text"),
+    )
+    .expect("payload json");
+    assert_eq!(payload["ok"], true, "strict lint failed: {payload}");
+    assert!(
+      payload["stats"]["emitted_steps"].as_u64().unwrap_or(0) >= 2,
+      "expected >= 2 emitted steps: {payload}"
+    );
     let _ = fs::remove_dir_all(&tmp);
   }
 }
