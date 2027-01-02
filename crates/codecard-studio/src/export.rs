@@ -9,8 +9,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use codecard_core::animate::{
-  CompiledStoryboard, DEFAULT_FRAME_BATCH_SIZE, build_storyboard, export_animated_svg, export_apng,
-  export_png_sequence, stream_straight_rgba_frames, video_frame_dimensions,
+  CompiledStoryboard, DEFAULT_FRAME_BATCH_SIZE, build_storyboard, cues_from_narration,
+  export_animated_svg, export_apng, export_png_sequence, export_srt, export_tts_manifest_json,
+  stream_straight_rgba_frames, video_frame_dimensions,
 };
 use codecard_core::export::html_player::{HtmlPlayerOptions, export_document_html_player};
 use codecard_core::export::pptx::export_document_pptx;
@@ -59,6 +60,8 @@ pub enum StudioExportFormat {
   VideoPngSeq,
   VideoWebmAlpha,
   VideoProresAlpha,
+  SubtitlesSrt,
+  TtsManifestJson,
 }
 
 impl StudioExportFormat {
@@ -77,6 +80,8 @@ impl StudioExportFormat {
       Self::VideoPngSeq => "Video PNG Sequence (Zero-Dep)",
       Self::VideoWebmAlpha => "WebM VP9 Alpha (.webm)",
       Self::VideoProresAlpha => "ProRes 4444 Alpha (.mov)",
+      Self::SubtitlesSrt => "SubRip Subtitles (.srt)",
+      Self::TtsManifestJson => "TTS Manifest (.json)",
     }
   }
 
@@ -92,6 +97,8 @@ impl StudioExportFormat {
       Self::VideoPngSeq => "frames",
       Self::VideoWebmAlpha => "webm",
       Self::VideoProresAlpha => "mov",
+      Self::SubtitlesSrt => "srt",
+      Self::TtsManifestJson => "json",
     }
   }
 
@@ -101,6 +108,7 @@ impl StudioExportFormat {
       Self::HtmlPlayerEmbed => format!("{slug}-embed.html"),
       Self::AnimatedSvg => format!("{slug}-animated.svg"),
       Self::VideoPngSeq => format!("{slug}-frames"),
+      Self::TtsManifestJson => format!("{slug}-tts.json"),
       _ => format!("{slug}.{}", self.extension()),
     }
   }
@@ -146,6 +154,12 @@ pub fn export_snapshot_to_path(
     std::fs::write(target, snapshot.svg.as_bytes())
       .map_err(|e| format!("failed to write SVG {}: {e}", target.display()))?;
     return Ok(format!("Exported pure SVG to {}", target.display()));
+  }
+  if matches!(
+    format,
+    StudioExportFormat::SubtitlesSrt | StudioExportFormat::TtsManifestJson
+  ) {
+    return export_narration_artifact(&snapshot.doc, format, target);
   }
   let mut engine = snapshot.font_options.build_text_engine();
   export_with_engine(
@@ -291,6 +305,9 @@ fn export_with_engine(
         target.display()
       ))
     }
+    StudioExportFormat::SubtitlesSrt | StudioExportFormat::TtsManifestJson => {
+      export_narration_artifact(doc, format, target)
+    }
     StudioExportFormat::VideoWebmAlpha | StudioExportFormat::VideoProresAlpha => {
       if !ffmpeg_available() {
         return Err(
@@ -419,6 +436,46 @@ fn export_with_engine(
         fps,
         target.display()
       ))
+    }
+  }
+}
+
+fn export_narration_artifact(
+  doc: &Document,
+  format: StudioExportFormat,
+  target: &Path,
+) -> Result<String, String> {
+  let (schedule, cues) = cues_from_narration(doc).map_err(|e| e.to_string())?;
+  if cues.is_empty() {
+    return Err(
+      "No narration script found; enter narration text on at least one sequence step first."
+        .to_owned(),
+    );
+  }
+  match format {
+    StudioExportFormat::SubtitlesSrt => {
+      let srt = export_srt(&cues, false);
+      std::fs::write(target, srt.as_bytes())
+        .map_err(|e| format!("failed to write SRT {}: {e}", target.display()))?;
+      Ok(format!(
+        "Exported SubRip subtitles ({} cue(s)) to {}",
+        cues.len(),
+        target.display()
+      ))
+    }
+    StudioExportFormat::TtsManifestJson => {
+      let json = export_tts_manifest_json(doc, &schedule, &cues);
+      std::fs::write(target, json.as_bytes())
+        .map_err(|e| format!("failed to write TTS manifest {}: {e}", target.display()))?;
+      Ok(format!(
+        "Exported TTS manifest ({} cue(s)) to {}",
+        cues.len(),
+        target.display()
+      ))
+    }
+    _ => {
+      // Callers only invoke `export_narration_artifact` for `SubtitlesSrt` / `TtsManifestJson`.
+      unreachable!("unexpected format passed to export_narration_artifact")
     }
   }
 }

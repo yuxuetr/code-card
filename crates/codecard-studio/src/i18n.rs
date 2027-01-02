@@ -354,6 +354,8 @@ impl UiLocale {
       (Self::Zh, StudioExportFormat::VideoPngSeq) => "导出透明 PNG 序列帧（零依赖）",
       (Self::Zh, StudioExportFormat::VideoWebmAlpha) => "导出 WebM VP9 Alpha (.webm)",
       (Self::Zh, StudioExportFormat::VideoProresAlpha) => "导出 ProRes 4444 Alpha (.mov)",
+      (Self::Zh, StudioExportFormat::SubtitlesSrt) => "导出 SubRip 字幕 (.srt)",
+      (Self::Zh, StudioExportFormat::TtsManifestJson) => "导出 TTS 配音清单 (.json)",
     }
   }
 
@@ -438,6 +440,14 @@ mod tests {
     assert_ne!(
       UiLocale::En.export_format_label(StudioExportFormat::VectorPdf),
       UiLocale::Zh.export_format_label(StudioExportFormat::VectorPdf)
+    );
+    assert_ne!(
+      UiLocale::En.export_format_label(StudioExportFormat::SubtitlesSrt),
+      UiLocale::Zh.export_format_label(StudioExportFormat::SubtitlesSrt)
+    );
+    assert_ne!(
+      UiLocale::En.export_format_label(StudioExportFormat::TtsManifestJson),
+      UiLocale::Zh.export_format_label(StudioExportFormat::TtsManifestJson)
     );
   }
 }

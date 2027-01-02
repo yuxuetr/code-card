@@ -5,6 +5,7 @@
 //! keeping the canonical [`StudioWorkspace`] `Document` + `raw_source` in lockstep
 //! with full `overrides` isolation and atomic Undo/Redo.
 
+use codecard_core::animate::estimate_narration_duration_ms;
 use codecard_core::ir::{
   Anchor, AnnotationPlacement, CameraMode, Card, DiffMarkKind, DiffView, FocusMode, GraphEdge,
   GraphLayoutMode, GraphNode, GraphPointer, MapEntry, MatrixCoord, PointerPosition, SplitLayout,
@@ -838,6 +839,17 @@ pub fn VisualCardEditor(
           let step = seq.steps.get(active_step);
           let step_id = step.map(|s| s.id.clone()).unwrap_or_default();
           let step_title = step.and_then(|s| s.title.clone()).unwrap_or_default();
+          let step_narration = step.and_then(|s| s.narration.clone()).unwrap_or_default();
+          let step_narration_est_ms = if step_narration.trim().is_empty() {
+            None
+          } else {
+            Some(estimate_narration_duration_ms(&step_narration))
+          };
+          let narrated_steps_count = seq
+            .steps
+            .iter()
+            .filter(|s| s.narration.as_deref().is_some_and(|n| !n.trim().is_empty()))
+            .count();
           let step_filename = step.and_then(|s| s.filename.clone()).unwrap_or_default();
           let step_lang_override = step.and_then(|s| s.language.clone()).unwrap_or_default();
           let step_lang_opts = language_options_for(if step_lang_override.is_empty() {
@@ -909,8 +921,13 @@ pub fn VisualCardEditor(
               } else {
                 ""
               };
+              let narr_tag = if s.narration.as_deref().is_some_and(|n| !n.trim().is_empty()) {
+                loc.t(" · VO", " · 旁白")
+              } else {
+                ""
+              };
               let meta = format!(
-                "{} · {dur_s:.1}s{cam_tag}{kind_tag}",
+                "{} · {dur_s:.1}s{cam_tag}{kind_tag}{narr_tag}",
                 transition_id(s.transition)
               );
               (i, heading, meta, i == active_step)
@@ -967,6 +984,28 @@ pub fn VisualCardEditor(
                   on_checked_change: move |checked: bool| {
                     let _ = workspace.write().set_sequence_progress_badge(checked);
                   },
+                }
+              }
+
+              div {
+                class: "studio-kv",
+                span {
+                  class: "studio-kv-key",
+                  {if loc == UiLocale::Zh {
+                    format!("旁白驱动步长 ({narrated_steps_count}/{total_steps} 步)")
+                  } else {
+                    format!("Narration Timing ({narrated_steps_count}/{total_steps} steps)")
+                  }}
+                }
+                Button {
+                  variant: ButtonVariant::Outline,
+                  size: ButtonSize::Xs,
+                  disabled: narrated_steps_count == 0,
+                  "data-testid": "studio-seq-auto-time-narration",
+                  onclick: move |_| {
+                    let _ = workspace.write().apply_narration_auto_timing();
+                  },
+                  {loc.t("Auto-Time from Narration", "按旁白自动排定步长")}
                 }
               }
 
@@ -1171,6 +1210,35 @@ pub fn VisualCardEditor(
                       let _ = workspace.write().set_active_step_cover_enabled(checked);
                     },
                   }
+                }
+              }
+
+              // Narration script authoring + live speaking duration estimate.
+              div {
+                class: "studio-form-field",
+                div {
+                  class: "studio-form-label-row",
+                  span { class: "studio-form-label", {loc.t("Narration Script (VO / Subtitles)", "分镜旁白脚本（字幕 / 配音）")} }
+                  if let Some(est_ms) = step_narration_est_ms {
+                    span {
+                      class: "studio-line-range-badge",
+                      "data-testid": "studio-narration-est-badge",
+                      {format!("~{:.1}s", est_ms as f64 / 1000.0)}
+                    }
+                  }
+                }
+                textarea {
+                  class: "studio-form-textarea",
+                  rows: "3",
+                  "data-testid": "studio-input-step-narration",
+                  placeholder: loc.t(
+                    "Optional spoken script for this step (auto-estimates duration & exports .srt / TTS manifest)...",
+                    "输入本步骤旁白口播文案（自动估算朗读时长，可一键排定步长并导出 .srt 字幕与 TTS 清单）...",
+                  ),
+                  value: "{step_narration}",
+                  oninput: move |ev: FormEvent| {
+                    let _ = workspace.write().set_active_step_narration(ev.value());
+                  },
                 }
               }
 

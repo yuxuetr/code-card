@@ -15,7 +15,9 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use codecard_core::anchor::resolve_anchor;
-use codecard_core::animate::{CompiledStoryboard, Storyboard, build_storyboard};
+use codecard_core::animate::{
+  CompiledStoryboard, Storyboard, apply_schedule_to_document, build_storyboard, cues_from_narration,
+};
 use codecard_core::config::UserConfig;
 use codecard_core::diagnostics::{Diagnostic, DiagnosticSeverity, ValidationReport};
 use codecard_core::ir::{
@@ -1230,6 +1232,19 @@ impl StudioWorkspace {
       .storyboard
       .as_ref()
       .map_or(0, |sb| sb.total_duration_ms)
+  }
+
+  /// Returns how many steps in a `sequence` card currently contain non-empty `narration`.
+  #[must_use]
+  pub fn narration_step_count(&self) -> usize {
+    match &self.doc.card {
+      Card::Sequence(seq) => seq
+        .steps
+        .iter()
+        .filter(|s| s.narration.as_deref().is_some_and(|n| !n.trim().is_empty()))
+        .count(),
+      _ => 0,
+    }
   }
 
   /// Returns a mutable reference to the shared [`TextEngine`] for export tasks.
@@ -2987,6 +3002,67 @@ impl StudioWorkspace {
         step.title = next;
       }
     })
+  }
+
+  /// Updates `step.narration` on `step_idx` with coalesced Undo/Redo.
+  pub fn set_step_narration(&mut self, step_idx: usize, narration: String) -> Result<(), String> {
+    let next = opt_non_empty(narration);
+    self.mutate_document_coalesced(
+      &format!("seq.step.{step_idx}.narration"),
+      "Edit Step Narration",
+      |doc| {
+        if let Card::Sequence(ref mut seq) = doc.card
+          && let Some(step) = seq.steps.get_mut(step_idx)
+        {
+          step.narration = next;
+        }
+      },
+    )
+  }
+
+  /// Updates `step.narration` on the currently selected sequence step.
+  pub fn set_active_step_narration(&mut self, narration: String) -> Result<(), String> {
+    self.set_step_narration(self.active_step, narration)
+  }
+
+  /// Automatically recomputes monotonic `at` / `duration_ms` timings across all steps of a
+  /// `sequence` card from `step.narration` bilingual speaking rates (`cues_from_narration` +
+  /// `apply_schedule_to_document`), committed as a single atomic Undo/Redo entry.
+  pub fn apply_narration_auto_timing(&mut self) -> Result<(usize, u64), String> {
+    if !matches!(self.doc.card, Card::Sequence(_)) {
+      return Err("auto-timing from narration requires a multi-step sequence card".to_owned());
+    }
+    if self.narration_step_count() == 0 {
+      return Err("add narration text to at least one sequence step first".to_owned());
+    }
+    let mut probe = self.doc.clone();
+    if let Card::Sequence(ref mut seq) = probe.card {
+      for step in &mut seq.steps {
+        step.at = None;
+        if step
+          .narration
+          .as_deref()
+          .is_some_and(|n| !n.trim().is_empty())
+        {
+          step.duration_ms = None;
+        }
+      }
+    }
+    let (schedule, _cues) = cues_from_narration(&probe).map_err(|e| e.to_string())?;
+    let step_count = schedule.steps.len();
+    let total_ms = schedule.total_duration_ms;
+
+    let mut next_doc = self.doc.clone();
+    apply_schedule_to_document(&mut next_doc, &schedule).map_err(|e| e.to_string())?;
+    let serialized = serialize_document(&next_doc, self.format)?;
+    self.push_history_snapshot("Auto-Time from Narration");
+    self.doc = next_doc;
+    self.raw_source = serialized;
+    self.dirty = true;
+    self.parse_error = None;
+    self.parse_error_report = None;
+    self.rebuild_derived()?;
+    Ok((step_count, total_ms))
   }
 
   pub fn set_active_step_filename(&mut self, filename: String) -> Result<(), String> {
@@ -5718,5 +5794,74 @@ mod tests {
         .iter()
         .any(|d| d.code == codecard_core::diagnostics::DiagnosticCode::PlaceholderContent)
     );
+  }
+
+  #[test]
+  fn v10_sequence_narration_editing_auto_timing_and_srt_tts_export() {
+    let mut ws = StudioWorkspace::from_sample(BuiltInSample::VideoSequence).expect("load seq");
+    assert_eq!(ws.narration_step_count(), 0);
+    assert!(ws.apply_narration_auto_timing().is_err());
+
+    // Edit narration across two steps with coalesced Undo/Redo.
+    ws.set_step_narration(
+      0,
+      "首先看这里，直接用等号比较哈希会泄露时间侧信道。".to_owned(),
+    )
+    .expect("set step 0 narration");
+    ws.set_step_narration(
+      1,
+      "Switching to constant_time_eq eliminates timing leaks across every byte.".to_owned(),
+    )
+    .expect("set step 1 narration");
+    assert_eq!(ws.narration_step_count(), 2);
+
+    // Auto-time recomputes monotonic `at` / `duration_ms` from bilingual speaking rates.
+    let (steps, total_ms) = ws.apply_narration_auto_timing().expect("apply auto timing");
+    assert!(steps >= 2);
+    assert!(total_ms >= 3000);
+    assert!(
+      ws.lint_report.is_strict_ok(),
+      "auto-timed narrated sequence must pass all 24 strict gates: {:?}",
+      ws.lint_report.diagnostics
+    );
+
+    if let Card::Sequence(ref seq) = ws.doc.card {
+      assert_eq!(seq.steps[0].at.as_deref(), Some("00:00.000"));
+      assert!(seq.steps[1].at.is_some());
+    } else {
+      panic!("expected sequence card");
+    }
+
+    // Export pure-Rust `.srt` and `-tts.json` and verify roundtrip parsing.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let snap = crate::export::ExportSnapshot::from_workspace(&ws);
+    let srt_path = dir.path().join("demo.srt");
+    let tts_path = dir.path().join("demo-tts.json");
+    crate::export::export_snapshot_to_path(
+      &snap,
+      crate::export::StudioExportFormat::SubtitlesSrt,
+      &srt_path,
+    )
+    .expect("export srt");
+    crate::export::export_snapshot_to_path(
+      &snap,
+      crate::export::StudioExportFormat::TtsManifestJson,
+      &tts_path,
+    )
+    .expect("export tts json");
+
+    let srt_text = std::fs::read_to_string(&srt_path).expect("read srt");
+    let srt_cues = codecard_core::animate::parse_srt(&srt_text).expect("roundtrip parse srt");
+    assert_eq!(srt_cues.len(), 2);
+    assert!(srt_cues[0].text.contains("时间侧信道"));
+
+    let tts_text = std::fs::read_to_string(&tts_path).expect("read tts");
+    let tts_cues = codecard_core::animate::parse_tts_json(&tts_text).expect("roundtrip parse tts");
+    assert_eq!(tts_cues.len(), 2);
+    assert!(tts_cues[1].text.contains("constant_time_eq"));
+
+    // Undo restores previous timing atomically.
+    ws.undo().expect("undo auto timing");
+    assert_eq!(ws.narration_step_count(), 2);
   }
 }

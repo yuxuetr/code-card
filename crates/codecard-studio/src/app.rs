@@ -1020,6 +1020,8 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
   let preview = ws_read.preview.clone();
   let preview_time_ms = ws_read.preview_time_ms;
   let total_duration_ms = ws_read.total_duration_ms();
+  let narration_count = ws_read.narration_step_count();
+  let is_sequence_card = matches!(ws_read.doc.card, Card::Sequence(_));
   let report = ws_read.effective_report().clone();
   let diag_lines: Vec<Option<usize>> = report
     .diagnostics
@@ -3244,6 +3246,66 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                               } else {
                                 {loc.t("ProRes 4444 (requires ffmpeg)", "ProRes 4444（需安装 ffmpeg）")}
                               }
+                            }
+                          }
+                        }
+                      }
+
+                      div {
+                        class: "studio-section",
+                        div {
+                          class: "studio-section-title",
+                          {loc.t("Narration & Subtitles (Zero-Dep)", "旁白字幕与 TTS 清单（纯 Rust）")}
+                        }
+                        if !is_sequence_card || narration_count == 0 {
+                          span {
+                            class: "text-xs text-muted-foreground",
+                            if !is_sequence_card {
+                              {loc.t("Available on multi-step 'sequence' cards with step narration scripts.", "仅支持多步分镜（sequence）卡片导出旁白字幕与配音清单。")}
+                            } else {
+                              {loc.t("Add narration text to any step in the Visual editor to export .srt subtitles and TTS JSON.", "在左侧可视化编辑器为任意步骤填写旁白后，即可零依赖导出 .srt 字幕与 TTS 清单。")}
+                            }
+                          }
+                        }
+                        {
+                          let slug_srt = doc_slug.clone();
+                          let slug_tts = doc_slug.clone();
+                          let active_exp = exporting_format();
+                          let srt_loading = active_exp == Some(StudioExportFormat::SubtitlesSrt);
+                          let tts_loading = active_exp == Some(StudioExportFormat::TtsManifestJson);
+                          let can_export_vo = is_sequence_card && narration_count > 0;
+                          rsx! {
+                            Button {
+                              variant: ButtonVariant::Outline,
+                              size: ButtonSize::Sm,
+                              loading: srt_loading,
+                              disabled: !can_export_vo || (active_exp.is_some() && !srt_loading),
+                              onclick: move |_| {
+                                if let Some(target) = rfd::FileDialog::new()
+                                  .set_file_name(StudioExportFormat::SubtitlesSrt.default_filename(&slug_srt))
+                                  .add_filter("SubRip Subtitles", &["srt"])
+                                  .save_file()
+                                {
+                                  start_async_export(StudioExportFormat::SubtitlesSrt, target);
+                                }
+                              },
+                              "{loc.export_format_label(StudioExportFormat::SubtitlesSrt)}"
+                            }
+                            Button {
+                              variant: ButtonVariant::Outline,
+                              size: ButtonSize::Sm,
+                              loading: tts_loading,
+                              disabled: !can_export_vo || (active_exp.is_some() && !tts_loading),
+                              onclick: move |_| {
+                                if let Some(target) = rfd::FileDialog::new()
+                                  .set_file_name(StudioExportFormat::TtsManifestJson.default_filename(&slug_tts))
+                                  .add_filter("TTS Manifest JSON", &["json"])
+                                  .save_file()
+                                {
+                                  start_async_export(StudioExportFormat::TtsManifestJson, target);
+                                }
+                              },
+                              "{loc.export_format_label(StudioExportFormat::TtsManifestJson)}"
                             }
                           }
                         }
