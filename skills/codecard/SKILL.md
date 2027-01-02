@@ -164,12 +164,21 @@ Whenever the user asks to explain an algorithm, LeetCode problem, DP recurrence,
      -o algo.codecard.yaml --json
    ```
    *(MCP: call the 11th tool **`codecard_trace`** with `action: "schema"` or `action: "import"`, passing `path` or inline `trace_jsonl` + optional `source_path` / `dedup` / `max_steps` / `with_cover`.)*
-3. **Zero-instrumentation Python recording (recommended for Python algorithms)**:
+3. **Zero-instrumentation multi-language recording (Python, JS/TS & stdio DAP)**:
    ```bash
+   # Python (.py) via stdlib sys.settrace (zero deps, zero edits to source):
    codecard trace record algo.py --fn binary_search --args '[[1,3,5,7,9,11], 7]' \
      --watch lo,mid,hi --visual 'array:nums(lo,mid,hi)' --max-steps 6 -o algo.codecard.yaml
+
+   # JavaScript / TypeScript (.js/.mjs/.cjs/.ts/.mts) via zero-port Node.js V8 inspector:
+   codecard trace record algo.ts --fn binarySearch --args '[[1,3,5,7,9,11], 7]' \
+     --watch lo,mid,hi --visual 'array:nums(lo,mid,hi)' --max-steps 6 -o algo.codecard.yaml
+
+   # Go / Rust / C++ via any standard stdio DAP adapter (--dap-cmd 'dlv dap' / 'lldb-dap'):
+   codecard trace record main.go --dap-cmd 'dlv dap' --dap-program ./main \
+     --fn binarySearch --watch lo,mid,hi --visual 'array:nums(lo,mid,hi)' -o algo.codecard.yaml
    ```
-   Runs `algo.py` unmodified via Python stdlib `sys.settrace` (or MCP `codecard_trace` with `action: "record"`), extracts exact source lines, records post-execution snapshots, and compiles a strict-valid `.codecard.yaml` guaranteed to pass `--source-root`.
+   Runs unmodified source files (or MCP `codecard_trace` with `action: "record"` + optional `runtime` / `dap_cmd` / `dap_program` / `dap_launch_json`), extracts verbatim source lines, records post-execution snapshots, and compiles a strict-valid `.codecard.yaml` guaranteed to pass `--source-root`.
 4. **Polish teaching notes & strict-validate**: Refine step `title` and `visual.note` invariants, then run `codecard validate algo.codecard.yaml --strict --verify-render --json` (checks all 24 gates including `VISUAL_OUT_OF_BOUNDS`, `VISUAL_DENSITY_EXCEEDED`, `AMBIGUOUS_ANCHOR`, and `RENDER_INVARIANT_VIOLATION`).
 4. **Trees & Graphs — Built-In `tree`/`graph` vs `SpecDraw`**:
    - Use `codecard` `visual` for all **8** deterministic structures (`array`, `matrix`, `stack`, `queue`, `map`, `list`, `tree` `<= 15` level-order slots / depth `<= 4` for Binary Heaps & BSTs, and `graph` `<= 10` nodes / `<= 20` edges for Dijkstra / BFS / TopoSort with intra-frame swap flight & relaxation pulses).

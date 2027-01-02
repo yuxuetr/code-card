@@ -21,7 +21,7 @@ use crate::mcp::{parse_canvas_preset, write_file_creating_parents};
 pub(crate) enum TraceCommand {
   /// Compiles a `trace.jsonl` execution trace into a lint-clean `.codecard.yaml` / `.codecard.json`.
   Import(Box<TraceImportArgs>),
-  /// Zero-instrumentation Python (`sys.settrace`) or Node.js JS/TS (`inspector`) algorithm recorder -> verified `.codecard.yaml`.
+  /// Zero-instrumentation Python (`sys.settrace`), Node.js JS/TS (`inspector`), or stdio DAP (`--dap-cmd`) recorder -> verified `.codecard.yaml`.
   Record(Box<TraceRecordArgs>),
   /// Prints the `trace.jsonl` specification and 10-line Python / JS / Rust emitter snippets.
   Schema {
@@ -33,13 +33,15 @@ pub(crate) enum TraceCommand {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
 pub(crate) enum TraceRuntimeArg {
-  /// Auto-detect recorder runtime from script file extension (`.py` -> python, `.js`/`.mjs`/`.cjs`/`.ts`/`.mts`/`.cts` -> node).
+  /// Auto-detect recorder runtime (`--dap-cmd` -> dap; `.py` -> python; `.js`/`.mjs`/`.cjs`/`.ts`/`.mts`/`.cts` -> node).
   #[default]
   Auto,
   /// Force Python stdlib `sys.settrace` recorder.
   Python,
   /// Force Node.js `worker_threads` + V8 `inspector` recorder (supports JS & native TS on Node 22.6+/24+).
   Node,
+  /// Force standard stdio Debug Adapter Protocol (DAP) recorder via `--dap-cmd` (Go `dlv dap`, Rust/C++ `lldb-dap`, ...).
+  Dap,
 }
 
 impl TraceRuntimeArg {
@@ -48,8 +50,9 @@ impl TraceRuntimeArg {
       "" | "auto" => Ok(Self::Auto),
       "python" | "py" => Ok(Self::Python),
       "node" | "nodejs" | "js" | "ts" | "javascript" | "typescript" => Ok(Self::Node),
+      "dap" => Ok(Self::Dap),
       other => Err(format!(
-        "unknown trace runtime '{other}'; expected `auto`, `python`, or `node`"
+        "unknown trace runtime '{other}'; expected `auto`, `python`, `node`, or `dap`"
       )),
     }
   }
@@ -57,9 +60,9 @@ impl TraceRuntimeArg {
 
 #[derive(Debug, Args)]
 pub(crate) struct TraceRecordArgs {
-  /// Target script (`.py`, `.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`) executed unmodified.
+  /// Target source file (`.py`, `.js`/`.ts`, or any language when paired with `--dap-cmd`) executed unmodified.
   pub script: PathBuf,
-  /// Recorder runtime (`auto`, `python`, or `node`; defaults to extension auto-detection).
+  /// Recorder runtime (`auto`, `python`, `node`, or `dap`; defaults to `--dap-cmd` or extension auto-detection).
   #[arg(long, value_enum, default_value_t = TraceRuntimeArg::Auto)]
   pub runtime: TraceRuntimeArg,
   /// Function name inside `<script>` to trace and invoke (omit to trace top-level execution).
@@ -80,6 +83,15 @@ pub(crate) struct TraceRecordArgs {
   /// Node.js runtime executable (auto-detects `node` if omitted).
   #[arg(long)]
   pub node: Option<String>,
+  /// Standard stdio DAP adapter command line (e.g. `lldb-dap`, `dlv dap`, `python3 -m debugpy.adapter`).
+  #[arg(long = "dap-cmd")]
+  pub dap_cmd: Option<String>,
+  /// Executable/program path passed to DAP `launch.program` (defaults to `<script>` if omitted).
+  #[arg(long = "dap-program")]
+  pub dap_program: Option<PathBuf>,
+  /// Optional JSON object merged into DAP `launch` arguments (e.g. `'{"mode":"debug"}'`).
+  #[arg(long = "dap-launch-json")]
+  pub dap_launch_json: Option<String>,
   /// Optional path to also save the raw captured `trace.jsonl`.
   #[arg(long)]
   pub emit_trace: Option<PathBuf>,
@@ -190,7 +202,11 @@ pub(crate) fn run_trace(
          --- JavaScript / TypeScript ---\n{js}\n\n\
          --- Rust ---\n{rs}\n\n\
          Tip: Run `codecard trace schema --json` for full machine-readable schema.\n\
-         Import: `codecard trace import trace.jsonl --source algo.py --dedup -o algo.codecard.yaml`\n"
+         Import: `codecard trace import trace.jsonl --source algo.py --dedup -o algo.codecard.yaml`\n\
+         Zero-Instrumentation Record:\n\
+           Python : `codecard trace record algo.py --fn bsearch --args '[[1,3,5,7],7]' --visual 'array:nums(lo,mid,hi)' -o algo.codecard.yaml`\n\
+           JS / TS: `codecard trace record algo.ts --fn bsearch --args '[[1,3,5,7],7]' --visual 'array:nums(lo,mid,hi)' -o algo.codecard.yaml`\n\
+           DAP    : `codecard trace record main.go --dap-cmd 'dlv dap' --dap-program ./main --fn bsearch --visual 'array:nums(lo,mid,hi)' -o algo.codecard.yaml`\n"
       );
       Ok(Some(out))
     }
@@ -1102,40 +1118,78 @@ pub(crate) struct ScriptRecordOptions {
   pub visuals: Vec<String>,
   pub python_bin: Option<String>,
   pub node_bin: Option<String>,
+  pub dap_cmd: Option<String>,
+  pub dap_program: Option<PathBuf>,
+  pub dap_launch_json: Option<String>,
   pub title: Option<String>,
 }
 
-/// Resolves `TraceRuntimeArg::Auto` from the target script extension.
+/// Resolves `TraceRuntimeArg::Auto` from `--dap-cmd` or target script extension.
 pub(crate) fn resolve_record_runtime(
   script: &Path,
   requested: TraceRuntimeArg,
+  has_dap_cmd: bool,
 ) -> Result<TraceRuntimeArg, String> {
   match requested {
     TraceRuntimeArg::Python => Ok(TraceRuntimeArg::Python),
     TraceRuntimeArg::Node => Ok(TraceRuntimeArg::Node),
-    TraceRuntimeArg::Auto => match script
-      .extension()
-      .and_then(|s| s.to_str())
-      .map(str::to_ascii_lowercase)
-      .as_deref()
-    {
-      Some("py" | "pyw") => Ok(TraceRuntimeArg::Python),
-      Some("js" | "mjs" | "cjs" | "ts" | "mts" | "cts") => Ok(TraceRuntimeArg::Node),
-      other => Err(format!(
-        "cannot auto-detect trace recorder runtime for '{}' (extension: {}); supported extensions: .py, .js, .mjs, .cjs, .ts, .mts, .cts — or pass `--runtime python|node`",
-        script.display(),
-        other.unwrap_or("<none>")
-      )),
-    },
+    TraceRuntimeArg::Dap => Ok(TraceRuntimeArg::Dap),
+    TraceRuntimeArg::Auto => {
+      if has_dap_cmd {
+        return Ok(TraceRuntimeArg::Dap);
+      }
+      match script
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+      {
+        Some("py" | "pyw") => Ok(TraceRuntimeArg::Python),
+        Some("js" | "mjs" | "cjs" | "ts" | "mts" | "cts") => Ok(TraceRuntimeArg::Node),
+        other => Err(format!(
+          "cannot auto-detect trace recorder runtime for '{}' (extension: {}); supported extensions: .py, .js, .mjs, .cjs, .ts, .mts, .cts — or pass `--dap-cmd <adapter>` / `--runtime python|node|dap`",
+          script.display(),
+          other.unwrap_or("<none>")
+        )),
+      }
+    }
   }
 }
 
-/// Dispatches zero-instrumentation trace recording to the appropriate runtime
-/// (Python `sys.settrace` or Node.js `worker_threads` + V8 `inspector`).
+/// Dispatches zero-instrumentation trace recording to Python (`sys.settrace`),
+/// Node.js (`worker_threads` + V8 `inspector`), or any standard stdio DAP adapter.
 pub(crate) fn record_script_trace(opts: &ScriptRecordOptions) -> Result<String, String> {
-  match resolve_record_runtime(&opts.script, opts.runtime)? {
+  let has_dap_cmd = opts
+    .dap_cmd
+    .as_deref()
+    .is_some_and(|s| !s.trim().is_empty());
+  match resolve_record_runtime(&opts.script, opts.runtime, has_dap_cmd)? {
     TraceRuntimeArg::Python => record_python_trace(opts),
     TraceRuntimeArg::Node => record_node_trace(opts),
+    TraceRuntimeArg::Dap => {
+      let Some(dap_cmd) = opts
+        .dap_cmd
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+      else {
+        return Err(
+          "`--dap-cmd <adapter>` is required when using DAP trace recording (e.g. `--dap-cmd \"lldb-dap\"` or `--dap-cmd \"dlv dap\"`)"
+            .to_string(),
+        );
+      };
+      crate::dap::record_dap_trace(&crate::dap::DapRecordOptions {
+        script: opts.script.clone(),
+        dap_cmd: dap_cmd.to_string(),
+        dap_program: opts.dap_program.clone(),
+        dap_launch_json: opts.dap_launch_json.clone(),
+        fn_name: opts.fn_name.clone(),
+        args: opts.args.clone(),
+        watch: opts.watch.clone(),
+        visuals: opts.visuals.clone(),
+        title: opts.title.clone(),
+      })
+    }
     TraceRuntimeArg::Auto => {
       // `resolve_record_runtime` always resolves `Auto` to a concrete runtime.
       unreachable!("resolve_record_runtime never returns Auto")
@@ -1334,6 +1388,9 @@ fn run_trace_record(
     visuals: args.visuals.clone(),
     python_bin: args.python.clone(),
     node_bin: args.node.clone(),
+    dap_cmd: args.dap_cmd.clone(),
+    dap_program: args.dap_program.clone(),
+    dap_launch_json: args.dap_launch_json.clone(),
     title: args.title.clone(),
   };
   let trace_jsonl = record_script_trace(&rec_opts)?;
@@ -1708,6 +1765,9 @@ def binary_search(nums, target):
         visuals: vec!["array:nums(lo,mid,hi)".to_string()],
         python: None,
         node: None,
+        dap_cmd: None,
+        dap_program: None,
+        dap_launch_json: None,
         emit_trace: Some(raw_trace.clone()),
         slug: Some("py-rec-bsearch".to_string()),
         title: Some("Binary Search · Auto-Recorded Python Trace".to_string()),
@@ -1791,6 +1851,9 @@ function twoSum(nums, target) {
         visuals: vec!["array:nums(i)".to_string(), "map:seen".to_string()],
         python: None,
         node: None,
+        dap_cmd: None,
+        dap_program: None,
+        dap_launch_json: None,
         emit_trace: Some(raw_js_trace.clone()),
         slug: Some("js-rec-two-sum".to_string()),
         title: Some("Two Sum · Auto-Recorded JS Trace".to_string()),
@@ -1861,6 +1924,9 @@ export function binarySearch(nums: number[], target: number): number {
         visuals: vec!["array:nums(lo,mid,hi)".to_string()],
         python: None,
         node: None,
+        dap_cmd: None,
+        dap_program: None,
+        dap_launch_json: None,
         emit_trace: None,
         slug: Some("ts-rec-bsearch".to_string()),
         title: Some("Binary Search · Auto-Recorded TypeScript Trace".to_string()),

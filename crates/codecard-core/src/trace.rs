@@ -502,7 +502,8 @@ pub fn trace_schema_spec() -> Value {
       "Auto-diffs consecutive `vars` into `old -> new` Value Lenses with `changed: true` pulse.",
       "Auto-diffs consecutive `array`/`matrix`/`stack`/`queue`/`map`/`list`/`tree`/`graph` values to inject `changed: true` highlights.",
       "Auto-synthesizes verified semantic `match` anchors from 1-based `line` numbers (immune to line drift).",
-      "Supports `--dedup`, `--max-steps N` (keyframe sampling), and `--with-cover` (typographic cover slide)."
+      "Supports `--dedup`, `--max-steps N` (keyframe sampling), and `--with-cover` (typographic cover slide).",
+      "Zero-instrumentation `codecard trace record` supports Python (`sys.settrace`), Node.js JS/TS (`inspector`, zero ports), and generic stdio DAP (`--dap-cmd` for Go `dlv dap`, Rust/C++ `lldb-dap`, `debugpy.adapter`)."
     ],
     "snippets": {
       "python": "import json\ndef emit(obj): print(json.dumps(obj, ensure_ascii=False))\nemit({'kind': 'meta', 'title': 'Binary Search', 'language': 'python', 'badges': [{'text': 'Time O(log n)', 'tone': 'success'}]})\nlo, hi = 0, len(nums) - 1\nwhile lo <= hi:\n    mid = (lo + hi) // 2\n    emit({'line': 3, 'title': f'Check mid={mid}', 'vars': {'lo': lo, 'mid': mid, 'hi': hi},\n          'visual': [{'kind': 'array', 'label': 'nums', 'values': nums,\n                      'pointers': [{'name': 'lo', 'index': lo, 'tone': 'info'}, {'name': 'mid', 'index': mid, 'tone': 'accent'}, {'name': 'hi', 'index': hi, 'tone': 'warning'}]}]})\n    if nums[mid] == target: break\n    if nums[mid] < target: lo = mid + 1\n    else: hi = mid - 1",

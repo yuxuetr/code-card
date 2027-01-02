@@ -458,17 +458,20 @@ fn tool_definitions() -> Value {
     }),
     json!({
       "name": "codecard_trace",
-      "description": "Compiles a real execution trace (`trace.jsonl`, via `action: \"import\"`), records an unmodified Python (`.py`) or JavaScript/TypeScript (`.js`/`.mjs`/`.cjs`/`.ts`/`.mts`) script via zero-dependency stdlib hooks (`action: \"record\"`), or returns the `trace.jsonl` schema and Python/JS/Rust emitter snippets (`action: \"schema\"`).",
+      "description": "Compiles a real execution trace (`trace.jsonl`, via `action: \"import\"`), records an unmodified Python (`.py`), JavaScript/TypeScript (`.js`/`.mjs`/`.cjs`/`.ts`/`.mts`), or Go/Rust/C++ stdio DAP (`dap_cmd`) script via zero-instrumentation hooks (`action: \"record\"`), or returns the `trace.jsonl` schema and Python/JS/Rust emitter snippets (`action: \"schema\"`).",
       "inputSchema": {
         "type": "object",
         "properties": {
           "action": { "type": "string", "enum": ["import", "record", "schema"], "description": "Action to perform (default `import`)." },
           "path": { "type": "string", "description": "Local path to a `trace.jsonl` file (`import`)." },
           "trace_jsonl": { "type": "string", "description": "Inline `trace.jsonl` text (`import`)." },
-          "script_path": { "type": "string", "description": "Local Python (`.py`) or JavaScript/TypeScript (`.js`/`.mjs`/`.cjs`/`.ts`/`.mts`) script path to trace unmodified (`record`)." },
-          "runtime": { "type": "string", "enum": ["auto", "python", "node"], "description": "Optional recorder runtime override (`record`; defaults to `auto` by file extension)." },
+          "script_path": { "type": "string", "description": "Local source file path (`.py`, `.js`/`.ts`, or Go/Rust/C++ source with `dap_cmd`) to trace unmodified (`record`)." },
+          "runtime": { "type": "string", "enum": ["auto", "python", "node", "dap"], "description": "Optional recorder runtime override (`record`; defaults to `auto` from `dap_cmd` or file extension)." },
           "python_bin": { "type": "string", "description": "Optional Python executable path (`record`)." },
           "node_bin": { "type": "string", "description": "Optional Node.js executable path (`record`)." },
+          "dap_cmd": { "type": "string", "description": "Optional standard stdio DAP adapter command line (e.g. `lldb-dap`, `dlv dap`, `python3 -m debugpy.adapter`) for `record`." },
+          "dap_program": { "type": "string", "description": "Optional executable/program path for DAP `launch.program` (defaults to `script_path`)." },
+          "dap_launch_json": { "type": "string", "description": "Optional JSON object merged into DAP `launch` arguments." },
           "fn_name": { "type": "string", "description": "Function name in `script_path` to invoke and trace (`record`)." },
           "args_json": { "type": "string", "description": "JSON array/object arguments passed to `fn_name` (`record`)." },
           "watch": { "type": "array", "items": { "type": "string" }, "description": "Scalar local variable names to emit as Value Lenses (`record`)." },
@@ -1815,6 +1818,18 @@ fn tool_trace(engine: &mut TextEngine, args: &Value) -> Value {
         .map(ToOwned::to_owned),
       node_bin: args
         .get("node_bin")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned),
+      dap_cmd: args
+        .get("dap_cmd")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned),
+      dap_program: args
+        .get("dap_program")
+        .and_then(Value::as_str)
+        .map(PathBuf::from),
+      dap_launch_json: args
+        .get("dap_launch_json")
         .and_then(Value::as_str)
         .map(ToOwned::to_owned),
       title: args

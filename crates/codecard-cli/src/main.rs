@@ -1,5 +1,6 @@
 //! Single-binary `codecard` CLI and stdio MCP Server entrypoint.
 
+mod dap;
 mod from_file;
 mod markdown;
 mod mcp;
