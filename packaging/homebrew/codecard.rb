@@ -1,7 +1,7 @@
 class Codecard < Formula
   desc "Pure-Rust AI-native declarative code card and code animation engine"
   homepage "https://github.com/yuxuetr/code-card"
-  version "0.9.0"
+  version "1.0.0"
   license "MIT"
 
   on_macos do

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deterministic generator for CodeCard's open-source showcase assets (v0.9):
+# Deterministic generator for CodeCard's open-source showcase assets (v1.0):
 # 1. Lightweight pure-vector SVGs & zero-JS animated SVG under `docs/showcase/`.
 # 2. Full PPTX, 0-raster Vector PDF, 2x transparent PNG, APNG, and WebM Alpha video bundle
 #    under `dist/showcase/` (gitignored) with verified `SHA256SUMS`.
@@ -110,7 +110,7 @@ done
   "$ROOT_DIR/fixtures/log-triage.codecard.yaml" \
   "$ROOT_DIR/fixtures/multi-tab-fullstack.codecard.yaml" \
   "$ROOT_DIR/fixtures/video-auth-refactor.codecard.json" \
-  -o "$DIST_DIR/codecard-v0.9-showcase-deck.pptx" --scale 3.0 >/dev/null
+  -o "$DIST_DIR/codecard-v1.0-showcase-deck.pptx" --scale 3.0 >/dev/null
 
 if command -v ffmpeg >/dev/null 2>&1; then
   echo "==> Rendering 1080p WebM VP9 Alpha showcase video with procedural SFX..."

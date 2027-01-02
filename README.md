@@ -1,10 +1,10 @@
-# CodeCard (`v0.9.0`)
+# CodeCard (`v1.0.0`)
 
-**AI-Native Declarative Code Card & Code Animation Engine (Pure Rust)**
+**AI-Native Declarative Code Card & Code Animation Engine (Pure Rust · Stable IR `v1.0`)**
 
 > 解决 AI 生成技术 PPT、技术 PDF 与技术视频时，代码卡片“不生成、画错字、乱换行、缺字体、静动态割裂”的工程痛点。
 >
-> **在线零安装试玩（`2.83 MiB` 瘦身纯 Rust WASM 沙盒）**：[CodeCard Online Playground](https://yuxuetr.github.io/code-card/) · [交互式算法课件展示廊](https://yuxuetr.github.io/code-card/showcase/)（支持 24 项严格 IR 实时校验与一键 `Safe --fix`、`trace.jsonl` 浏览器直编、2× PNG / Animated SVG / 亮暗双主题离线 `.html` 课件导出与 URL 压缩分享）
+> **在线零安装试玩（`2.84 MiB` 瘦身纯 Rust WASM 沙盒）**：[CodeCard Online Playground](https://yuxuetr.github.io/code-card/) · [交互式算法课件展示廊](https://yuxuetr.github.io/code-card/showcase/)（支持 24 项严格 IR 实时校验与一键 `Safe --fix`、`trace.jsonl` 浏览器直编、2× PNG / Animated SVG / 亮暗双主题离线 `.html` 课件导出与 URL 压缩分享）
 
 ---
 
@@ -13,14 +13,14 @@
 不要让概率型图像/视频大模型去“画”代码像素。**CodeCard** 采用“**AI 产出声明式语义 IR，纯 Rust 引擎做 100% 确定性渲染与注入**”的架构：
 
 - **统一声明式 IR（`.codecard.yaml` / `.codecard.json` / `.codecard`）**：一份真相源覆盖单卡（`single`）、对比卡（`split`）、差异卡（`diff`）与多步分镜演进（`sequence`）；内置代码子串**语义锚点**防 AI 数错行，内置单行/多行/多组非连续重点行着重提示（`spotlight` / `band` / `box` / `popout` + `context_lines` 自动折叠 + Token 标注 + `values` 执行追踪气泡 + **`meta.badges` 复杂度徽章 + `cursor` 纯矢量 `▶` 执行指针 + `visual` 8 类数据结构纯矢量面板（`array`/`matrix`/`stack`/`queue`/`map`/`list`/`tree`/`graph`）** + `cover` 排版封面步 + `progress_badge` 连载页码 + `chrome: "tabs"` 多文件 IDE 标签栏 + `meta.watermark` 创作者署名角标），支持 **20 套 WCAG-AA 内置主题**与 **10 套纯矢量渐变壁纸**（及自定义角度/色标线性渐变）。
-- **零 `<foreignObject>` 纯 Rust 像素级渲染**：`syntect (regex-fancy)` + `two-face`（CLI/Studio 全量 199 门语法 + ANSI 终端解析；WASM 精简 38 门高频纯 Rust 语法包，体积降至 `2.83 MiB`）+ `cosmic-text 0.19` + 内置 7 份 SIL OFL 1.1 字体（`JetBrains Mono` + `Inter` + `Noto Sans SC`，支持 `--font-dir` 外挂 `Maple Mono CN`），零 C 工具链依赖、零外部动态库依赖，精准输出：
+- **零 `<foreignObject>` 纯 Rust 像素级渲染**：`syntect (regex-fancy)` + `two-face`（CLI/Studio 全量 199 门语法 + ANSI 终端解析；WASM 精简 38 门高频纯 Rust 语法包，体积仅 `2.84 MiB`）+ `cosmic-text 0.19` + 内置 7 份 SIL OFL 1.1 字体（`JetBrains Mono` + `Inter` + `Noto Sans SC`，支持 `--font-dir` 外挂 `Maple Mono CN`），零 C 工具链依赖、零外部动态库依赖，精准输出：
   - **SVG / 高清透明 PNG**（`resvg 0.45`，含 `social-3x4` 1080×1440 社媒连载组图）
   - **单文件离线交互式 HTML 算法课件**（`--format html-player [--embed]`，预渲染亮/暗双极性几何锁定 `BrowserClean` SVG + `< 5 KB` 零 CDN / 零 `'unsafe-eval'` / 零 `innerHTML` 控制器，支持**运行时亮/暗主题一键切换 (`T`)、步间轻量 CSS 平滑过渡、点击代码行直接跳步**、播放/倍速/进度条/键盘快捷键/复制代码/博客 `<iframe>` 嵌入）
   - **0 光栅纯矢量 PDF（含 `sequence` 单步与多页讲义合并）& 已有 PDF 留白坐标无损矢量叠图**（`svg2pdf 0.13` + `lopdf 0.34`，标准 PDF Form XObject）
   - **16:9 原生 PPTX 幻灯片 & 已有 `.pptx` 母版双引擎原位注入**（`codecard pptx scan` / `inject`，支持 `{{code:<slug>}}` + `SpecDraw` `{{diagram:<slug>}}` + `{{asset:<slug>}}` 联合注入，`sequence` 自动一步一页跨步零抖动对齐）
   - **AI 视频辅助透明通道代码动画与零 `ffmpeg` 轻量动图**（Token 级 Magic Move + 聚光灯滑移 + `▶` 执行指针与同名数组/链表/树/图指针平滑滑移 + 二叉堆父子节点双向弧线值交换飞行 + Dijkstra 边松弛与距离脉冲 + 区间伸缩 + 变更脉冲环 + 16:9/9:16 矢量推镜头相机 + UTF-8 打字机 + **`step.narration` 旁白驱动自动节奏 / `--emit-srt` / `--emit-tts-manifest` / `--tts-cmd` 外部配音混流** + SRT/TTS 时间戳绑定 + 合成敲击音效 `--sfx` + 纯矢量烧录字幕 `--burn-subtitles` + 零 `ffmpeg` 纯 Rust Animated SVG / 透明 APNG + `rayon` 并行 ProRes 4444 / WebM VP9 Alpha / PNG 序列 + `codecard video composite` `SpecDraw` 分屏/画中画/混音合成）
-- **24 项严格 AI 防错 IR 验证器 + 零侵入轨迹录制 + 跨文件 Git 故事板**：单文件 CLI + **11 工具** stdio MCP Server（含 **`codecard validate --recursive --strict --verify-render --source-root <dir> --explain <CODE>`** 24 项红→绿门禁与无损 `--fix`，拦截 `DUPLICATE_KEY`/`IR_SYNTAX_HYGIENE`/`AMBIGUOUS_ANCHOR`/`PLACEHOLDER_CONTENT`/`DEAD_FIELD`/`REDUNDANT_STEP`/`RENDER_INVARIANT_VIOLATION`/`SOURCE_MISMATCH`；**`codecard trace record`** 零侵入 Python `sys.settrace` 不改源码一行自动录制真实算法；**`codecard from-file . --git HEAD~1..HEAD --multi-file`** 跨文件 Git PR 故事板；`include_png_preview`/`include_keyframe_preview` 多模态自检、`codecard_pdf`、`codecard_md` 与 **14 套**零告警 `init` 模板）+ 开源 AI Agent Skill（[skills/codecard/](skills/codecard/)，默认启用 `--strict --verify-render` Hook）。
-- **完整生态出口**：Dioxus 0.7 + `dioxus-shadcn` 原生桌面应用（`CodeCard.app`，Visual/IR 双模式编辑器、纯 Rust 语法高亮代码编辑器与粘性行号、重点行显式起止行号、**顶栏「导入 Git」跨文件故事板/单文件 Diff 弹窗**、复杂度徽章 / `+ 指针 ▶` / 8 类数据结构面板含树与图可视化编辑 / `.jsonl` 轨迹导入 / 离线交互 HTML 课件一键导出、社媒封面/执行追踪气泡/多文件 IDE Tab、中英文双语界面与偏好设置弹窗 `⌘,`、序列实时播放、后台异步导出、Finder 双击/拖放、60fps 零逐帧 IPC、空闲 CPU `0.0%`、macOS 纯 PNG 剪贴板）、`codecard md --write/--check` 多格式（`svg`/`png`/`svg-anim`/`apng`/`html-player`）与亮暗双主题 `<picture>` 增量管线、`notify` 零轮询 `codecard watch`，以及 `2.83 MiB`（严格 `< 3.00 MiB`）零 `'unsafe-eval'` 浏览器 WASM 在线沙盒（含 24 项严格实时校验与一键 `Safe --fix` 面板、`trace.jsonl` 直编、2× PNG / Animated SVG / 双主题离线 `.html` 导出与 URL 分享，自动部署至 GitHub Pages）。
+- **24 项严格 AI 防错 IR 验证器 + 多语言零侵入轨迹录制 + 跨文件 Git 故事板**：单文件 CLI + **11 工具** stdio MCP Server（含 **`codecard validate --recursive --strict --verify-render --source-root <dir> --explain <CODE>`** 24 项红→绿门禁与无损 `--fix`，拦截 `DUPLICATE_KEY`/`IR_SYNTAX_HYGIENE`/`AMBIGUOUS_ANCHOR`/`PLACEHOLDER_CONTENT`/`DEAD_FIELD`/`REDUNDANT_STEP`/`RENDER_INVARIANT_VIOLATION`/`SOURCE_MISMATCH`；**`codecard trace record`** 零侵入多语言录制——Python `sys.settrace`、Node.js JS/TS 零端口 V8 `inspector` 与 Go/Rust/C++ 通用标准 stdio DAP `--dap-cmd`；**`codecard from-file . --git HEAD~1..HEAD --multi-file`** 跨文件 Git PR 故事板；`codecard fmt --upgrade-ir` 按需升级 IR `0.1` → `1.0`；`include_png_preview`/`include_keyframe_preview` 多模态自检、`codecard_pdf`、`codecard_md` 与 **14 套**零告警 `init` 模板）+ 开源 AI Agent Skill（[skills/codecard/](skills/codecard/)，默认启用 `--strict --verify-render` Hook）。
+- **完整生态出口**：Dioxus 0.7 + `dioxus-shadcn` 原生桌面应用（`CodeCard.app`，Visual/IR 双模式编辑器、**完整 24 门禁实时审计 + 预解析一键 `Auto-Fix` + `meta.allow_placeholders` 开关**、**`sequence` 旁白脚本可视化编辑 / 实时时长估算 / 一键按旁白排时 / 纯 Rust `.srt` & TTS 清单导出**、纯 Rust 语法高亮代码编辑器与粘性行号、重点行显式起止行号、**顶栏「导入 Git」跨文件故事板/单文件 Diff 弹窗**、复杂度徽章 / `+ 指针 ▶` / 8 类数据结构面板含树与图可视化编辑 / `.jsonl` 轨迹导入 / 离线交互 HTML 课件一键导出、社媒封面/执行追踪气泡/多文件 IDE Tab、中英文双语界面与偏好设置弹窗 `⌘,`、序列实时播放、后台异步导出、Finder 双击/拖放、60fps 零逐帧 IPC、空闲 CPU `0.0%`、macOS 纯 PNG 剪贴板）、`codecard md --write/--check` 多格式（`svg`/`png`/`svg-anim`/`apng`/`html-player`）与亮暗双主题 `<picture>` 增量管线、`notify` 零轮询 `codecard watch`，以及严格 `< 3.00 MiB` 零 `'unsafe-eval'` 浏览器 WASM 在线沙盒（含 24 项严格实时校验与一键 `Safe --fix` 面板、`trace.jsonl` 直编、2× PNG / Animated SVG / 双主题离线 `.html` 导出与 URL 分享，自动部署至 GitHub Pages）。
 
 ---
 
@@ -74,23 +74,23 @@ curl -fsSL https://raw.githubusercontent.com/yuxuetr/code-card/main/scripts/inst
 
 ### 2. Homebrew / Tap（Formula 见 [packaging/homebrew/codecard.rb](packaging/homebrew/codecard.rb)）
 ```bash
-# 从本地仓库直接安装（或接入自建 Homebrew Tap）
+# 通过官方 Homebrew Tap 安装（Release CI 自动同步 Formula/codecard.rb）
+brew install yuxuetr/tap/codecard
+
+# 或从本地仓库直接安装并验证
 brew install --formula packaging/homebrew/codecard.rb
-
-# 发版后验证 Formula 语法与单测
-ruby -c packaging/homebrew/codecard.rb
-brew test codecard
+ruby -c packaging/homebrew/codecard.rb && brew test codecard
 ```
-> 每次 GitHub Release 发布后，均以发布页 `SHA256SUMS` 真实哈希回填 Formula 中的四平台 `sha256`（`aarch64/x86_64` × `macOS/Linux`），同时把 `skills/codecard/` 安装至 `pkgshare/skill-codecard`。
+> 每次 GitHub Release 发布后，流水线通过 [scripts/render-homebrew-formula.sh](scripts/render-homebrew-formula.sh) 自动解析 `SHA256SUMS` 四平台哈希（`aarch64/x86_64` × `macOS/Linux`）并校验 `ruby -c` 同步至 `yuxuetr/homebrew-tap`，同时把 `skills/codecard/` 安装至 `pkgshare/skill-codecard`。
 
-### 3. `cargo-binstall` / 源码编译（Rust 1.89+，零 C 工具链）
+### 3. crates.io / `cargo-binstall` / 源码编译（Rust 1.89+，零 C 工具链）
 ```bash
 # 预编译二进制极速安装（[package.metadata.binstall] 与 Release .tar.gz/.zip 资产严格对齐）
-cargo binstall --git https://github.com/yuxuetr/code-card codecard-cli
+cargo binstall codecard-cli
 
-# 或从源码构建单文件 CLI 与可选桌面 Studio（macOS 预签名公证 .dmg 见 GitHub Releases）
-cargo build --release -p codecard-cli
-cargo build --release -p codecard-studio
+# 或通过 crates.io / 源码安装单文件 CLI（亦可在 Rust 项目中直接依赖 `codecard-core`）
+cargo install codecard-cli
+cargo build --release -p codecard-studio   # 可选桌面端（macOS 预签名公证 .dmg 见 Releases）
 ```
 
 ---
@@ -160,7 +160,7 @@ codecard fonts set Monaco
 codecard-studio fixtures/ppt-tokio-mutex.codecard.yaml
 ./scripts/install-studio-app.sh
 
-# 13. 构建零 'unsafe-eval'、2.83 MiB（< 3.00 MiB）浏览器 WASM 交互算法沙盒（含 24 项严格校验 + Safe --fix、trace.jsonl 直编与 GitHub Pages 站点打包）
+# 13. 构建零 'unsafe-eval'、2.84 MiB（< 3.00 MiB）浏览器 WASM 交互算法沙盒（含 24 项严格校验 + Safe --fix、trace.jsonl 直编与 GitHub Pages 站点打包）
 ./examples/wasm-playground/build.sh
 ./scripts/build-pages-site.sh _site
 ```
@@ -174,14 +174,14 @@ codecard-studio fixtures/ppt-tokio-mutex.codecard.yaml
 | 单文件 `codecard` CLI 体积 & 外部库 | `19 MB` / 0 第三方动态库 / 0 `onig` | 零外部动态库 |
 | 静态卡片渲染耗时（SVG / 0 光栅 PDF / 2× PNG） | `0.5–8.5 ms` / `4.7–17.8 ms` / `42.9 ms` | `< 50 ms` |
 | 10s @ 30fps 1080p 300 帧渲染（PNG 序列 / WebM VP9 Alpha / ProRes 4444） | `0.26 s` / `2.21 s` / `4.01 s` | `< 5.0 s` |
-| `codecard_core.wasm` 浏览器引擎（38 核心语法 + 20 主题 + 10 渐变 + 8 类数据结构 + 24 项严格校验 & `fixIr` + `trace.jsonl` 直编 + 双主题 HTML 播放器） | `2.83 MiB` / 0 `'unsafe-eval'` | `< 3.00 MiB` |
+| `codecard_core.wasm` 浏览器引擎（38 核心语法 + 20 主题 + 10 渐变 + 8 类数据结构 + 24 项严格校验 & `fixIr` + `trace.jsonl` 直编 + 双主题 HTML 播放器） | `2.84 MiB` / 0 `'unsafe-eval'` | `< 3.00 MiB` |
 | 单文件离线双主题交互式 HTML 算法课件（3–4 步堆/图/二分，含亮暗切换 + CSS 过渡 + 点行跳步） | `~180–241 KB` / 0 CDN / 0 控制台报错 | `< 5 KB` JS / 0 `eval` |
 | Release `codecard-studio` 带活跃文件监听空闲功耗 | `0.0%` CPU / 0 `backdrop-filter` / 0 逐帧 IPC | `0.0%` CPU |
 | 已有 PDF 矢量叠图光栅数 | `0` `/Subtype /Image`（纯 `/Subtype /Form`） | `0` 光栅图 |
 
 ---
 
-## 里程碑进度（`86/86` 全部达成）
+## 里程碑进度（`93/93` 全部达成 · `v1.0.0` 正式稳定版）
 
 - **Stage 0**（技术选型 Spike、IR v0.1 规格与 Workspace 脚手架）✅
 - **Stage 1 `v0.1`**（Pure-Rust 核心引擎、13 项红→绿门禁、SVG/PNG/PDF/PPTX 导出与占位注入、CLI/MCP 与 AI Skill）✅
@@ -203,11 +203,15 @@ codecard-studio fixtures/ppt-tokio-mutex.codecard.yaml
 - **Stage 17 `v0.9.0`**（24 项严格 AI 防错 IR 验证体系：预解析结构卫士捕获 `DUPLICATE_KEY` 与 `IR_SYNTAX_HYGIENE`、根治布局静默吞错、升级 `AMBIGUOUS_ANCHOR` 列出全部命中行号、拦截 `PLACEHOLDER_CONTENT` / `DEAD_FIELD` / `REDUNDANT_STEP` / 非法 `meta.slug` / `RENDER_INVARIANT_VIOLATION` 与 `SOURCE_MISMATCH`；升级 CLI `codecard validate --recursive --strict --verify-render --source-root --explain`、MCP `codecard_validate` 与 `post-tool-use-validate.sh` Hook，全量 15 份样例 + 14 套模板实测 0 错误 / 0 告警）✅
 - **Stage 18 `v0.9.0`**（三大高价值创作闭环：零侵入 Python `sys.settrace` 算法自动录制 `codecard trace record`（不改源码一行直出严验 IR）；`step.narration` 旁白驱动视频自动节奏 / `--emit-srt` / `--emit-tts-manifest` / `--tts-cmd` 外部配音混流；`codecard from-file --multi-file` 跨文件 Git PR 故事板与 `CodeCard.app` 顶栏中英双语「导入 Git」弹窗）✅
 - **Stage 19 `v0.9.0`**（离线交互 HTML 播放器进化：运行时亮/暗双极性 WCAG-AA 切换 `T` + 步间轻量 CSS 过渡 + 点击代码行跳步；WASM Playground 接入 24 项严格校验面板与一键 `Safe --fix`，实测 `2.83 MiB` 零 `'unsafe-eval'` 且 Playwright 双端 0 控制台报错；对齐 Homebrew / `cargo-binstall` 生态分发并完成 `v0.9.0` 全量质量与 `0.0%` 空闲功耗门禁验收）✅
+- **Stage 20 `v1.0.0`**（多语言零侵入执行轨迹录制扩展：内置零 npm 依赖零端口 Node.js `worker_threads` + V8 `inspector` 录制器覆盖 `.js`/`.mjs`/`.cjs`/`.ts`/`.mts`；纯 Rust 零新增 crate 标准 stdio DAP 客户端 `codecard trace record --dap-cmd` 对接 Go `dlv dap` / Rust & C++ `lldb-dap` / `debugpy.adapter`，同步接入 MCP `codecard_trace` 与 Skill）✅
+- **Stage 21 `v1.0.0`**（`CodeCard.app` 桌面端完整对齐：全量 24 门禁 + SVG 渲染不变量实时审计、预解析卫生一键 `Auto-Fix`（支持 `parse_error` 态下直接自愈与原子 Undo/Redo）、诊断卡片 `explain_diagnostic_code` 根因提示与 `meta.allow_placeholders` 开关；补齐 `sequence` 旁白脚本可视化编辑、实时时长估算、一键按旁白排时与纯 Rust `.srt` / TTS 清单 `.json` 导出）✅
+- **Stage 22 `v1.0.0`**（冻结稳定 **IR `1.0`** 规范 [`docs/ir-spec-v1.0.md`](docs/ir-spec-v1.0.md) 与永久 `0.1` 100% 向下兼容回归套件、新增 `codecard fmt --upgrade-ir`；`codecard-core` (`4.52 MiB`) & `codecard-cli` crates.io 独立打包自洽与 `scripts/verify-crates-publish.sh`；`scripts/render-homebrew-formula.sh` 与 `release.yml` 自动同步 `yuxuetr/homebrew-tap` & 发布 crates.io；刷新 `docs/showcase/` 与 `< 3.00 MiB` WASM Playground 并完成 `v1.0.0` 全量质量门禁收口）✅
 
 ## 文档与资源索引
 
 - 工程规范与协作红线：[AGENTS.md](AGENTS.md)
-- 统一声明式 IR v0.1 规格：[docs/ir-spec-v0.1.md](docs/ir-spec-v0.1.md)
+- 统一声明式 IR `v1.0` 稳定规格（永久兼容 `0.1`）：[docs/ir-spec-v1.0.md](docs/ir-spec-v1.0.md)（历史参考：[docs/ir-spec-v0.1.md](docs/ir-spec-v0.1.md)）
+- `v1.0.0` 多语言零侵入录制、桌面端 24 门禁闭环、IR 1.0 稳定化与生态分发设计：[docs/v1.0-design.md](docs/v1.0-design.md)
 - `v0.9.0` 核心瘦身、严格 AI 防错验证器与高价值创作闭环设计：[docs/v0.9-design.md](docs/v0.9-design.md)
 - `v0.8.0` 树/图可视化、WASM 沙盒与多形态文档设计：[docs/v0.8-design.md](docs/v0.8-design.md)
 - 算法示例讲解引擎架构设计：[docs/algorithm-walkthrough-design.md](docs/algorithm-walkthrough-design.md)
