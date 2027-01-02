@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Deterministic Homebrew Formula generator & syntax verifier for CodeCard.
+# Deterministic Homebrew Formula & Cask generator and syntax verifier for CodeCard.
 # Usage:
 #   ./scripts/render-homebrew-formula.sh \
 #     --version 1.0.0 \
 #     --checksums release-assets/SHA256SUMS \
-#     --out Formula/codecard.rb
+#     --out Formula/codecard.rb \
+#     [--cask-out Casks/codecard.rb]
 
 VERSION=""
 CHECKSUMS=""
 OUT_PATH=""
+CASK_OUT_PATH=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -26,6 +28,10 @@ while [ $# -gt 0 ]; do
       OUT_PATH="${2:-}"
       shift 2
       ;;
+    --cask-out)
+      CASK_OUT_PATH="${2:-}"
+      shift 2
+      ;;
     *)
       echo "ERROR: unknown argument: $1" >&2
       exit 2
@@ -35,7 +41,7 @@ done
 
 VERSION="${VERSION#v}"
 if [ -z "$VERSION" ] || [ -z "$CHECKSUMS" ] || [ -z "$OUT_PATH" ]; then
-  echo "Usage: $0 --version <X.Y.Z> --checksums <SHA256SUMS> --out <Formula/codecard.rb>" >&2
+  echo "Usage: $0 --version <X.Y.Z> --checksums <SHA256SUMS> --out <Formula/codecard.rb> [--cask-out <Casks/codecard.rb>]" >&2
   exit 2
 fi
 
@@ -109,3 +115,43 @@ if command -v ruby >/dev/null 2>&1; then
 fi
 
 echo "Rendered valid Homebrew formula for v${VERSION} -> ${OUT_PATH}"
+
+if [ -n "$CASK_OUT_PATH" ]; then
+  SHA_MAC_ARM_DMG="$(lookup_sha "codecard-studio-v${VERSION}-aarch64-apple-darwin.dmg")"
+  mkdir -p "$(dirname "$CASK_OUT_PATH")"
+
+  cat > "$CASK_OUT_PATH" <<EOF
+cask "codecard" do
+  version "${VERSION}"
+  sha256 "${SHA_MAC_ARM_DMG}"
+
+  url "https://github.com/yuxuetr/code-card/releases/download/v#{version}/codecard-studio-v#{version}-aarch64-apple-darwin.dmg"
+  name "CodeCard"
+  desc "Native Dioxus 0.7 desktop studio for CodeCard declarative code cards and animations"
+  homepage "https://yuxuetr.github.io/code-card/"
+
+  livecheck do
+    url "https://github.com/yuxuetr/code-card/releases/latest"
+    strategy :github_latest
+  end
+
+  depends_on arch: :arm64
+  depends_on macos: ">= :ventura"
+
+  app "CodeCard.app"
+
+  zap trash: [
+    "~/.config/codecard",
+    "~/Library/Application Support/CodeCard",
+    "~/Library/Preferences/dev.codecard.app.plist",
+    "~/Library/Saved Application State/dev.codecard.app.savedState",
+  ]
+end
+EOF
+
+  if command -v ruby >/dev/null 2>&1; then
+    ruby -c "$CASK_OUT_PATH"
+  fi
+
+  echo "Rendered valid Homebrew cask for v${VERSION} -> ${CASK_OUT_PATH}"
+fi

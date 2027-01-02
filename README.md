@@ -74,14 +74,17 @@ curl -fsSL https://raw.githubusercontent.com/yuxuetr/code-card/main/scripts/inst
 
 ### 2. Homebrew / Tap（Formula 见 [packaging/homebrew/codecard.rb](packaging/homebrew/codecard.rb)）
 ```bash
-# 通过官方 Homebrew Tap 安装（Release CI 自动同步 Formula/codecard.rb）
-brew install yuxuetr/tap/codecard
+# 通过官方 Homebrew Tap 安装 CLI（含内置 AI Agent Skill）
+brew install codecard-rs/tap/codecard
+
+# 通过官方 Homebrew Tap 安装 macOS 桌面端 CodeCard.app（Apple Silicon 签名公证 DMG）
+brew install --cask codecard-rs/tap/codecard
 
 # 或从本地仓库直接安装并验证
 brew install --formula packaging/homebrew/codecard.rb
 ruby -c packaging/homebrew/codecard.rb && brew test codecard
 ```
-> 每次 GitHub Release 发布后，流水线通过 [scripts/render-homebrew-formula.sh](scripts/render-homebrew-formula.sh) 自动解析 `SHA256SUMS` 四平台哈希（`aarch64/x86_64` × `macOS/Linux`）并校验 `ruby -c` 同步至 `yuxuetr/homebrew-tap`，同时把 `skills/codecard/` 安装至 `pkgshare/skill-codecard`。
+> 每次 GitHub Release 发布后，流水线通过 [scripts/render-homebrew-formula.sh](scripts/render-homebrew-formula.sh) 自动解析 `SHA256SUMS` 四平台哈希（`aarch64/x86_64` × `macOS/Linux`）及 macOS DMG 哈希并校验 `ruby -c`，同步 `Formula/codecard.rb` 与 `Casks/codecard.rb` 至 `codecard-rs/homebrew-tap`，同时把 `skills/codecard/` 安装至 `pkgshare/skill-codecard`。
 
 ### 3. crates.io / `cargo-binstall` / 源码编译（Rust 1.89+，零 C 工具链）
 ```bash
@@ -205,7 +208,7 @@ codecard-studio fixtures/ppt-tokio-mutex.codecard.yaml
 - **Stage 19 `v0.9.0`**（离线交互 HTML 播放器进化：运行时亮/暗双极性 WCAG-AA 切换 `T` + 步间轻量 CSS 过渡 + 点击代码行跳步；WASM Playground 接入 24 项严格校验面板与一键 `Safe --fix`，实测 `2.83 MiB` 零 `'unsafe-eval'` 且 Playwright 双端 0 控制台报错；对齐 Homebrew / `cargo-binstall` 生态分发并完成 `v0.9.0` 全量质量与 `0.0%` 空闲功耗门禁验收）✅
 - **Stage 20 `v1.0.0`**（多语言零侵入执行轨迹录制扩展：内置零 npm 依赖零端口 Node.js `worker_threads` + V8 `inspector` 录制器覆盖 `.js`/`.mjs`/`.cjs`/`.ts`/`.mts`；纯 Rust 零新增 crate 标准 stdio DAP 客户端 `codecard trace record --dap-cmd` 对接 Go `dlv dap` / Rust & C++ `lldb-dap` / `debugpy.adapter`，同步接入 MCP `codecard_trace` 与 Skill）✅
 - **Stage 21 `v1.0.0`**（`CodeCard.app` 桌面端完整对齐：全量 24 门禁 + SVG 渲染不变量实时审计、预解析卫生一键 `Auto-Fix`（支持 `parse_error` 态下直接自愈与原子 Undo/Redo）、诊断卡片 `explain_diagnostic_code` 根因提示与 `meta.allow_placeholders` 开关；补齐 `sequence` 旁白脚本可视化编辑、实时时长估算、一键按旁白排时与纯 Rust `.srt` / TTS 清单 `.json` 导出）✅
-- **Stage 22 `v1.0.0`**（冻结稳定 **IR `1.0`** 规范 [`docs/ir-spec-v1.0.md`](docs/ir-spec-v1.0.md) 与永久 `0.1` 100% 向下兼容回归套件、新增 `codecard fmt --upgrade-ir`；`codecard-core` (`4.52 MiB`) & `codecard-cli` crates.io 独立打包自洽与 `scripts/verify-crates-publish.sh`；`scripts/render-homebrew-formula.sh` 与 `release.yml` 自动同步 `yuxuetr/homebrew-tap` & 发布 crates.io；刷新 `docs/showcase/` 与 `< 3.00 MiB` WASM Playground 并完成 `v1.0.0` 全量质量门禁收口）✅
+- **Stage 22 `v1.0.0`**（冻结稳定 **IR `1.0`** 规范 [`docs/ir-spec-v1.0.md`](docs/ir-spec-v1.0.md) 与永久 `0.1` 100% 向下兼容回归套件、新增 `codecard fmt --upgrade-ir`；`codecard-core` (`4.52 MiB`) & `codecard-cli` crates.io 独立打包自洽与 `scripts/verify-crates-publish.sh`；`scripts/render-homebrew-formula.sh` 与 `release.yml` 自动同步 `codecard-rs/homebrew-tap`（Formula + Cask）& 发布 crates.io；刷新 `docs/showcase/` 与 `< 3.00 MiB` WASM Playground 并完成 `v1.0.0` 全量质量门禁收口）✅
 
 ## 文档与资源索引
 

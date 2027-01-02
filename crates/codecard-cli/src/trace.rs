@@ -909,68 +909,75 @@ session.on("Debugger.scriptParsed", (ev) => {
   }
 });
 
-session.on("Debugger.paused", async (ev) => {
-  try {
-    if (finished || events.length >= maxEvents) {
-      await post("Debugger.resume");
-      return;
-    }
-    const frames = (ev.params && ev.params.callFrames) || [];
-    if (frames.length === 0) {
-      await post("Debugger.resume");
-      return;
-    }
-    const top = frames[0];
-    const frameUrl = top.url || scriptIdToUrl.get(top.location && top.location.scriptId) || "";
-    const line = (top.location ? top.location.lineNumber : -1) + 1;
-    const inTarget = matchesScript(frameUrl) && line >= lineStart && line <= lineEnd;
+let pauseChain = Promise.resolve();
 
-    if (!inTarget) {
+session.on("Debugger.paused", (ev) => {
+  pauseChain = pauseChain.then(async () => {
+    try {
+      if (finished || events.length >= maxEvents) {
+        await post("Debugger.resume");
+        return;
+      }
+      const frames = (ev.params && ev.params.callFrames) || [];
+      if (frames.length === 0) {
+        await post("Debugger.resume");
+        return;
+      }
+      const top = frames[0];
+      const frameUrl = top.url || scriptIdToUrl.get(top.location && top.location.scriptId) || "";
+      const line = (top.location ? top.location.lineNumber : -1) + 1;
+      const inTarget = matchesScript(frameUrl) && line >= lineStart && line <= lineEnd;
+
+      if (!inTarget) {
+        if (pendingLine !== null) {
+          flushPending(lastSnap, null);
+        }
+        await post("Debugger.resume");
+        return;
+      }
+
+      const snap = await captureFrameSnapshot(top);
+      lastSnap = snap;
+
+      if (top.returnValue !== undefined) {
+        const retNote =
+          top.returnValue && top.returnValue.type !== "undefined"
+            ? "Return " + fmtRemoteScalar(top.returnValue)
+            : null;
+        flushPending(snap, retNote);
+        const hasOuterTarget = frames.slice(1).some((f) => {
+          const u = f.url || scriptIdToUrl.get(f.location && f.location.scriptId) || "";
+          const l = (f.location ? f.location.lineNumber : -1) + 1;
+          return matchesScript(u) && l >= lineStart && l <= lineEnd;
+        });
+        await post(hasOuterTarget ? "Debugger.stepOver" : "Debugger.resume");
+        return;
+      }
+
+      if (pendingLine !== null) {
+        flushPending(snap, null);
+      }
+      pendingLine = line;
+      await post("Debugger.stepOver");
+    } catch {
+      try { await post("Debugger.resume"); } catch {}
+    }
+  });
+});
+
+parentPort.on("message", (msg) => {
+  if (msg && msg.type === "finish") {
+    finished = true;
+    pauseChain = pauseChain.then(async () => {
       if (pendingLine !== null) {
         flushPending(lastSnap, null);
       }
-      await post("Debugger.resume");
-      return;
-    }
-
-    const snap = await captureFrameSnapshot(top);
-    lastSnap = snap;
-
-    if (top.returnValue !== undefined) {
-      const retNote =
-        top.returnValue && top.returnValue.type !== "undefined"
-          ? "Return " + fmtRemoteScalar(top.returnValue)
-          : null;
-      flushPending(snap, retNote);
-      const hasOuterTarget = frames.slice(1).some((f) => {
-        const u = f.url || scriptIdToUrl.get(f.location && f.location.scriptId) || "";
-        const l = (f.location ? f.location.lineNumber : -1) + 1;
-        return matchesScript(u) && l >= lineStart && l <= lineEnd;
-      });
-      await post(hasOuterTarget ? "Debugger.stepOver" : "Debugger.resume");
-      return;
-    }
-
-    if (pendingLine !== null) {
-      flushPending(snap, null);
-    }
-    pendingLine = line;
-    await post("Debugger.stepOver");
-  } catch {
-    try { await post("Debugger.resume"); } catch {}
-  }
-});
-
-parentPort.on("message", async (msg) => {
-  if (msg && msg.type === "finish") {
-    finished = true;
-    if (pendingLine !== null) {
-      flushPending(lastSnap, null);
-    }
-    try { await post("Debugger.disable"); } catch {}
-    session.disconnect();
-    parentPort.postMessage({ type: "events", events });
-    process.exit(0);
+      try { await post("Debugger.disable"); } catch {}
+      try { await post("Runtime.disable"); } catch {}
+      try { session.disconnect(); } catch {}
+      parentPort.postMessage({ type: "events", events });
+      parentPort.close();
+    });
   }
 });
 
@@ -983,8 +990,9 @@ parentPort.on("message", async (msg) => {
   try { await post("Debugger.setBreakpointByUrl", { lineNumber: bpLine, url: scriptPath }); } catch {}
   parentPort.postMessage({ type: "ready" });
 })().catch((err) => {
+  try { session.disconnect(); } catch {}
   parentPort.postMessage({ type: "error", message: String(err && err.stack ? err.stack : err) });
-  process.exit(1);
+  parentPort.close();
 });
 `;
 
@@ -1052,6 +1060,10 @@ async function resolveTargetFunction() {
     },
   });
 
+  const workerExited = new Promise((resolveExit) => {
+    worker.once("exit", () => resolveExit());
+  });
+
   const events = await new Promise((resolve, reject) => {
     worker.on("error", reject);
     worker.on("message", async (msg) => {
@@ -1070,7 +1082,7 @@ async function resolveTargetFunction() {
           }
           worker.postMessage({ type: "finish" });
         } catch (err) {
-          worker.terminate();
+          worker.terminate().catch(() => {});
           reject(err);
         }
       } else if (msg && msg.type === "events") {
@@ -1078,6 +1090,13 @@ async function resolveTargetFunction() {
       }
     });
   });
+
+  const exitGuard = setTimeout(() => {
+    worker.terminate().catch(() => {});
+  }, 2000);
+  if (typeof exitGuard.unref === "function") exitGuard.unref();
+  await workerExited;
+  clearTimeout(exitGuard);
 
   const relName = cfg.display_filename || path.basename(scriptPath);
   const title =
@@ -1305,9 +1324,19 @@ pub(crate) fn record_node_trace(opts: &ScriptRecordOptions) -> Result<String, St
 
   if !output.status.success() {
     let stderr = String::from_utf8_lossy(&output.stderr);
+    #[cfg(unix)]
+    let status_desc = {
+      use std::os::unix::process::ExitStatusExt;
+      match (output.status.code(), output.status.signal()) {
+        (Some(code), _) => format!("exit {code}"),
+        (None, Some(sig)) => format!("signal {sig}"),
+        (None, None) => "exit None".to_string(),
+      }
+    };
+    #[cfg(not(unix))]
+    let status_desc = format!("exit {:?}", output.status.code());
     return Err(format!(
-      "Node.js trace recording failed (exit {:?}): {}",
-      output.status.code(),
+      "Node.js trace recording failed ({status_desc}): {}",
       stderr.trim()
     ));
   }
