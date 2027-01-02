@@ -4,7 +4,7 @@ meta:
   title: "Zero-Copy Async Pipeline in Pure Rust"
   subtitle: "20 WCAG-AA themes + pure-vector linearGradient backdrops (0 raster XObjects in PDF)"
   caption: "Rendered deterministically by CodeCard · Dracula + Sunset backdrop"
-  watermark: "@codecard · github.com/yuxuetr/code-card"
+  watermark: "@codecard · github.com/codecard-rs/codecard"
 canvas:
   preset: "ppt-16x9"
   padding: 40

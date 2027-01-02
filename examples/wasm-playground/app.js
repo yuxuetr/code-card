@@ -455,7 +455,7 @@ meta:
   slug: "social-gradient-dracula"
   title: "Zero-Copy Async Pipeline in Pure Rust"
   subtitle: "20 WCAG-AA themes + pure-vector linearGradient backdrops"
-  watermark: "@codecard · github.com/yuxuetr/code-card"
+  watermark: "@codecard · github.com/codecard-rs/codecard"
 canvas:
   preset: "ppt-16x9"
   padding: 40

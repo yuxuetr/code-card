@@ -3,12 +3,12 @@
 # Verifies SHA-256 against release `SHA256SUMS` before installing.
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/yuxuetr/code-card/main/scripts/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/codecard-rs/codecard/main/scripts/install.sh | sh
 #   CODECARD_VERSION=v0.4.0 CODECARD_INSTALL_DIR=/usr/local/bin sh scripts/install.sh
 
 set -eu
 
-REPO="${CODECARD_REPO:-yuxuetr/code-card}"
+REPO="${CODECARD_REPO:-codecard-rs/codecard}"
 INSTALL_DIR="${CODECARD_INSTALL_DIR:-$HOME/.local/bin}"
 VERSION="${CODECARD_VERSION:-}"
 

@@ -1852,7 +1852,7 @@ mod watermark_tests {
     let mut engine = TextEngine::with_default_fonts();
     let mut doc = Document::parse(FIXTURE_PPT).expect("parse ppt");
     doc.canvas.backdrop = Some(Backdrop::Preset(BackdropPreset::Aurora));
-    doc.meta.watermark = Some("@codecard · github.com/yuxuetr/code-card".to_string());
+    doc.meta.watermark = Some("@codecard · github.com/codecard-rs/codecard".to_string());
 
     let layout = layout_document(&doc, &mut engine, TextRenderMode::UsvgExact).expect("layout");
     let cap = layout.caption.as_ref().expect("caption present");

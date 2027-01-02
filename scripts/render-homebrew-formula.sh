@@ -71,28 +71,28 @@ mkdir -p "$(dirname "$OUT_PATH")"
 cat > "$OUT_PATH" <<EOF
 class Codecard < Formula
   desc "Pure-Rust AI-native declarative code card and code animation engine"
-  homepage "https://github.com/yuxuetr/code-card"
+  homepage "https://github.com/codecard-rs/codecard"
   version "${VERSION}"
   license "MIT"
 
   on_macos do
     on_arm do
-      url "https://github.com/yuxuetr/code-card/releases/download/v#{version}/codecard-v#{version}-aarch64-apple-darwin.tar.gz"
+      url "https://github.com/codecard-rs/codecard/releases/download/v#{version}/codecard-v#{version}-aarch64-apple-darwin.tar.gz"
       sha256 "${SHA_MAC_ARM}"
     end
     on_intel do
-      url "https://github.com/yuxuetr/code-card/releases/download/v#{version}/codecard-v#{version}-x86_64-apple-darwin.tar.gz"
+      url "https://github.com/codecard-rs/codecard/releases/download/v#{version}/codecard-v#{version}-x86_64-apple-darwin.tar.gz"
       sha256 "${SHA_MAC_INTEL}"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/yuxuetr/code-card/releases/download/v#{version}/codecard-v#{version}-aarch64-unknown-linux-gnu.tar.gz"
+      url "https://github.com/codecard-rs/codecard/releases/download/v#{version}/codecard-v#{version}-aarch64-unknown-linux-gnu.tar.gz"
       sha256 "${SHA_LINUX_ARM}"
     end
     on_intel do
-      url "https://github.com/yuxuetr/code-card/releases/download/v#{version}/codecard-v#{version}-x86_64-unknown-linux-gnu.tar.gz"
+      url "https://github.com/codecard-rs/codecard/releases/download/v#{version}/codecard-v#{version}-x86_64-unknown-linux-gnu.tar.gz"
       sha256 "${SHA_LINUX_INTEL}"
     end
   end
@@ -125,13 +125,13 @@ cask "codecard" do
   version "${VERSION}"
   sha256 "${SHA_MAC_ARM_DMG}"
 
-  url "https://github.com/yuxuetr/code-card/releases/download/v#{version}/codecard-studio-v#{version}-aarch64-apple-darwin.dmg"
+  url "https://github.com/codecard-rs/codecard/releases/download/v#{version}/codecard-studio-v#{version}-aarch64-apple-darwin.dmg"
   name "CodeCard"
   desc "Native Dioxus 0.7 desktop studio for CodeCard declarative code cards and animations"
-  homepage "https://yuxuetr.github.io/code-card/"
+  homepage "https://codecard-rs.github.io/codecard/"
 
   livecheck do
-    url "https://github.com/yuxuetr/code-card/releases/latest"
+    url "https://github.com/codecard-rs/codecard/releases/latest"
     strategy :github_latest
   end
 

@@ -6,7 +6,8 @@ Single-binary pure-Rust CLI and stdio MCP server for **CodeCard** — the AI-nat
 
 ```bash
 # Homebrew (macOS / Linux)
-brew install yuxuetr/tap/codecard
+brew install codecard-rs/tap/codecard
+brew install --cask codecard-rs/tap/codecard
 
 # Cargo / cargo-binstall
 cargo binstall codecard-cli
@@ -23,6 +24,6 @@ cargo install codecard-cli
 
 ## Links
 
-- Repository: <https://github.com/yuxuetr/code-card>
-- Interactive WASM Playground: <https://yuxuetr.github.io/code-card/>
+- Repository: <https://github.com/codecard-rs/codecard>
+- Interactive WASM Playground: <https://codecard-rs.github.io/codecard/>
 - License: MIT

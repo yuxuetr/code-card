@@ -40,6 +40,6 @@ assert!(svg.starts_with("<svg "));
 
 ## Links
 
-- Repository: <https://github.com/yuxuetr/code-card>
-- Interactive WASM Playground: <https://yuxuetr.github.io/code-card/>
+- Repository: <https://github.com/codecard-rs/codecard>
+- Interactive WASM Playground: <https://codecard-rs.github.io/codecard/>
 - License: MIT

@@ -68,9 +68,9 @@
   </g>
   <rect x="40.0" y="56.0" width="1200.0" height="569.0" rx="12.0" ry="12.0" fill="none" stroke="#44475a" stroke-width="1.2"/>
   <g id="caption">
-    <text x="378.41" y="651.00" font-size="15.96" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f172a">Rendered deterministically by CodeCard · Dracula + Sunset backdrop</tspan></text>
+    <text x="44.00" y="651.00" font-size="15.96" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f172a">Rendered deterministically by CodeCard · Dracula + Sunset backdrop</tspan></text>
   </g>
   <g id="watermark" opacity="0.88">
-    <text x="934.18" y="651.00" font-size="14.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f172a">@codecard · github.com/yuxuetr/code-card</tspan></text>
+    <text x="907.48" y="651.00" font-size="14.50" xml:space="preserve"><tspan font-family="&#39;Inter&#39;, &#39;Noto Sans SC&#39;, sans-serif" fill="#0f172a">@codecard · github.com/codecard-rs/codecard</tspan></text>
   </g>
 </svg>

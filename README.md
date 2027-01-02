@@ -4,7 +4,7 @@
 
 > 解决 AI 生成技术 PPT、技术 PDF 与技术视频时，代码卡片“不生成、画错字、乱换行、缺字体、静动态割裂”的工程痛点。
 >
-> **在线零安装试玩（`2.84 MiB` 瘦身纯 Rust WASM 沙盒）**：[CodeCard Online Playground](https://yuxuetr.github.io/code-card/) · [交互式算法课件展示廊](https://yuxuetr.github.io/code-card/showcase/)（支持 24 项严格 IR 实时校验与一键 `Safe --fix`、`trace.jsonl` 浏览器直编、2× PNG / Animated SVG / 亮暗双主题离线 `.html` 课件导出与 URL 压缩分享）
+> **在线零安装试玩（`2.84 MiB` 瘦身纯 Rust WASM 沙盒）**：[CodeCard Online Playground](https://codecard-rs.github.io/codecard/) · [交互式算法课件展示廊](https://codecard-rs.github.io/codecard/showcase/)（支持 24 项严格 IR 实时校验与一键 `Safe --fix`、`trace.jsonl` 浏览器直编、2× PNG / Animated SVG / 亮暗双主题离线 `.html` 课件导出与 URL 压缩分享）
 
 ---
 
@@ -69,7 +69,7 @@
 
 ### 1. 一键脚本安装（macOS / Linux，强制校验 `SHA256SUMS`）
 ```sh
-curl -fsSL https://raw.githubusercontent.com/yuxuetr/code-card/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/codecard-rs/codecard/main/scripts/install.sh | sh
 ```
 
 ### 2. Homebrew / Tap（Formula 见 [packaging/homebrew/codecard.rb](packaging/homebrew/codecard.rb)）
