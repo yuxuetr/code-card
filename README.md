@@ -1,4 +1,4 @@
-# CodeCard (`v1.0.0`)
+# CodeCard (`v1.0.1`)
 
 **AI-Native Declarative Code Card & Code Animation Engine (Pure Rust · Stable IR `v1.0`)**
 
@@ -184,7 +184,7 @@ codecard-studio fixtures/ppt-tokio-mutex.codecard.yaml
 
 ---
 
-## 里程碑进度（`93/93` 全部达成 · `v1.0.0` 正式稳定版）
+## 里程碑进度（`93/93` 全部达成 · `v1.0.1` 正式稳定版）
 
 - **Stage 0**（技术选型 Spike、IR v0.1 规格与 Workspace 脚手架）✅
 - **Stage 1 `v0.1`**（Pure-Rust 核心引擎、13 项红→绿门禁、SVG/PNG/PDF/PPTX 导出与占位注入、CLI/MCP 与 AI Skill）✅
@@ -209,6 +209,7 @@ codecard-studio fixtures/ppt-tokio-mutex.codecard.yaml
 - **Stage 20 `v1.0.0`**（多语言零侵入执行轨迹录制扩展：内置零 npm 依赖零端口 Node.js `worker_threads` + V8 `inspector` 录制器覆盖 `.js`/`.mjs`/`.cjs`/`.ts`/`.mts`；纯 Rust 零新增 crate 标准 stdio DAP 客户端 `codecard trace record --dap-cmd` 对接 Go `dlv dap` / Rust & C++ `lldb-dap` / `debugpy.adapter`，同步接入 MCP `codecard_trace` 与 Skill）✅
 - **Stage 21 `v1.0.0`**（`CodeCard.app` 桌面端完整对齐：全量 24 门禁 + SVG 渲染不变量实时审计、预解析卫生一键 `Auto-Fix`（支持 `parse_error` 态下直接自愈与原子 Undo/Redo）、诊断卡片 `explain_diagnostic_code` 根因提示与 `meta.allow_placeholders` 开关；补齐 `sequence` 旁白脚本可视化编辑、实时时长估算、一键按旁白排时与纯 Rust `.srt` / TTS 清单 `.json` 导出）✅
 - **Stage 22 `v1.0.0`**（冻结稳定 **IR `1.0`** 规范 [`docs/ir-spec-v1.0.md`](docs/ir-spec-v1.0.md) 与永久 `0.1` 100% 向下兼容回归套件、新增 `codecard fmt --upgrade-ir`；`codecard-core` (`4.52 MiB`) & `codecard-cli` crates.io 独立打包自洽与 `scripts/verify-crates-publish.sh`；`scripts/render-homebrew-formula.sh` 与 `release.yml` 自动同步 `codecard-rs/homebrew-tap`（Formula + Cask）& 发布 crates.io；刷新 `docs/showcase/` 与 `< 3.00 MiB` WASM Playground 并完成 `v1.0.0` 全量质量门禁收口）✅
+- **Patch `v1.0.1`**（仓库与 GitHub Pages 迁移至 `codecard-rs/codecard` 与 `codecard-rs/homebrew-tap`；Node.js 轨迹录制器改为同线程 `inspector.Session.connect()` 同步步进，彻底消除 Linux Node 22 下跨线程 `connectToMainThread()` 的 `SIGABRT` 崩溃并完成全自动多渠道发版闭环）✅
 
 ## 文档与资源索引
 
