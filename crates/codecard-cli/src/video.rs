@@ -1855,7 +1855,7 @@ mod tests {
     fs::create_dir_all(&tmp).expect("mkdir");
 
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-      .join("../../fixtures/video-auth-refactor.codecard.json");
+      .join("tests/fixtures/video-auth-refactor.codecard.json");
     let frames_dir = tmp.join("frames");
     let mut engine = TextEngine::with_default_fonts();
 
@@ -1960,7 +1960,7 @@ mod tests {
     fs::create_dir_all(&tmp).expect("mkdir");
 
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-      .join("../../fixtures/video-auth-refactor.codecard.json");
+      .join("tests/fixtures/video-auth-refactor.codecard.json");
     let mut engine = TextEngine::with_default_fonts();
 
     let svg_out = tmp.join("anim.svg");
@@ -2029,7 +2029,7 @@ mod tests {
     fs::create_dir_all(&tmp).expect("mkdir");
 
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-      .join("../../fixtures/video-auth-refactor.codecard.json");
+      .join("tests/fixtures/video-auth-refactor.codecard.json");
     let srt_path = tmp.join("narration.srt");
     fs::write(
       &srt_path,
@@ -2182,7 +2182,7 @@ mod tests {
     fs::create_dir_all(&tmp).expect("mkdir");
 
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-      .join("../../fixtures/video-auth-refactor.codecard.json");
+      .join("tests/fixtures/video-auth-refactor.codecard.json");
     let mut engine = TextEngine::with_default_fonts();
 
     // 1. Render a transparent WebM VP9 Alpha overlay with procedural SFX audio.

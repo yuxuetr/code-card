@@ -6,6 +6,12 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 authors.workspace = true
+repository.workspace = true
+homepage = "https://yuxuetr.github.io/code-card/"
+documentation = "https://docs.rs/codecard-core"
+readme = "README.md"
+keywords = ["code-card", "syntax-highlighting", "svg", "pdf", "animation"]
+categories = ["graphics", "rendering", "visualization"]
 
 [lib]
 crate-type = ["cdylib", "rlib"]

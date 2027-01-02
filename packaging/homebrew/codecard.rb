@@ -33,7 +33,7 @@ class Codecard < Formula
 
   test do
     output = shell_output("#{bin}/codecard info --json")
-    assert_match "\"ir_version\": \"0.1\"", output
+    assert_match "\"ir_version\": \"1.0\"", output
     assert_match "\"pure_rust_regex\": true", output
   end
 end

@@ -1,0 +1,67 @@
+version: "1.0"
+meta:
+  slug: "tokio-mutex-guard"
+  title: "Avoid Holding std::sync::Mutex Across .await"
+  subtitle: "Rust 异步任务安全释放同步互斥锁的标准写法"
+  caption: "图 1：在局部作用域内拷贝状态快照并立即释放 MutexGuard，再执行异步通道发送"
+  alt: "Rust 代码卡片，重点标出局部作用域释放互斥锁与后续无锁异步发送两处关键代码"
+  forbidden:
+    - "TODO_PLACEHOLDER"
+
+canvas:
+  preset: "ppt-16x9"
+  transparent: true
+  min_font_size: 16.0
+  wrap: "auto"
+
+theme:
+  preset: "tokyo-night"
+  chrome: "macos"
+  shadow: "layered"
+  line_numbers: true
+  ligatures: true
+
+card:
+  kind: "single"
+  filename: "src/worker.rs"
+  language: "rust"
+  line_start: 18
+  code: |
+    pub async fn send_metric(state: &AppState, value: u64) -> Result<()> {
+      let payload = {
+        let mut guard = state.counter.lock()?;
+        *guard += value;
+        guard.snapshot()
+      }; // 锁在此处立即释放，绝不跨越 .await
+      state.tx.send(payload).await?;
+      Ok(())
+    }
+  focus:
+    mode: "spotlight"
+    dim_opacity: 0.38
+    items:
+      - target:
+          range:
+            start_match: "let payload = {"
+            end_match: "};"
+        tone: "accent"
+        badge: "1"
+        label: "局部作用域结束即 drop(guard)，保证 Future 满足 Send"
+      - target:
+          match: "state.tx.send(payload).await?"
+        tone: "success"
+        badge: "2"
+        label: "无锁状态下安全挂起执行异步 I/O"
+  annotations:
+    - id: "snapshot_copy"
+      target:
+        match: "guard.snapshot()"
+      tone: "info"
+      label: "仅拷贝轻量快照值"
+      placement: "below"
+  terminal:
+    command: "cargo clippy --workspace --all-targets -- -D warnings"
+    output: "    Finished `dev` profile in 0.42s (✓ 0 warnings)"
+    exit_code: 0
+
+overrides: {}

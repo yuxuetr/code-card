@@ -1,0 +1,92 @@
+version: "1.0"
+meta:
+  slug: "pdf-lock-comparison"
+  title: "同步互斥锁跨 .await 的错误与修正对比"
+  subtitle: "矢量 PDF 学术/技术白皮书印刷模式（无连字 + 纯矢量线框）"
+  caption: "表 1：左侧在 .await 期间持有 MutexGuard 触发编译期 !Send 错误；右侧通过局部块作用域根治"
+  alt: "双栏 Rust 代码对比卡片，左栏标红错误持锁，右栏标绿正确释放锁"
+
+canvas:
+  preset: "a4-print"
+  transparent: false
+  min_font_size: 11.5
+  wrap: "auto"
+
+theme:
+  preset: "academic-print"
+  chrome: "minimal"
+  shadow: "layered"
+  line_numbers: true
+  ligatures: false
+
+card:
+  kind: "split"
+  layout: "horizontal"
+  ratio: 0.5
+  left:
+    label: "Before · 跨 .await 持锁 (!Send)"
+    tone: "danger"
+    filename: "src/bad_worker.rs"
+    language: "rust"
+    line_start: 1
+    code: |
+      use anyhow::Result;
+
+      pub async fn send_metric(
+        state: &AppState,
+        value: u64,
+      ) -> Result<()> {
+        let mut guard = state.counter.lock()?;
+        *guard += value;
+        state.tx.send(guard.snapshot()).await?;
+        Ok(())
+      }
+    focus:
+      mode: "box"
+      context_lines: 2
+      items:
+        - target:
+            range:
+              start_match: "let mut guard"
+              end_match: "state.tx.send"
+          tone: "danger"
+          badge: "!"
+          label: "MutexGuard 存活跨越 .await 挂起点"
+  right:
+    label: "After · 作用域提前释放 (Send)"
+    tone: "success"
+    filename: "src/good_worker.rs"
+    language: "rust"
+    line_start: 1
+    code: |
+      use anyhow::Result;
+
+      pub async fn send_metric(
+        state: &AppState,
+        value: u64,
+      ) -> Result<()> {
+        let snap = {
+          let mut guard = state.counter.lock()?;
+          *guard += value;
+          guard.snapshot()
+        };
+        state.tx.send(snap).await?;
+        Ok(())
+      }
+    focus:
+      mode: "box"
+      context_lines: 2
+      items:
+        - target:
+            range:
+              start_match: "let snap = {"
+              end_match: "};"
+          tone: "success"
+          badge: "✓"
+          label: "在 .await 前确定性释放锁"
+  terminal:
+    command: "cargo check --lib"
+    output: "✓ Compiled cleanly: Future implements Send"
+    exit_code: 0
+
+overrides: {}

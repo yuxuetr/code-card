@@ -559,9 +559,9 @@ mod tests {
   use super::*;
   use lopdf::dictionary;
 
-  const FIXTURE_PPT: &str = include_str!("../../../../fixtures/ppt-tokio-mutex.codecard.yaml");
+  const FIXTURE_PPT: &str = include_str!("../../tests/fixtures/ppt-tokio-mutex.codecard.yaml");
   const FIXTURE_DIFF: &str =
-    include_str!("../../../../fixtures/diff-auth-constant-time.codecard.yaml");
+    include_str!("../../tests/fixtures/diff-auth-constant-time.codecard.yaml");
 
   /// Builds a valid 2-page A4 (595×842 pt) PDF containing crisp built-in Helvetica headings.
   fn build_sample_two_page_a4_pdf() -> Vec<u8> {

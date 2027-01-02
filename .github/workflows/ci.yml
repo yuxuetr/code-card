@@ -66,3 +66,8 @@ jobs:
 
       - name: Check codecard-core (minimal wasm feature) for wasm32-unknown-unknown
         run: cargo check -p codecard-core --no-default-features --features wasm --target wasm32-unknown-unknown
+
+      - name: Verify crates.io standalone packaging & Homebrew formula generator
+        run: |
+          ./scripts/verify-crates-publish.sh
+          ruby -c packaging/homebrew/codecard.rb

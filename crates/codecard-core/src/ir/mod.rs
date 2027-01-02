@@ -1872,12 +1872,12 @@ mod tests {
   use super::*;
   use crate::diagnostics::DiagnosticSeverity;
 
-  const FIXTURE_PPT: &str = include_str!("../../../../fixtures/ppt-tokio-mutex.codecard.yaml");
-  const FIXTURE_PDF: &str = include_str!("../../../../fixtures/pdf-lock-comparison.codecard.yaml");
+  const FIXTURE_PPT: &str = include_str!("../../tests/fixtures/ppt-tokio-mutex.codecard.yaml");
+  const FIXTURE_PDF: &str = include_str!("../../tests/fixtures/pdf-lock-comparison.codecard.yaml");
   const FIXTURE_DIFF: &str =
-    include_str!("../../../../fixtures/diff-auth-constant-time.codecard.yaml");
+    include_str!("../../tests/fixtures/diff-auth-constant-time.codecard.yaml");
   const FIXTURE_VIDEO: &str =
-    include_str!("../../../../fixtures/video-auth-refactor.codecard.json");
+    include_str!("../../tests/fixtures/video-auth-refactor.codecard.json");
 
   #[test]
   fn all_four_golden_fixtures_round_trip_losslessly_across_yaml_and_json() {

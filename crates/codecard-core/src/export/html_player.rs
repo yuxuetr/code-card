@@ -919,7 +919,7 @@ mod tests {
 
   #[test]
   fn html_player_exports_self_contained_csp_safe_multi_step_courseware() {
-    let fixture = include_str!("../../../../fixtures/algorithm-binary-search.codecard.yaml");
+    let fixture = include_str!("../../tests/fixtures/algorithm-binary-search.codecard.yaml");
     let doc = Document::from_yaml(fixture).expect("parse binary search fixture");
     let mut engine = TextEngine::with_default_fonts();
 

@@ -7,6 +7,10 @@ license.workspace = true
 rust-version.workspace = true
 authors.workspace = true
 repository.workspace = true
+homepage = "https://yuxuetr.github.io/code-card/"
+readme = "README.md"
+keywords = ["code-card", "cli", "mcp", "pptx", "animation"]
+categories = ["command-line-utilities", "graphics", "visualization"]
 
 [[bin]]
 name = "codecard"

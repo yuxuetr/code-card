@@ -1181,11 +1181,11 @@ const THEME_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"
 mod tests {
   use super::*;
 
-  const FIXTURE_PPT: &str = include_str!("../../../../fixtures/ppt-tokio-mutex.codecard.yaml");
+  const FIXTURE_PPT: &str = include_str!("../../tests/fixtures/ppt-tokio-mutex.codecard.yaml");
   const FIXTURE_DIFF: &str =
-    include_str!("../../../../fixtures/diff-auth-constant-time.codecard.yaml");
+    include_str!("../../tests/fixtures/diff-auth-constant-time.codecard.yaml");
   const FIXTURE_VIDEO: &str =
-    include_str!("../../../../fixtures/video-auth-refactor.codecard.json");
+    include_str!("../../tests/fixtures/video-auth-refactor.codecard.json");
 
   fn build_mock_template_pptx() -> Vec<u8> {
     let slide1 = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>

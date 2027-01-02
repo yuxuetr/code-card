@@ -1892,9 +1892,9 @@ mod tests {
       );
     }
 
-    let fixtures_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
-    let mut fixture_count = 0usize;
-    for entry in fs::read_dir(&fixtures_dir).expect("read fixtures dir") {
+    let crate_fixtures_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let mut crate_fixture_count = 0usize;
+    for entry in fs::read_dir(&crate_fixtures_dir).expect("read crate tests/fixtures dir") {
       let path = entry.expect("dir entry").path();
       if !path.is_file() {
         continue;
@@ -1907,16 +1907,46 @@ mod tests {
       let report = codecard_core::lint::validate_source_with_options(&raw, &mut engine, true);
       assert!(
         report.is_strict_ok(),
-        "fixture {name} failed strict + verify-render lint: {} -> {:?}",
+        "crate fixture {name} failed strict + verify-render lint: {} -> {:?}",
         report.summary,
         report.diagnostics
       );
-      fixture_count += 1;
+      crate_fixture_count += 1;
     }
     assert!(
-      fixture_count >= 13,
-      "expected at least 13 golden fixtures, found {fixture_count}"
+      crate_fixture_count >= 4,
+      "expected at least 4 crate-local fixtures, found {crate_fixture_count}"
     );
+
+    // When running inside the full monorepo workspace (not an unpacked crates.io tarball),
+    // also validate every golden fixture under the workspace root `fixtures/` directory.
+    let fixtures_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+    if fixtures_dir.is_dir() {
+      let mut fixture_count = 0usize;
+      for entry in fs::read_dir(&fixtures_dir).expect("read fixtures dir") {
+        let path = entry.expect("dir entry").path();
+        if !path.is_file() {
+          continue;
+        }
+        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        if !name.contains(".codecard.") {
+          continue;
+        }
+        let raw = fs::read_to_string(&path).expect("read fixture");
+        let report = codecard_core::lint::validate_source_with_options(&raw, &mut engine, true);
+        assert!(
+          report.is_strict_ok(),
+          "fixture {name} failed strict + verify-render lint: {} -> {:?}",
+          report.summary,
+          report.diagnostics
+        );
+        fixture_count += 1;
+      }
+      assert!(
+        fixture_count >= 13,
+        "expected at least 13 golden fixtures, found {fixture_count}"
+      );
+    }
   }
 
   #[test]
@@ -1925,7 +1955,7 @@ mod tests {
     let _ = fs::remove_dir_all(&tmp);
     fs::create_dir_all(&tmp).expect("mkdir");
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-      .join("../../fixtures/algorithm-binary-search.codecard.yaml");
+      .join("tests/fixtures/algorithm-binary-search.codecard.yaml");
     let standalone_out = tmp.join("bsearch.html");
     let embed_out = tmp.join("bsearch-embed.html");
 
@@ -2330,7 +2360,7 @@ mod tests {
     //    real `.pptx` template via a tiny uncompressed PKZIP builder or reuse python3? Even simpler:
     //    check if `specdraw` is installed to also verify live dual-engine injection!
     let fixture_card =
-      Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ppt-tokio-mutex.codecard.yaml");
+      Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ppt-tokio-mutex.codecard.yaml");
     let asset_png = tmp.join("badge.png");
     let render_png_cli = Cli::try_parse_from([
       "codecard",

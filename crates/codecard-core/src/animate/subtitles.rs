@@ -173,7 +173,7 @@ mod tests {
   use crate::render::SvgTarget;
 
   const FIXTURE_VIDEO: &str =
-    include_str!("../../../../fixtures/video-auth-refactor.codecard.json");
+    include_str!("../../tests/fixtures/video-auth-refactor.codecard.json");
 
   #[cfg(feature = "bundled-fonts")]
   #[test]

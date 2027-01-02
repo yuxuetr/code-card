@@ -373,7 +373,7 @@ mod tests {
   use crate::text::{TextEngine, TextRenderMode};
 
   const FIXTURE_VIDEO: &str =
-    include_str!("../../../../fixtures/video-auth-refactor.codecard.json");
+    include_str!("../../tests/fixtures/video-auth-refactor.codecard.json");
 
   fn parse_png_chunks(bytes: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
     assert!(bytes.starts_with(&PNG_SIGNATURE), "missing PNG signature");

@@ -2110,7 +2110,7 @@ mod tests {
       std::env::temp_dir().join(format!("codecard-mcp-video-{}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp_frames);
     let seq_fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-      .join("../../fixtures/video-auth-refactor.codecard.json");
+      .join("tests/fixtures/video-auth-refactor.codecard.json");
     let video_req = json!({
       "jsonrpc": "2.0",
       "id": 5,
@@ -2201,9 +2201,9 @@ mod tests {
     // 1. Render a clean base single-page PDF via codecard_render, inspect via codecard_pdf(info),
     //    then overlay another card losslessly via codecard_pdf(overlay) with 0 raster XObjects.
     let ppt_fixture =
-      Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ppt-tokio-mutex.codecard.yaml");
+      Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ppt-tokio-mutex.codecard.yaml");
     let diff_fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-      .join("../../fixtures/diff-auth-constant-time.codecard.yaml");
+      .join("tests/fixtures/diff-auth-constant-time.codecard.yaml");
     let base_pdf = tmp.join("base.pdf");
     let overlaid_pdf = tmp.join("overlaid.pdf");
 

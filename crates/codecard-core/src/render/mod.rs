@@ -1843,9 +1843,9 @@ mod watermark_tests {
   use crate::ir::{Backdrop, BackdropPreset, Document};
   use crate::layout::layout_document;
 
-  const FIXTURE_PPT: &str = include_str!("../../../../fixtures/ppt-tokio-mutex.codecard.yaml");
+  const FIXTURE_PPT: &str = include_str!("../../tests/fixtures/ppt-tokio-mutex.codecard.yaml");
   const FIXTURE_VIDEO: &str =
-    include_str!("../../../../fixtures/video-auth-refactor.codecard.json");
+    include_str!("../../tests/fixtures/video-auth-refactor.codecard.json");
 
   #[test]
   fn watermark_avoids_caption_collision_and_renders_zero_raster_pdf() {

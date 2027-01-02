@@ -1891,7 +1891,7 @@ mod tests {
   use crate::text::TextEngine;
 
   const FIXTURE_VIDEO: &str =
-    include_str!("../../../../fixtures/video-auth-refactor.codecard.json");
+    include_str!("../../tests/fixtures/video-auth-refactor.codecard.json");
 
   #[test]
   fn easing_curves_are_monotonic_and_hit_endpoints() {

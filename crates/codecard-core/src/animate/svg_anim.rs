@@ -298,8 +298,8 @@ mod tests {
   use crate::text::TextEngine;
 
   const FIXTURE_VIDEO: &str =
-    include_str!("../../../../fixtures/video-auth-refactor.codecard.json");
-  const FIXTURE_PPT: &str = include_str!("../../../../fixtures/ppt-tokio-mutex.codecard.yaml");
+    include_str!("../../tests/fixtures/video-auth-refactor.codecard.json");
+  const FIXTURE_PPT: &str = include_str!("../../tests/fixtures/ppt-tokio-mutex.codecard.yaml");
 
   #[cfg(feature = "bundled-fonts")]
   #[test]

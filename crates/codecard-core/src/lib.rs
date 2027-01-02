@@ -195,22 +195,22 @@ mod tests {
   fn all_four_golden_fixtures_parse_cleanly() {
     let fixtures: [(&str, IrFormat, &str); 4] = [
       (
-        include_str!("../../../fixtures/ppt-tokio-mutex.codecard.yaml"),
+        include_str!("../tests/fixtures/ppt-tokio-mutex.codecard.yaml"),
         IrFormat::Yaml,
         "single",
       ),
       (
-        include_str!("../../../fixtures/pdf-lock-comparison.codecard.yaml"),
+        include_str!("../tests/fixtures/pdf-lock-comparison.codecard.yaml"),
         IrFormat::Yaml,
         "split",
       ),
       (
-        include_str!("../../../fixtures/diff-auth-constant-time.codecard.yaml"),
+        include_str!("../tests/fixtures/diff-auth-constant-time.codecard.yaml"),
         IrFormat::Yaml,
         "diff",
       ),
       (
-        include_str!("../../../fixtures/video-auth-refactor.codecard.json"),
+        include_str!("../tests/fixtures/video-auth-refactor.codecard.json"),
         IrFormat::Json,
         "sequence",
       ),

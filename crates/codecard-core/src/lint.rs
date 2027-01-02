@@ -2631,11 +2631,11 @@ mod tests {
   use super::*;
   use crate::ir::AnnotationOverride;
 
-  const FIXTURE_PPT: &str = include_str!("../../../fixtures/ppt-tokio-mutex.codecard.yaml");
-  const FIXTURE_PDF: &str = include_str!("../../../fixtures/pdf-lock-comparison.codecard.yaml");
+  const FIXTURE_PPT: &str = include_str!("../tests/fixtures/ppt-tokio-mutex.codecard.yaml");
+  const FIXTURE_PDF: &str = include_str!("../tests/fixtures/pdf-lock-comparison.codecard.yaml");
   const FIXTURE_DIFF: &str =
-    include_str!("../../../fixtures/diff-auth-constant-time.codecard.yaml");
-  const FIXTURE_VIDEO: &str = include_str!("../../../fixtures/video-auth-refactor.codecard.json");
+    include_str!("../tests/fixtures/diff-auth-constant-time.codecard.yaml");
+  const FIXTURE_VIDEO: &str = include_str!("../tests/fixtures/video-auth-refactor.codecard.json");
 
   fn minimal_single_yaml(extra_canvas: &str, extra_theme: &str, extra_card: &str) -> String {
     format!(

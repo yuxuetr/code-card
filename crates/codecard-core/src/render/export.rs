@@ -235,12 +235,12 @@ mod tests {
   use crate::ir::ShadowStyle;
   use crate::render::render_document_svg;
 
-  const FIXTURE_PPT: &str = include_str!("../../../../fixtures/ppt-tokio-mutex.codecard.yaml");
-  const FIXTURE_PDF: &str = include_str!("../../../../fixtures/pdf-lock-comparison.codecard.yaml");
+  const FIXTURE_PPT: &str = include_str!("../../tests/fixtures/ppt-tokio-mutex.codecard.yaml");
+  const FIXTURE_PDF: &str = include_str!("../../tests/fixtures/pdf-lock-comparison.codecard.yaml");
   const FIXTURE_DIFF: &str =
-    include_str!("../../../../fixtures/diff-auth-constant-time.codecard.yaml");
+    include_str!("../../tests/fixtures/diff-auth-constant-time.codecard.yaml");
   const FIXTURE_VIDEO: &str =
-    include_str!("../../../../fixtures/video-auth-refactor.codecard.json");
+    include_str!("../../tests/fixtures/video-auth-refactor.codecard.json");
 
   #[cfg(feature = "bundled-fonts")]
   #[test]

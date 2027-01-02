@@ -1,0 +1,131 @@
+{
+  "version": "1.0",
+  "meta": {
+    "slug": "auth-refactor-video",
+    "title": "从明文切片比较重构为恒定时间签名验证",
+    "subtitle": "1080p 透明通道代码动画分镜（Magic Move + 聚光灯滑移 + 终端验证）",
+    "alt": "三步 Rust 安全重构代码动画，演示从短路比较演进到恒定时间验证并运行测试通过"
+  },
+  "canvas": {
+    "preset": "video-16x9",
+    "transparent": true,
+    "min_font_size": 20.0,
+    "wrap": "auto"
+  },
+  "theme": {
+    "preset": "catppuccin-mocha",
+    "chrome": "macos",
+    "shadow": "layered",
+    "line_numbers": true,
+    "ligatures": true
+  },
+  "card": {
+    "kind": "sequence",
+    "filename": "src/auth.rs",
+    "language": "rust",
+    "line_start": 1,
+    "fps": 30,
+    "steps": [
+      {
+        "id": "vulnerable",
+        "at": "00:00.000",
+        "duration_ms": 3500,
+        "title": "存在时序侧信道风险",
+        "transition": "cut",
+        "transition_ms": 0,
+        "code": "pub fn verify(sig: &[u8], expected: &[u8]) -> bool {\n  sig == expected\n}",
+        "focus": {
+          "mode": "spotlight",
+          "items": [
+            {
+              "target": {
+                "match": "sig == expected"
+              },
+              "tone": "danger",
+              "badge": "1",
+              "label": "首字节不等即提前返回，泄露签名长度与前缀信息"
+            }
+          ]
+        }
+      },
+      {
+        "id": "refactor_ct_eq",
+        "at": "00:03.500",
+        "duration_ms": 3500,
+        "title": "改用恒定时间比较",
+        "transition": "magic-move",
+        "transition_ms": 650,
+        "camera": {
+          "mode": "focus-zoom",
+          "zoom": 1.12
+        },
+        "code": "use subtle::ConstantTimeEq;\n\npub fn verify(sig: &[u8], expected: &[u8]) -> bool {\n  bool::from(sig.ct_eq(expected))\n}",
+        "focus": {
+          "mode": "popout",
+          "items": [
+            {
+              "target": {
+                "match": "bool::from(sig.ct_eq(expected))"
+              },
+              "tone": "success",
+              "badge": "2",
+              "label": "恒定时间逐字节异或累积，彻底阻断时序探测"
+            }
+          ]
+        },
+        "diff": [
+          {
+            "target": {
+              "match": "use subtle::ConstantTimeEq;"
+            },
+            "kind": "added"
+          },
+          {
+            "target": {
+              "match": "sig.ct_eq(expected)"
+            },
+            "kind": "added"
+          }
+        ]
+      },
+      {
+        "id": "verify_test",
+        "at": "00:07.000",
+        "duration_ms": 3000,
+        "title": "验证引入依赖并运行单测通过",
+        "transition": "magic-move",
+        "transition_ms": 450,
+        "camera": {
+          "mode": "fit"
+        },
+        "focus": {
+          "mode": "spotlight",
+          "items": [
+            {
+              "target": {
+                "match": "use subtle::ConstantTimeEq;"
+              },
+              "tone": "info",
+              "badge": "1",
+              "label": "零堆分配、支持 no_std 的密码学基础 trait"
+            },
+            {
+              "target": {
+                "match": "bool::from(sig.ct_eq(expected))"
+              },
+              "tone": "success",
+              "badge": "2",
+              "label": "返回 Choice 并显式转为 bool"
+            }
+          ]
+        },
+        "terminal": {
+          "command": "cargo test auth::constant_time",
+          "output": "✓ test auth::constant_time ... ok (0 timing leaks)",
+          "exit_code": 0
+        }
+      }
+    ]
+  },
+  "overrides": {}
+}

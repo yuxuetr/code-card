@@ -902,7 +902,7 @@ mod tests {
   use crate::text::{TextEngine, TextRenderMode};
 
   const FIXTURE_VIDEO: &str =
-    include_str!("../../../../fixtures/video-auth-refactor.codecard.json");
+    include_str!("../../tests/fixtures/video-auth-refactor.codecard.json");
 
   #[test]
   fn parses_standard_srt_with_bom_crlf_and_step_tags() {

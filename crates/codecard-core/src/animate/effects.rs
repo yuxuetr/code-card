@@ -1261,7 +1261,7 @@ mod tests {
   use crate::text::TextEngine;
 
   const FIXTURE_VIDEO: &str =
-    include_str!("../../../../fixtures/video-auth-refactor.codecard.json");
+    include_str!("../../tests/fixtures/video-auth-refactor.codecard.json");
 
   #[cfg(feature = "bundled-fonts")]
   #[test]
@@ -1462,7 +1462,7 @@ card:
   #[test]
   fn algorithm_trace_golden_fixture_passes_strict_lint_and_pulses_changed_values() {
     const FIXTURE_ALGO: &str =
-      include_str!("../../../../fixtures/algorithm-sliding-window.codecard.yaml");
+      include_str!("../../tests/fixtures/algorithm-sliding-window.codecard.yaml");
     let mut engine = TextEngine::with_default_fonts();
     let doc = Document::from_yaml(FIXTURE_ALGO).expect("parse algorithm trace fixture");
     let report = crate::lint::validate_document(&doc, &mut engine);
