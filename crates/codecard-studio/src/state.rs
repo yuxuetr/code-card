@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use codecard_core::anchor::resolve_anchor;
 use codecard_core::animate::{CompiledStoryboard, Storyboard, build_storyboard};
 use codecard_core::config::UserConfig;
-use codecard_core::diagnostics::{Diagnostic, ValidationReport};
+use codecard_core::diagnostics::{Diagnostic, DiagnosticSeverity, ValidationReport};
 use codecard_core::ir::{
   Anchor, AnchorRange, Annotation, AnnotationOverride, AnnotationPlacement, Backdrop, CameraMode,
   CameraSpec, CanvasConfig, CanvasPreset, Card, ChromeStyle, CodePane, CoverSpec, DiffCard,
@@ -27,9 +27,11 @@ use codecard_core::ir::{
   SequenceStep, ShadowStyle, SingleCard, SplitCard, SplitLayout, TerminalDock, ThemeConfig,
   ThemePreset, Tone, TransitionKind, ValueLens, ViewportOverride, VisualArray, VisualCellHighlight,
   VisualGraph, VisualList, VisualMap, VisualMatrix, VisualPanel, VisualPlacement, VisualPointer,
-  VisualQueue, VisualRange, VisualStack, VisualTree, VisualWidget, WrapMode,
+  VisualQueue, VisualRange, VisualStack, VisualTree, VisualWidget, WrapMode, prescan_ir_source,
 };
-use codecard_core::lint::{FixResult, fix_document, validate_document};
+use codecard_core::lint::{
+  FixResult, fix_document, fix_source_hygiene, validate_document_with_options,
+};
 use codecard_core::render::export::{RenderedPixmap, render_svg_to_pixmap_with_fontdb};
 use codecard_core::render::{SvgTarget, render_document_step_svg};
 use codecard_core::source::{
@@ -1148,7 +1150,7 @@ impl StudioWorkspace {
     let format = detect_ir_format(&raw_source);
     let doc = Document::parse(&raw_source).map_err(|e| e.to_string())?;
     let mut text_engine = font_options.build_text_engine();
-    let lint_report = validate_document(&doc, &mut text_engine);
+    let lint_report = build_full_lint_report(&raw_source, &doc, &mut text_engine);
     let (storyboard, compiled_storyboard, preview) =
       build_preview(&doc, 0, None, &mut text_engine)?;
     let custom_font_css = build_custom_font_face_css(text_engine.bundle());
@@ -1757,12 +1759,82 @@ impl StudioWorkspace {
     Ok(())
   }
 
-  /// Runs lossless safe auto-fixes (`codecard validate --fix`) on the active document.
+  /// Runs two-phase lossless safe auto-fixes (`codecard validate --fix`) on the active buffer:
+  /// 1. Pre-parse source hygiene (`fix_source_hygiene`: strips stray Markdown fences, normalizes
+  ///    leading YAML Tab indentation, quotes bare `version: 0.1`/`1.0`) — works even while the
+  ///    source buffer is in a `parse_error` state;
+  /// 2. Semantic & layout auto-remediation (`fix_document`: dead cover fields, orphan overrides,
+  ///    line overflow wrapping, and annotation collision placement).
+  ///
+  /// Commits all changes as a single atomic Undo/Redo entry.
   pub fn run_safe_fixes(&mut self) -> Result<FixResult, String> {
+    let (healed_source, hygiene_actions) = fix_source_hygiene(&self.raw_source);
+    if !hygiene_actions.is_empty() || self.parse_error.is_some() {
+      match Document::parse_with_diagnostics(&healed_source) {
+        Ok(mut parsed_doc) => {
+          let doc_res = fix_document(&mut parsed_doc, &mut self.text_engine);
+          let doc_had_fixes = !doc_res.actions.is_empty();
+          let mut all_actions = hygiene_actions;
+          all_actions.extend(doc_res.actions);
+          if all_actions.is_empty() {
+            return Ok(FixResult {
+              actions: all_actions,
+              report: self.effective_report().clone(),
+            });
+          }
+          let next_format = detect_ir_format(&healed_source);
+          let serialized = if doc_had_fixes {
+            serialize_document(&parsed_doc, next_format)?
+          } else {
+            healed_source
+          };
+          self.push_history_snapshot("Apply Safe Fixes");
+          self.format = next_format;
+          self.doc = parsed_doc;
+          self.raw_source = serialized;
+          self.dirty = true;
+          self.parse_error = None;
+          self.parse_error_report = None;
+          self.clamp_active_step();
+          self.rebuild_derived()?;
+          return Ok(FixResult {
+            actions: all_actions,
+            report: self.lint_report.clone(),
+          });
+        }
+        Err(report) => {
+          if hygiene_actions.is_empty() {
+            return Ok(FixResult {
+              actions: Vec::new(),
+              report,
+            });
+          }
+          let msg = report
+            .diagnostics
+            .first()
+            .map(|d| d.message.clone())
+            .unwrap_or_else(|| "IR parse error".to_owned());
+          self.push_history_snapshot("Apply Hygiene Fixes");
+          self.format = detect_ir_format(&healed_source);
+          self.raw_source = healed_source;
+          self.dirty = true;
+          self.parse_error = Some(msg);
+          self.parse_error_report = Some(report.clone());
+          return Ok(FixResult {
+            actions: hygiene_actions,
+            report,
+          });
+        }
+      }
+    }
+
     let mut candidate = self.doc.clone();
     let result = fix_document(&mut candidate, &mut self.text_engine);
     if result.actions.is_empty() {
-      return Ok(result);
+      return Ok(FixResult {
+        actions: result.actions,
+        report: self.lint_report.clone(),
+      });
     }
     let serialized = serialize_document(&candidate, self.format)?;
     self.push_history_snapshot("Apply Safe Fixes");
@@ -1772,7 +1844,10 @@ impl StudioWorkspace {
     self.parse_error = None;
     self.parse_error_report = None;
     self.rebuild_derived()?;
-    Ok(result)
+    Ok(FixResult {
+      actions: result.actions,
+      report: self.lint_report.clone(),
+    })
   }
 
   /// Mutates ONLY the `overrides` layer (leaving `card` untouched) via `mutate`,
@@ -2539,6 +2614,13 @@ impl StudioWorkspace {
     }
     self.mutate_document_coalesced("meta.slug", "Edit Slug", |doc| {
       doc.meta.slug = clean;
+    })
+  }
+
+  /// Toggles `meta.allow_placeholders` (controls `PLACEHOLDER_CONTENT` lint gate) with atomic Undo/Redo.
+  pub fn set_meta_allow_placeholders(&mut self, allow: bool) -> Result<(), String> {
+    self.mutate_document("Toggle Allow Placeholders", |doc| {
+      doc.meta.allow_placeholders = allow;
     })
   }
 
@@ -3502,8 +3584,7 @@ impl StudioWorkspace {
     self.doc = prev.doc;
     self.active_step = prev.active_step;
     self.dirty = true;
-    self.parse_error = None;
-    self.parse_error_report = None;
+    self.sync_parse_status_after_history();
     self.rebuild_derived()?;
     Ok(Some(label))
   }
@@ -3526,10 +3607,27 @@ impl StudioWorkspace {
     self.doc = next.doc;
     self.active_step = next.active_step;
     self.dirty = true;
-    self.parse_error = None;
-    self.parse_error_report = None;
+    self.sync_parse_status_after_history();
     self.rebuild_derived()?;
     Ok(Some(label))
+  }
+
+  fn sync_parse_status_after_history(&mut self) {
+    match Document::parse_with_diagnostics(&self.raw_source) {
+      Ok(_) => {
+        self.parse_error = None;
+        self.parse_error_report = None;
+      }
+      Err(report) => {
+        let msg = report
+          .diagnostics
+          .first()
+          .map(|d| d.message.clone())
+          .unwrap_or_else(|| "IR parse error".to_owned());
+        self.parse_error = Some(msg);
+        self.parse_error_report = Some(report);
+      }
+    }
   }
 
   /// Saves the active buffer atomically to its attached file path.
@@ -3653,7 +3751,7 @@ impl StudioWorkspace {
   }
 
   fn rebuild_derived(&mut self) -> Result<(), String> {
-    self.lint_report = validate_document(&self.doc, &mut self.text_engine);
+    self.lint_report = build_full_lint_report(&self.raw_source, &self.doc, &mut self.text_engine);
     let (storyboard, compiled, preview) =
       build_preview(&self.doc, self.active_step, None, &mut self.text_engine)?;
     let cur_faces = self.text_engine.bundle().faces().len();
@@ -3738,6 +3836,26 @@ impl StudioWorkspace {
     };
     Ok(())
   }
+}
+
+/// Runs the complete 24-gate strict diagnostic suite matching CLI `codecard validate --strict --verify-render`:
+/// pre-parse hygiene warnings + post-parse semantic/layout/visual gates + full-step pure-vector SVG invariant audit.
+fn build_full_lint_report(
+  raw_source: &str,
+  doc: &Document,
+  text_engine: &mut TextEngine,
+) -> ValidationReport {
+  let prescan_warnings: Vec<Diagnostic> = prescan_ir_source(raw_source)
+    .into_iter()
+    .filter(|d| d.severity == DiagnosticSeverity::Warning)
+    .collect();
+  let mut report = validate_document_with_options(doc, text_engine, true);
+  if !prescan_warnings.is_empty() {
+    let mut combined = prescan_warnings;
+    combined.extend(report.diagnostics);
+    report = ValidationReport::from_diagnostics(combined);
+  }
+  report
 }
 
 fn build_preview(
@@ -5531,5 +5649,74 @@ mod tests {
     assert_eq!(ws.doc.meta.slug, orig_slug);
     ws.redo().expect("redo storyboard");
     assert_eq!(ws.doc.card.kind_str(), "sequence");
+  }
+
+  #[test]
+  fn v10_24_gate_lint_prescan_autofix_render_audit_and_allow_placeholders() {
+    let mut ws = StudioWorkspace::from_sample(BuiltInSample::PptSingle).expect("load ppt");
+    assert!(
+      ws.lint_report.is_strict_ok(),
+      "built-in sample must pass all 24 gates + render audit: {:?}",
+      ws.lint_report.diagnostics
+    );
+
+    // 1. Pasting Markdown-fenced + Tab-indented + unquoted version triggers fixable parse_error.
+    let messy = "```yaml\nversion: 0.1\nmeta:\n\tslug: \"healed-studio\"\n  title: \"Healed Studio\"\ncard:\n  kind: \"single\"\n  language: \"rust\"\n  code: |\n    fn main() {\n      println!(\"hi\");\n    }\n```\n";
+    assert!(ws.apply_raw_source(messy.to_owned(), "Paste IR").is_err());
+    assert!(ws.parse_error.is_some());
+    assert!(
+      ws.effective_report().diagnostics.iter().any(|d| d.fixable),
+      "expected fixable pre-parse hygiene diagnostic: {:?}",
+      ws.effective_report().diagnostics
+    );
+
+    // One-click Auto-Fix heals pre-parse hygiene atomically even during parse_error state!
+    let fix_res = ws.run_safe_fixes().expect("auto-fix hygiene");
+    assert!(!fix_res.actions.is_empty());
+    assert!(ws.parse_error.is_none());
+    assert_eq!(ws.doc.meta.slug, "healed-studio");
+    assert!(
+      ws.lint_report.is_strict_ok(),
+      "healed card must pass all 24 gates: {:?}",
+      ws.lint_report.diagnostics
+    );
+
+    // Atomic Undo restores the pre-fix state cleanly (including parse_error status).
+    ws.undo().expect("undo auto-fix");
+    assert!(ws.parse_error.is_some());
+    ws.redo().expect("redo auto-fix");
+    assert!(ws.parse_error.is_none());
+    assert_eq!(ws.doc.meta.slug, "healed-studio");
+
+    // 2. Placeholder stub triggers PLACEHOLDER_CONTENT warning; Visual toggle clears it cleanly.
+    ws.set_single_code("fn demo() {\n  // ... rest of implementation\n}\n".to_owned())
+      .expect("set placeholder code");
+    assert!(
+      ws.lint_report
+        .diagnostics
+        .iter()
+        .any(|d| d.code == codecard_core::diagnostics::DiagnosticCode::PlaceholderContent),
+      "expected PLACEHOLDER_CONTENT warning: {:?}",
+      ws.lint_report.diagnostics
+    );
+
+    ws.set_meta_allow_placeholders(true)
+      .expect("enable allow_placeholders");
+    assert!(
+      !ws
+        .lint_report
+        .diagnostics
+        .iter()
+        .any(|d| d.code == codecard_core::diagnostics::DiagnosticCode::PlaceholderContent),
+      "allow_placeholders=true must clear PLACEHOLDER_CONTENT: {:?}",
+      ws.lint_report.diagnostics
+    );
+    ws.undo().expect("undo allow_placeholders");
+    assert!(
+      ws.lint_report
+        .diagnostics
+        .iter()
+        .any(|d| d.code == codecard_core::diagnostics::DiagnosticCode::PlaceholderContent)
+    );
   }
 }

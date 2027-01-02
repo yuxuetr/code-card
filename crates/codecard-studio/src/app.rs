@@ -21,7 +21,7 @@ use codecard_core::config::{
   DEFAULT_EDITOR_FONT_SIZE, MAX_EDITOR_FONT_SIZE, MIN_EDITOR_FONT_SIZE, UserConfig,
   clamp_editor_font_size,
 };
-use codecard_core::diagnostics::DiagnosticSeverity;
+use codecard_core::diagnostics::{DiagnosticSeverity, explain_diagnostic_code};
 use codecard_core::ir::{
   AnnotationPlacement, Backdrop, CanvasPreset, Card, ChromeStyle, ShadowStyle, WrapMode,
 };
@@ -1846,7 +1846,32 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                   div {
                     class: "studio-error-banner",
                     "data-testid": "studio-parse-error",
-                    "{err}"
+                    span { class: "studio-error-banner-text", "{err}" }
+                    if fixable_count > 0 {
+                      Button {
+                        variant: ButtonVariant::Outline,
+                        size: ButtonSize::Xs,
+                        onclick: move |_| {
+                          match workspace.write().run_safe_fixes() {
+                            Ok(res) => push_notice(
+                              loc.t("Auto-Fixed", "已自动修复"),
+                              if loc == UiLocale::Zh {
+                                format!("已应用 {} 项无损安全修复。", res.actions.len())
+                              } else {
+                                format!("Applied {} lossless fix(es).", res.actions.len())
+                              },
+                              NoticeLevel::Success,
+                            ),
+                            Err(fix_err) => push_notice(
+                              loc.t("Fix Failed", "自动修复失败"),
+                              fix_err,
+                              NoticeLevel::Error,
+                            ),
+                          }
+                        },
+                        {format!("{} ({fixable_count})", loc.t("Auto-Fix", "一键修复"))}
+                      }
+                    }
                   }
                 }
               }
@@ -2912,7 +2937,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                           variant: if report.error_count > 0 { BadgeVariant::Destructive } else { BadgeVariant::Secondary },
                           size: BadgeSize::Sm,
                           if report.error_count == 0 && report.warning_count == 0 {
-                            {loc.t("All 13 Gates Passed", "全部 13 项门禁通过")}
+                            {loc.t("All 24 Gates Passed", "全部 24 项门禁通过")}
                           } else if loc == UiLocale::Zh {
                             "{report.error_count} 错误 · {report.warning_count} 警告"
                           } else {
@@ -2947,7 +2972,7 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                           class: "studio-section",
                           span {
                             class: "text-xs text-muted-foreground",
-                            {loc.t("Zero readability, glyph, contrast, or collision issues detected.", "未检测到可读性、缺字形、对比度或标注碰撞问题。")}
+                            {loc.t("Zero syntax hygiene, anchor, placeholder, contrast, collision, or pure-vector SVG invariant issues detected.", "未检测到语法卫生、歧义锚点、占位符、对比度、标注碰撞或纯矢量 SVG 不变量问题。")}
                           }
                         }
                       } else {
@@ -2955,7 +2980,9 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                           {
                             let located_line = diag_lines.get(idx).copied().flatten();
                             let is_err = diag.severity == DiagnosticSeverity::Error;
-                            let code_str = format!("{:?}", diag.code);
+                            let code_str = diag.code.as_str();
+                            let explain_summary =
+                              explain_diagnostic_code(code_str).map(|info| info.summary);
                             let msg = diag.message.clone();
                             let suggestion = diag.suggestion.clone();
                             let diag_loc = diag
@@ -2988,6 +3015,9 @@ pub fn StudioApp(#[props(default)] config: StudioLaunchConfig) -> Element {
                                 div { class: "studio-diag-msg", "{msg}" }
                                 if let Some(ref hint) = suggestion {
                                   div { class: "studio-diag-hint", "{hint}" }
+                                }
+                                if let Some(summary) = explain_summary {
+                                  div { class: "studio-diag-explain", "{summary}" }
                                 }
                               }
                             }

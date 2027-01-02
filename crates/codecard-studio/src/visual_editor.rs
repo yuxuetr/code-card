@@ -151,6 +151,7 @@ pub fn VisualCardEditor(
   let caption = ws.doc.meta.caption.clone().unwrap_or_default();
   let watermark = ws.doc.meta.watermark.clone().unwrap_or_default();
   let slug = ws.doc.meta.slug.clone();
+  let allow_placeholders = ws.doc.meta.allow_placeholders;
   let theme_preset = ws.doc.theme.preset;
   let tab_size = ws.doc.canvas.tab_size;
   let meta_badges = ws.doc.meta.badges.clone();
@@ -286,6 +287,20 @@ pub fn VisualCardEditor(
             value: "{watermark}",
             oninput: move |ev: FormEvent| {
               let _ = workspace.write().set_meta_watermark(ev.value());
+            },
+          }
+        }
+        div {
+          class: "studio-kv",
+          span {
+            class: "studio-kv-key",
+            {loc.t("Allow Placeholders", "允许占位注释")}
+          }
+          Switch {
+            size: SwitchSize::Sm,
+            checked: allow_placeholders,
+            on_checked_change: move |checked| {
+              let _ = workspace.write().set_meta_allow_placeholders(checked);
             },
           }
         }
